@@ -657,14 +657,16 @@ PASSED = "The automated screen and the automated review passed this pull request
 # The decision screen of an outside pull request whose review passed: the workflow recorded no screen that passed its
 # head in the run of a review. A review by hand with no screen and a relabel run none, no review comment of the head
 # holds the marker of a screen that passed it, and no import check run of the head with the conclusion success names
-# its run (review_verdict). So the text says so in the place of PASSED. It says what the workflow recorded, not that no
-# screen passed: a screened pass whose run recorded nothing and whose comment job gave way to a newer pass by hand, as
-# when the post job held no key of the App or read no whole list of files, passed the head too (OSSV-613's architect,
-# 2026-11-28 21:35Z, O2). After such a review comment or check run, a review by hand gets the decision hand or
-# screened (DECISIONS).
-UNSCREENED = ("The automated review passed this pull request. The workflow recorded no automated screen of its head "
-              "commit that passed in a run that also reviewed it, so it did not record the check "
-              "`repo-pairs/import-approved`.")
+# its run (review_verdict). So the text says so in the place of PASSED. It says that the workflow found no record of
+# such a screen, not that no screen passed: a screened pass whose run recorded nothing and whose comment job gave way to
+# a newer pass by hand, as when the post job held no key of the App or read no whole list of files, passed the head
+# too, and a review comment of another head can have replaced the comment of such a pass in place (OSSV-613's
+# architect, 2026-11-28 21:35Z, O2, and 23:05Z). Its last sentence says only that no such check approves the head: a
+# check run of the head can stand with the conclusion neutral. After such a review comment or check run, a review by
+# hand gets the decision hand or screened (DECISIONS).
+UNSCREENED = ("The automated review passed this pull request. The workflow found no record of an automated screen "
+              "that passed its head commit in a run that also reviewed it. So no check `repo-pairs/import-approved` "
+              "approves this head commit for the import.")
 # The decision held: a screen held the head after each review whose run screened it, so the text says so in the place
 # of PASSED. A check run that a run recorded before stays on the head, with the conclusion neutral.
 SCREEN_HELD_AFTER = ("The automated review passed this pull request. An automated screen held its head commit. After "
@@ -673,23 +675,24 @@ SCREEN_HELD_AFTER = ("The automated review passed this pull request. An automate
 # The decision withdrawn: a run found a reason to withdraw the check run of the head, this run or an earlier run (a
 # line of OWED, or a withdrawal that stands), and no comment of the workflow gives the reason that the newest such run
 # found as the rules of the decision read it: the why of the newest word that withdraws (review_verdict), or the reason
-# of a withdrawal that stands with no why (access); the head can also have had no such check run. The text says only
-# that a run found a reason to withdraw the check, and nothing of the comments (OSSV-613's architect, 2026-11-28
-# 21:35Z, N1): those rules read no fix review, whose text can name the findings of a blocking review whose comment a
-# pass by hand replaced, and the comment of an older such run can stay on the item and give its own reason. The run
-# whose review passed can be the earlier or the later of the two, so the text gives no order. It says so in the place
-# of PASSED and of the steps of the import. The next step is a review of the head by hand with the screen first
-# (REVIEW_AGAIN; OSSV-613's architect, 2026-11-28 13:05Z): its screened pass outranks the word that withdraws, so it
-# lifts the reason (review_verdict). A review by hand with no screen lifts nothing.
-NO_REASON = ("The automated review passed this pull request. A run of the workflow found a reason to withdraw the "
-             "check `repo-pairs/import-approved` from its head commit. So no such check approves this head commit for "
+# of a withdrawal that stands with no why (access); the head can also have had no such check run with the conclusion
+# success, as when the run recorded only that the head is not approved. So the text says only that a run found a
+# reason not to approve the head, and nothing of the comments or of a withdrawal (OSSV-613's architect, 2026-11-28
+# 21:35Z, N1, and 23:05Z, D): those rules read no fix review, whose text can name the findings of a blocking review
+# whose comment a pass by hand replaced, and the comment of an older such run can stay on the item and give its own
+# reason. The run whose review passed can be the earlier or the later of the two, so the text gives no order. It says so
+# in the place of PASSED and of the steps of the import. The next step is a review of the head by hand with the screen
+# first (REVIEW_AGAIN; OSSV-613's architect, 2026-11-28 13:05Z): its screened pass outranks the word that withdraws, so
+# it lifts the reason (review_verdict). A review by hand with no screen lifts nothing.
+NO_REASON = ("The automated review passed this pull request. A run of the workflow found a reason not to approve "
+             "its head commit for the import. So no check `repo-pairs/import-approved` approves this head commit for "
              "the import.")
 REVIEW_AGAIN = ("Sami starts the automated review of the head commit again, by hand, with the screen first (the input "
                 "screen of review.yml).")
 # The decision gone (the label step, unrecord): the screen and the review passed the head, and no import check run of
 # the head with the conclusion success holds the marker line of the value that the decision read, or, for unrecord, of
 # the label comment. The comment that gives the reason of a withdrawal can have posted already, and the label step reads
-# no reason, so the text does not say that a run found a reason to withdraw the check (NO_REASON). It says that the
+# no reason, so the text does not say that a run found a reason not to approve the head (NO_REASON). It says that the
 # workflow found no such check, in the place of PASSED and of the steps of the import. The next step is a review of the
 # head by hand (REVIEW_AGAIN), as for withdrawn.
 GONE = ("The automated screen and the automated review passed this pull request. After that, the workflow found no "
@@ -1114,14 +1117,14 @@ def import_steps(state, value, decision):
     variable, the step is Sami's approval of the head commit when the import takes each changed path, and a copy by
     hand when it does not take one or a file is under .github/. A decision that does not say which, as when the list of
     changed files is not whole or the post job did not succeed, gives both. With no variable, each step of
-    MERGE_STEPS. For the decision screen, the text says that the workflow recorded no screen that passed the head in
-    the run of a review (UNSCREENED), and for the decision held that a screen held the head after each screened review
-    (SCREEN_HELD_AFTER), in the place of PASSED. The decisions hand and screened (a review by hand with no screen, or
-    a relabel, after a review whose run screened the head) give PASSED, and do not say which step: they compared no
-    path. The decision hand gives the state decide only when no import check run of the head stands (the post job's
-    standing): one that stands gives the state import while the variable is set. In the state decide, the decision
-    withdrawn gives NO_REASON in the place of PASSED and REVIEW_AGAIN in the place of the steps of the import, whatever
-    the variable, and the decision gone of the label step gives GONE in the place of NO_REASON."""
+    MERGE_STEPS. For the decision screen, the text says that the workflow found no record of a screen that passed the
+    head in the run of a review (UNSCREENED), and for the decision held that a screen held the head after each screened
+    review (SCREEN_HELD_AFTER), in the place of PASSED. The decisions hand and screened (a review by hand with no
+    screen, or a relabel, after a review whose run screened the head) give PASSED, and do not say which step: they
+    compared no path. The decision hand gives the state decide only when no import check run of the head stands (the
+    post job's standing): one that stands gives the state import while the variable is set. In the state decide, the
+    decision withdrawn gives NO_REASON in the place of PASSED and REVIEW_AGAIN in the place of the steps of the import,
+    whatever the variable, and the decision gone of the label step gives GONE in the place of NO_REASON."""
     if state not in ("decide", "person"):
         raise ValueError(f"no step of the import for the state {state!r}")
     if decision not in DECISIONS:

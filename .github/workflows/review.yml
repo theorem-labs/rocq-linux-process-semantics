@@ -2631,7 +2631,7 @@ jobs:
             [[ $STARTED =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
               || { echo "::error::no start time of this run."; exit 1; }
             said=$(python3 .github/review/rules.py will-fix "$NUMBER" "$head" "$STARTED" "$VERDICT") \
-              || { echo "::error::the comments of #$NUMBER could not be read."; exit 1; }
+              || { echo "::error::the comments or the reviews of #$NUMBER could not be read."; exit 1; }
             [ "$said" != true ] || will_fix=true
           fi
           if [ "$will_fix" = true ]; then
@@ -3033,7 +3033,7 @@ jobs:
       # run and read) outranks it, it gives no reason, and nothing is withdrawn for it (.github/review/rules.py
       # owed_reason). A relabel with a line records no check run. When the newest review comment of the head is then a
       # screened pass, the decision is hand for a line that gives no reason, and withdrawn for a line whose reason no
-      # comment of the workflow gives: the label comment says that a run found a reason to withdraw the check
+      # comment of the workflow gives: the label comment says that a run found a reason not to approve the head
       # (.github/review/rules.py NO_REASON). When a hold of
       # the screen of the head (a hold comment of the screen, the line for screen, or a check run for screen) is newer
       # than each screened review comment and each import check run of the head with the conclusion success (held), a
@@ -3057,8 +3057,8 @@ jobs:
       # comment or such a check run exists. A success whose summary names neither does not count. So for an outside
       # author, an unscreened newest pass with no reason to withdraw and no such screened word gives the decision hand
       # while such a check run stands (replaced). Else, for a review by hand, the decision is screen, and the label
-      # comment says that the workflow recorded no screen of the head that passed in a run that also reviewed it
-      # (.github/review/rules.py UNSCREENED). A run whose decision is hand records
+      # comment says that the workflow found no record of a screen of the head that passed in a run that also
+      # reviewed it (.github/review/rules.py UNSCREENED). A run whose decision is hand records
       # and withdraws nothing, and reads whether an import check run of the head with the conclusion success, for the
       # value of the variable now, still stands (output standing).
       # The comment job counts such a check run as recorded, unless a later step of this job withdraws it: so the state
