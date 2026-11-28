@@ -17,6 +17,7 @@ labels").
         <all>
     python3 .github/review/rules.py blocking <output.json>
     python3 .github/review/rules.py fixes <commits.jsonl> <reviews.jsonl> <head>
+    python3 .github/review/rules.py will-fix <number> <head> <started> <verdict>
     python3 .github/review/rules.py suggestions <fix.json> <pr.diff>
     python3 .github/review/rules.py import-check <files.jsonl> <changed files> <number> <head> <screen> <verdict>
         <hold> <run> <read> <request.json> [<import paths>]
@@ -202,6 +203,21 @@ body holds the marker <!-- review-fix <commit> -->. It counts when <commit> is <
 to the author's last own push: GitHub made each commit between them from a suggested change (committer web-flow, and
 a message that starts with "Apply suggestion"), and such a commit is not a push of the author. So a fix review of an
 older push does not count. The status is 2 when <head> is not in <commits.jsonl>.
+
+will-fix: true on standard output when an answer of github-actions[bot] at <head> whose author said they will make
+the change answers the newest review comment of <head>, else false (will_fix_answers), for the review job's step
+"Whether a fix runs" (.github/review-answer.md, "The two stops") of the pull request <number>, whose own review of
+<head>, with the verdict <verdict>, has not posted yet. It reads the comments of <number> from the API, as relabel
+does, and the times of its comments, reviews and review comments when an answer needs them (item_made). The newest
+review comment is the newest review comment that names <head>, from the time when its run read the item
+(head_words), or the review of this run, from <started>, the time when its trust job read the item, when no such
+comment outranks it. An answer names the comment of the author that it answers, so it answers the newest review
+comment when that comment of the author was made (its created_at or submitted_at, or the answer's own updated_at when
+GitHub lists no such comment) after that review comment last changed (its updated_at): the author's word covers the
+change that it answered (R2; OSSV-613's architect, 2026-11-28 19:32Z, ruling (A), 21:19Z and 21:35Z). So no answer
+answers the review of this run, which posts after it, and no earlier answer stops its fix. relabel reads such answers
+by the same rule. It writes nothing. The status is 1 when GitHub could not say, and 2 when an argument is not one of
+these.
 
 suggestions: the fix of <fix.json> ({summary, suggestions}, .github/review-answer.md, "The fix") as {summary,
 suggestions[, off]}, as JSON on standard output: suggestions holds only the suggestions whose lines are right-side
@@ -491,16 +507,18 @@ outranks another when it is later, or at the same time when its kind has a highe
 word that outranks each other word of a verdict or a refusal: the verdict of a review comment that names <head>, or a
 review that the fresh reader refused, which the line <!-- withdraw-owed <head> refused <run> <read> --> of a label
 comment or an import check run of <head> for the reason refused carries; and an answer at <head> whose author said
-they will make the change, when it outranks the newest review comment of <head>. A blocking finding or the verdict
-person of the line or of a check run gives no verdict: its review comment never posted, so the decision withdrawn says
-that no comment gives the reason. The review side gives the verdict and will-fix, the fix reviews of <head> whose run
-read the item at or after the run of the newest review comment of <head> read it, and the count of fix reviews since
-the author's last own push. A fix review and an answer name no review that they answer, so they count only when they
-answer the newest review comment of <head> by that order (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A)). A hold
-that names <head> (a hold comment, the line for screen, or an import check run for the reason screen) that outranks
-the review side gives the state of the hold. Else a refusal that outranks the rest of the review side gives the
-state refused-review. It reads the import check runs of <head> of the OSS Verify App (OSS_VERIFY_APP_ID)
-for <number> for that. A review comment and a hold comment of the screen count from the time when their run read the
+they will make the change, when the comment of the author that it answers was made after the newest review comment of
+<head> last changed (will_fix_answers; it reads the times of the comments, reviews and review comments of the item for
+that). A blocking finding or the verdict person of the line or of a check run gives no verdict: its review comment
+never posted. The review side gives the verdict and will-fix, the fix reviews of <head> whose newest review comment
+before them, by read, is the newest review comment of <head> and gives a blocking finding, and the count of fix
+reviews since the author's last own push. A fix review and an answer name no review that they answer, so they count
+only when they answer the newest review comment of <head>, a fix review by its read and an answer by those times, and
+a fix review only for a blocking finding (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A), 21:19Z and 21:35Z). A
+hold that names <head> (a hold comment, the line for screen, or an import check run for the reason screen) that
+outranks the review side gives the state of the hold. Else a refusal that outranks the rest of the review side gives
+the state refused-review. It reads the import check runs of <head> of the OSS Verify App (OSS_VERIFY_APP_ID) for
+<number> for that. A review comment and a hold comment of the screen count from the time when their run read the
 item, never from when they posted, a pass with no marker of that time counts at no time, and a hold with none from
 when GitHub last changed it (word_time). When the workflow wrote nothing of <head> but the conflict-state line of its
 label comment, the item gets no state label and the line goes. When it wrote nothing of <head>, nothing changes. A
@@ -636,39 +654,44 @@ DECISIONS = ("", "record", "screen", "verdict", "steering", "outside", "unread",
 # import is paused, so the comment names each step that can come next. With the variable, it names the step for the
 # paths that the pull request changes.
 PASSED = "The automated screen and the automated review passed this pull request."
-# The decision screen of an outside pull request whose review passed: no screen passed its head in the run of a review.
-# A review by hand with no screen and a relabel run none, no review comment of the head holds the marker of a screen
-# that passed it, and no import check run of the head with the conclusion success names its run (review_verdict). So
-# the text says so in the place of PASSED. After such a review comment or check run, a review by hand gets the
-# decision hand or screened (DECISIONS).
-UNSCREENED = ("The automated review passed this pull request. No automated screen passed its head commit in a run that "
-              "also reviewed it, so the workflow did not record the check `repo-pairs/import-approved`.")
+# The decision screen of an outside pull request whose review passed: the workflow recorded no screen that passed its
+# head in the run of a review. A review by hand with no screen and a relabel run none, no review comment of the head
+# holds the marker of a screen that passed it, and no import check run of the head with the conclusion success names
+# its run (review_verdict). So the text says so in the place of PASSED. It says what the workflow recorded, not that no
+# screen passed: a screened pass whose run recorded nothing and whose comment job gave way to a newer pass by hand, as
+# when the post job held no key of the App or read no whole list of files, passed the head too (OSSV-613's architect,
+# 2026-11-28 21:35Z, O2). After such a review comment or check run, a review by hand gets the decision hand or
+# screened (DECISIONS).
+UNSCREENED = ("The automated review passed this pull request. The workflow recorded no automated screen of its head "
+              "commit that passed in a run that also reviewed it, so it did not record the check "
+              "`repo-pairs/import-approved`.")
 # The decision held: a screen held the head after each review whose run screened it, so the text says so in the place
 # of PASSED. A check run that a run recorded before stays on the head, with the conclusion neutral.
 SCREEN_HELD_AFTER = ("The automated review passed this pull request. An automated screen held its head commit. After "
                      "that, no automated screen passed it in a run that also reviewed it. So the check "
                      "`repo-pairs/import-approved` does not approve this head commit for the import.")
 # The decision withdrawn: a run found a reason to withdraw the check run of the head, this run or an earlier run (a
-# line of OWED, or a withdrawal that stands), and no comment gives the reason that the newest such run found: the why
-# of the newest word that withdraws (review_verdict), or the reason of a withdrawal that stands with no why (access);
-# the head can also have had no such check run. The comment of an older such run can stay on the item and give its own
-# reason: a review with no screen never replaces a screened review comment of the head (OSSV-613's architect,
-# 2026-11-28 19:32Z, ruling (A), on the deep review's E1). So the text names the reason of the newest such run alone,
-# and says nothing of whether a comment asks for a change. The run whose review passed can be the earlier or the later
-# of the two, so the text gives no order. It says so in the place of PASSED and of the steps of the import. The next
-# step is a review of the head by hand with the screen first (REVIEW_AGAIN; OSSV-613's architect, 2026-11-28 13:05Z):
-# its screened pass outranks the word that withdraws, so it lifts the reason (review_verdict). A review by hand with no
-# screen lifts nothing.
+# line of OWED, or a withdrawal that stands), and no comment of the workflow gives the reason that the newest such run
+# found as the rules of the decision read it: the why of the newest word that withdraws (review_verdict), or the reason
+# of a withdrawal that stands with no why (access); the head can also have had no such check run. The text says only
+# that a run found a reason to withdraw the check, and nothing of the comments (OSSV-613's architect, 2026-11-28
+# 21:35Z, N1): those rules read no fix review, whose text can name the findings of a blocking review whose comment a
+# pass by hand replaced, and the comment of an older such run can stay on the item and give its own reason. The run
+# whose review passed can be the earlier or the later of the two, so the text gives no order. It says so in the place
+# of PASSED and of the steps of the import. The next step is a review of the head by hand with the screen first
+# (REVIEW_AGAIN; OSSV-613's architect, 2026-11-28 13:05Z): its screened pass outranks the word that withdraws, so it
+# lifts the reason (review_verdict). A review by hand with no screen lifts nothing.
 NO_REASON = ("The automated review passed this pull request. A run of the workflow found a reason to withdraw the "
-             "check `repo-pairs/import-approved` from its head commit. No comment on this pull request gives the "
-             "reason that the newest such run found. So no such check approves this head commit for the import.")
+             "check `repo-pairs/import-approved` from its head commit. So no such check approves this head commit for "
+             "the import.")
 REVIEW_AGAIN = ("Sami starts the automated review of the head commit again, by hand, with the screen first (the input "
                 "screen of review.yml).")
 # The decision gone (the label step, unrecord): the screen and the review passed the head, and no import check run of
 # the head with the conclusion success holds the marker line of the value that the decision read, or, for unrecord, of
-# the label comment. The comment that gives the reason of a withdrawal can have posted already, so the text does not say
-# that no comment gives it (NO_REASON). It says that the workflow found no such check, in the place of PASSED and of the
-# steps of the import. The next step is a review of the head by hand (REVIEW_AGAIN), as for withdrawn.
+# the label comment. The comment that gives the reason of a withdrawal can have posted already, and the label step reads
+# no reason, so the text does not say that a run found a reason to withdraw the check (NO_REASON). It says that the
+# workflow found no such check, in the place of PASSED and of the steps of the import. The next step is a review of the
+# head by hand (REVIEW_AGAIN), as for withdrawn.
 GONE = ("The automated screen and the automated review passed this pull request. After that, the workflow found no "
         "check `repo-pairs/import-approved` with the conclusion success that approves its head commit for the import.")
 MERGE_STEPS = (
@@ -1091,8 +1114,8 @@ def import_steps(state, value, decision):
     variable, the step is Sami's approval of the head commit when the import takes each changed path, and a copy by
     hand when it does not take one or a file is under .github/. A decision that does not say which, as when the list of
     changed files is not whole or the post job did not succeed, gives both. With no variable, each step of
-    MERGE_STEPS. For the decision screen, the text says that no screen passed the head in the run of a review
-    (UNSCREENED), and for the decision held that a screen held the head after each screened review
+    MERGE_STEPS. For the decision screen, the text says that the workflow recorded no screen that passed the head in
+    the run of a review (UNSCREENED), and for the decision held that a screen held the head after each screened review
     (SCREEN_HELD_AFTER), in the place of PASSED. The decisions hand and screened (a review by hand with no screen, or
     a relabel, after a review whose run screened the head) give PASSED, and do not say which step: they compared no
     path. The decision hand gives the state decide only when no import check run of the head stands (the post job's
@@ -3698,8 +3721,9 @@ HELD_HEAD = re.compile(r"\n<!-- review-held-head ([0-9a-f]{40}) -->(?:\n|$)")
 # (word_time; OSSV-221's architect, 2026-11-24 09:43Z, A3).
 HELD_READ = re.compile(rf"\n<!-- review-held-read ({TIME.pattern}) -->(?:\n|$)")
 HELD_RUN = re.compile(r"\n<!-- review-held-run ([1-9][0-9]*) -->(?:\n|$)")
-# The first line of an answer whose author said they will make the change, at the head that it names.
-ANSWER_WILL_FIX = re.compile(r"<!-- review-answer [0-9]+ will-fix ([0-9a-f]{40}) -->(?:\n|$)")
+# The first line of an answer whose author said they will make the change: the id of the newest comment of the author
+# that it answers (a comment, a review or a review comment), and the head that it names.
+ANSWER_WILL_FIX = re.compile(r"<!-- review-answer ([0-9]+) will-fix ([0-9a-f]{40}) -->(?:\n|$)")
 # The first two lines of a fix review: its marker, and the time when the trust job of its run read the item (fix_read).
 FIX_READ = re.compile(rf"<!-- review-fix [0-9a-f]{{40}} -->\n<!-- review-read ({TIME.pattern}) -->(?:\n|$)")
 # The words of the holds that are not tried again: the screen's, and the catch-up's that could not reopen a pull
@@ -3774,44 +3798,97 @@ def fix_read(review):
     return read.group(1) if read else review.get("submitted_at") or ""
 
 
-def relabel_facts(comments, reviews, head, history, checks=(), run=None):
+def made_in(*readers):
+    """made(id): the time when the comment, review or review comment of that id was made, created_at or, for a review,
+    submitted_at, as the gather step reads the comments that an answer answers ($made), or None when no list holds it.
+    Each reader gives a list of them as the API lists them, and each is read only when the lists before it do not hold
+    the id, and once."""
+    lists = []
+
+    def made(cid):
+        for i, read in enumerate(readers):
+            if i == len(lists):
+                lists.append(read())
+            for c in lists[i]:
+                if isinstance(c, dict) and str(c.get("id")) == cid:
+                    return c.get("created_at") or c.get("submitted_at") or ""
+        return None
+
+    return made
+
+
+def item_made(number):
+    """made_in for the pull request number: the time when each of its comments, reviews and review comments was made,
+    as the gather step reads them ($made), each list read from the API only when an answer needs it (will_fix_answers),
+    for each reader of such an answer: relabel and will-fix."""
+    repo = os.environ["REPO"]
+
+    def listed(path):
+        return lambda: gh_objects("--paginate", f"repos/{repo}/{path}", "--jq",
+                                  ".[] | {id, created_at, submitted_at} | @json")
+
+    return made_in(listed(f"issues/{number}/comments"), listed(f"pulls/{number}/reviews"),
+                   listed(f"pulls/{number}/comments"))
+
+
+def will_fix_answers(comments, head, words, made, own=None, run=None):
+    """Each answer of BOT at head whose author said they will make the change (ANSWER_WILL_FIX) that answers the newest
+    review comment of head, as a Word read from its updated_at (word_time), in the API's order: the one rule of each
+    reader of such an answer, relabel_facts and the review job's step "Whether a fix runs" (the command will-fix).
+    The author's word covers the change that it answered (R2; OSSV-613's architect, 2026-11-28 19:32Z, ruling (A), and
+    21:19Z). An answer names the comment of the author that it answers, never a review, so it answers the newest
+    review comment when that comment of the author was made after the last change of that review comment, its
+    updated_at, which its post or its edit in place sets (21:35Z, N3): made(id) gives that time (made_in), and the
+    answer's own updated_at when it gives none, as the gather step reads it. The newest review comment is the newest of
+    words (head_words of comments) whose carrier is review and whose run is not run, or own, (read, kind) of the review
+    of this run that has not posted yet, when no such comment outranks it: that review posts after each comment that
+    exists now, so no answer answers it. With no review comment, each such answer counts."""
+    asked = newest_word(words, carriers={"review"}, run=run)
+    if own is not None and (asked is None or not outranks(asked[:2], own)):
+        return []
+    found = [(Word(word_time(c), "read", "", "answer", "will-fix", False, None, c), m.group(1)) for c in comments
+             if of_bot(c) and (m := ANSWER_WILL_FIX.match(c.get("body") or "")) and m.group(2) == head]
+    changed = (asked.comment.get("updated_at") or "") if asked else None
+    return [word for word, cid in found if changed is None or (made(cid) or word.read) > changed]
+
+
+def relabel_facts(comments, reviews, head, history, checks=(), run=None, made=None):
     """The facts of label_state for head from what the workflow wrote of it, or None when it wrote nothing of it.
     comments are the item's comments as the API lists them (issues/<n>/comments, with updated_at), reviews() gives the
     pull request's reviews (pulls/<n>/reviews), history() the history of head (commits?sha=<head>), each read only
-    when the facts need it, and checks the import check runs of head (import_checks). Each word comes from head_words
-    and newest_word, in the order of the words on head (OSSV-221's architect, 2026-11-24 01:20Z, 01:26Z, 05:23Z and
-    09:43Z, A3, and 2026-11-25 23:02Z): a review comment and a hold comment of the screen count from the time when
-    their run read the item, never from when they posted. The review side is the newest word that gives a verdict, of
-    a review comment alone, or a refusal, of the line of OWED or of a check run, as review_verdict and newer_word take
-    it: at the same place, a refusal comes after a review comment, as head_words lists them (OSSV-613's architect,
-    round 30, item 1); and an answer at head whose author said they will make the change, a read from its updated_at,
-    when it outranks the newest review comment of head. A blocking finding or the verdict person of the line or of a
-    check run gives no verdict: the review comment of that verdict never posted, so the decision withdrawn says that no
-    comment gives the reason (OSSV-221's architect, round 17, part 4, M1, as kept in round 29). The newest hold (a hold
-    comment of BOT that names head, the line of OWED for screen, or a check run for screen) that outranks the review
-    side gives its fact (hold_fact, or screen_held for the line or a check run); an answer's hold that is tried again
-    gives none. A hold outranks the review side at the same time. Else a refusal of the fresh reader, the newest of the
-    review side, gives {"refused": "review"}: the state refused-review, in which Sami writes the review by hand
-    (2026-11-25 19:29Z). A refused review posts no comment, so the line of OWED for refused or a check run of the reason
-    refused carries it. Else the review side gives the verdict (of its newest review comment), will_fix (of that review
-    comment, or of such an answer), fix_posted (a fix review of head whose run read the item at or after the run of the
-    newest review comment of head read it: fix_read) and fix_stop (a blocking verdict after 2 fix reviews since the
-    author's last own push, the fix reviews of head not counted, as the review job decided it before it posted that
-    fix). A fix review and an answer count only when they answer the newest review comment of head (OSSV-613's
-    architect, 2026-11-28 19:32Z, ruling (A)). Neither names the review that it answers (FIX_MARKER, ANSWER_WILL_FIX),
-    so the order of the words says it: a newer review comment, such as a pass, clears them. With no review side and no
-    hold, a label comment that holds the conflict-state line of head gives no fact: the head goes back to the workflow,
-    and the line goes. run, when given, is the id of the relabel: a relabel gives no word of its own, so no word of that
-    run counts (newest_word), such as its own withdrawal of a check run for a word whose run is not known, which counts
-    from the time when it withdrew."""
+    when the facts need it, checks the import check runs of head (import_checks), and made the time when a comment of
+    the author was made (made_in; by default from comments, then reviews()). Each word comes from head_words and
+    newest_word, in the order of the words on head (OSSV-221's architect, 2026-11-24 01:20Z, 01:26Z, 05:23Z and 09:43Z,
+    A3, and 2026-11-25 23:02Z): a review comment and a hold comment of the screen count from the time when their run
+    read the item, never from when they posted. The review side is the newest word that gives a verdict, of a review
+    comment alone, or a refusal, of the line of OWED or of a check run, as review_verdict and newer_word take it: at
+    the same place, a refusal comes after a review comment, as head_words lists them (OSSV-613's architect, round 30,
+    item 1); and an answer at head whose author said they will make the change, a read from its updated_at, when it
+    answers the newest review comment of head (will_fix_answers). A blocking finding or the verdict person of the line
+    or of a check run gives no verdict: the review comment of that verdict never posted (OSSV-221's architect, round
+    17, part 4, M1, as kept in round 29). The newest hold (a hold comment of BOT that names head, the line of OWED for
+    screen, or a check run for screen) that outranks the review side gives its fact (hold_fact, or screen_held for the
+    line or a check run); an answer's hold that is tried again gives none. A hold outranks the review side at the same
+    time. Else a refusal of the fresh reader, the newest of the review side, gives {"refused": "review"}: the state
+    refused-review, in which Sami writes the review by hand (2026-11-25 19:29Z). A refused review posts no comment, so
+    the line of OWED for refused or a check run of the reason refused carries it. Else the review side
+    gives the verdict (of its newest review comment), will_fix (of that review comment, or of such an answer:
+    will_fix_answers) and fix_posted: a fix review of head counts only when the newest review comment of head before
+    it, by read (fix_read), is the newest review comment of head and gives a blocking finding, so that a fix after a
+    pass, or before a newer review comment, gives no state fix (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A),
+    and 21:19Z). No fix review names the review that it answers (FIX_MARKER), so the order of the words says it.
+    fix_stop is a blocking verdict after 2 fix reviews since the author's last own push, the fix reviews of head not
+    counted, as the review job decided it before it posted that fix. With no review side and no hold, a label comment
+    that holds the conflict-state line of head gives no fact: the head goes back to the workflow, and the line goes.
+    run, when given, is the id of the relabel: a relabel gives no word of its own, so no word of that run counts
+    (newest_word), such as its own withdrawal of a check run for a word whose run is not known, which counts from the
+    time when it withdrew."""
     words = head_words(comments, head, checks)
     said = newest_word(words, kinds={"pass", "blocking", "person", "refused"}, carriers={"review", "line", "check"},
                        run=run, where=lambda word: word.carrier == "review" or word.kind == "refused")
-    # The newest review comment of head, which a fix review or an answer must answer to count (ruling (A) above).
+    # The newest review comment of head, which a fix review must answer to count, as an answer must (will_fix_answers).
     asked = newest_word(words, carriers={"review"}, run=run)
-    answers = [Word(word_time(c), "read", "", "answer", "will-fix", False, None, c) for c in comments
-               if of_bot(c) and (m := ANSWER_WILL_FIX.match(c.get("body") or "")) and m.group(1) == head]
-    answers = [word for word in answers if asked is None or outranks(word[:2], asked[:2])]
+    answers = will_fix_answers(comments, head, words, made or made_in(lambda: comments, reviews), run=run)
     side = newest_word([*answers, *([said] if said else [])])
     hold = newest_word(words, kinds={"hold"}, carriers={"hold", "line", "check"}, run=run,
                        over=side[:2] if side else ("", "read"), where=lambda word: word.why)
@@ -3831,8 +3908,9 @@ def relabel_facts(comments, reviews, head, history, checks=(), run=None):
     own = heads.count(head)
     fix_stop = (verdict == "blocking" and not will_fix and len(heads) - own >= 2
                 and fixes(history(), found, head) - own >= 2)
-    fix_posted = any(of_bot(r) and (m := FIX_MARKER.search(r.get("body") or "")) and m.group(1) == head
-                     and (asked is None or fix_read(r) >= asked.read) for r in found)
+    fix_posted = asked is not None and asked.kind == "blocking" and any(
+        of_bot(r) and (m := FIX_MARKER.search(r.get("body") or "")) and m.group(1) == head
+        and newest_word(words, carriers={"review"}, run=run, until=fix_read(r)) is asked for r in found)
     return {"verdict": verdict, "will_fix": will_fix, "fix_posted": fix_posted, "fix_stop": fix_stop}
 
 
@@ -3947,6 +4025,13 @@ def main(argv):
             return 0
         if len(argv) == 4 and argv[0] == "fixes" and HEAD.fullmatch(argv[3]):
             print(fixes(json_lines(argv[1]), json_lines(argv[2]), argv[3]))
+            return 0
+        if (len(argv) == 5 and argv[0] == "will-fix" and NUMBER.fullmatch(argv[1]) and HEAD.fullmatch(argv[2])
+                and TIME.fullmatch(argv[3]) and argv[4] in RANKS):
+            number, head = argv[1], argv[2]
+            comments = read_comments(number)
+            found = will_fix_answers(comments, head, head_words(comments, head), item_made(number), (argv[3], argv[4]))
+            print("true" if found else "false")
             return 0
         if len(argv) == 3 and argv[0] == "suggestions":
             with open(argv[1], encoding="utf-8") as f:
@@ -4123,7 +4208,8 @@ def main(argv):
                 comments,
                 lambda: gh_objects("--paginate", f"repos/{repo}/pulls/{number}/reviews", "--jq", ".[] | @json"),
                 head, lambda: gh_objects(f"repos/{repo}/commits?sha={head}&per_page=100", "--jq", ".[] | @json"),
-                import_checks(number, head), os.environ.get("RELABEL_RUN", os.environ.get("GITHUB_RUN_ID")) or None)
+                import_checks(number, head), os.environ.get("RELABEL_RUN", os.environ.get("GITHUB_RUN_ID")) or None,
+                item_made(number))
             if found is None:
                 print(f"#{number}: the workflow wrote nothing of {head}, so the labels stay.")
                 return 0

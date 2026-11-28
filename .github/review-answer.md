@@ -151,8 +151,8 @@ The fix gives one JSON object with two keys:
 In these two cases the workflow runs no fix, and the item gets
 `waits-on-theorem` with the next step for Sami:
 
-1. The author said that they will make the change: the `will_fix` of the
-   review or of an answer is `true`.
+1. The author said that they will make the change that this review asks
+   for: the `will_fix` of the review, or of an answer to it, is `true`.
 2. 2 fix reviews posted after the last push of the author, and the review
    at the head still gives a blocking finding. A commit that GitHub made
    from a suggested change is not a push of the author.

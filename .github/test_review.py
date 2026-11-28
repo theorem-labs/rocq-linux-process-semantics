@@ -9169,10 +9169,13 @@ class AnswerFixTest(ReaderRunner):
 
     def test_will_fix_and_a_third_fix_start_no_fix_and_the_item_waits_on_theorem(self):
         """b1 (R2, D4): no fix runs when the author said they will make the change (the will_fix of the answer, of
-        the review, or of an earlier answer at the head), nor when 2 fix reviews since the author's last own push did
-        not make the review pass; a commit that GitHub made from a suggested change is not the author's own push.
-        Each stop gives waits-on-theorem with its label comment. An answer at another head, an outsider's copy of a
-        marker, one fix review, fix reviews of an older push and an outsider's copies of fix reviews start the fix."""
+        the review, or of an answer at the head that answers the newest review comment of the head: here the review
+        comment of run 110, which read #7 after this run did, and a comment of the author made after it,
+        test_a_will_fix_answer_stops_only_the_fix_of_the_review_that_it_answered), nor when 2 fix reviews since the
+        author's last own push did not make the review pass; a commit that GitHub made from a suggested change is not
+        the author's own push. Each stop gives waits-on-theorem with its label comment. An answer at another head, an
+        outsider's copy of a marker, one fix review, fix reviews of an older push and an outsider's copies of fix
+        reviews start the fix."""
         self.pull_request()
         rc, out, got = self.answered("fix", will_fix=True)
         self.assertEqual(rc, 0, out)
@@ -9183,18 +9186,23 @@ class AnswerFixTest(ReaderRunner):
         self.assertEqual(self.label("answer", {"head": HEAD, "will_fix": "true", "fix_stop": "false"},
                                     labels=(AUTHOR_LABEL,)),
                          ([("-", AUTHOR_LABEL), ("+", THEOREM_LABEL)], [self.outside("will-fix")], False))
-        said = {"id": 33, "user": {"login": BOT},
+        newer = review_of(HEAD, "blocking", at="2026-11-02T10:25:00Z", id_=31, run=110, read="2026-11-02T10:20:00Z")
+        asked = {"id": 899, "user": {"login": "mallory"}, "created_at": "2026-11-02T10:28:00Z",
+                 "updated_at": "2026-11-02T10:28:00Z", "body": "I will make the change."}
+        said = {"id": 33, "user": {"login": BOT}, "created_at": "2026-11-02T10:30:00Z",
+                "updated_at": "2026-11-02T10:30:00Z",
                 "body": f"<!-- review-answer 899 will-fix {HEAD} -->\n**Automated answer**"}
         for case, outputs, comments in (("the review's will_fix", self.reviewed(will_fix=True), []),
-                                        ("an answer at the head", self.reviewed(), [said])):
+                                        ("an answer at the head", self.reviewed(), [newer, asked, said])):
             with self.subTest(case=case):
                 rc, out, fixable = self.fixable("review", outputs, comments=comments)
                 self.assertEqual((rc, fixable["fix"], fixable["will_fix"]), (0, "false", "true"), out)
                 self.assertEqual(self.label("review", {"head": HEAD, "verdict": "blocking", "will_fix": "true",
                                                        "fix_stop": "false"})[:2],
                                  ([("+", THEOREM_LABEL)], [self.outside("will-fix")]))
-        for case, comments in (("an answer at another head", [dict(said, body=said["body"].replace(HEAD, OTHER_HEAD))]),
-                               ("an outsider's copy", [dict(said, user={"login": "mallory"})])):
+        for case, comments in (("an answer at another head",
+                                [newer, asked, dict(said, body=said["body"].replace(HEAD, OTHER_HEAD))]),
+                               ("an outsider's copy", [newer, asked, dict(said, user={"login": "mallory"})])):
             with self.subTest(case=case):
                 rc, out, fixable = self.fixable("review", self.reviewed(), comments=comments)
                 self.assertEqual((rc, fixable["fix"], fixable["will_fix"]), (0, "true", "false"), out)
@@ -9222,6 +9230,94 @@ class AnswerFixTest(ReaderRunner):
             with self.subTest(case=case):
                 rc, out, fixable = self.fixable("review", self.reviewed(), commits=commits, reviews=reviews)
                 self.assertEqual((rc, fixable["fix"], fixable["fix_stop"]), (0, "true", "false"), out)
+
+    # The read of the step FIXABLE of the answers at the head whose author said they will make the change: rules.py
+    # will-fix, the one rule that relabel_facts reads too (will_fix_answers; OSSV-613's architect, 2026-11-28 21:19Z,
+    # (i)). Also what a control puts in its place: ANY_WILL_FIX is the read of before that ruling, which counts each
+    # such answer at the head, whatever review it answered.
+    WILL_FIX_READ = ('  said=$(python3 .github/review/rules.py will-fix "$NUMBER" "$head" "$STARTED" "$VERDICT") \\\n'
+                     '    || { echo "::error::the comments of #$NUMBER could not be read."; exit 1; }\n'
+                     '  [ "$said" != true ] || will_fix=true\n')
+    ANY_WILL_FIX = (WILL_FIX_READ,
+                    '  said=$(HEAD=$head gh api --paginate "repos/$REPO/issues/$NUMBER/comments" --jq \'[.[]\n'
+                    '    | select(.user.login == "github-actions[bot]"\n'
+                    '             and ((.body // "") | test("^<!-- review-answer [0-9]+ will-fix " + $ENV.HEAD'
+                    ' + " -->(\\n|$)")))]\n'
+                    '    | length\' | awk \'{ n += $1 } END { print n + 0 }\') \\\n'
+                    '    || { echo "::error::the comments of #$NUMBER could not be read."; exit 1; }\n'
+                    '  (( said == 0 )) || will_fix=true\n')
+    # The rule of rules.py will_fix_answers by which such an answer answers the newest review comment of the head:
+    # when the comment of the author that it answers was made after that review comment last changed, and never the
+    # review of this run, which has not posted (OSSV-613's architect, 2026-11-28 21:35Z, N3). And what a control puts
+    # in its place: BY_POST is the rule of before N3 (21:19Z, (i)), which ordered the answer as a word read when it
+    # posted (its updated_at) against the newest review comment by its read, or the review of this run from STARTED.
+    FOUND_ANSWERS = ('    found = [(Word(word_time(c), "read", "", "answer", "will-fix", False, None, c), m.group(1))'
+                     ' for c in comments\n'
+                     '             if of_bot(c) and (m := ANSWER_WILL_FIX.match(c.get("body") or ""))'
+                     ' and m.group(2) == head]\n')
+    ANSWERS_MADE = ('    changed = (asked.comment.get("updated_at") or "") if asked else None\n'
+                    '    return [word for word, cid in found if changed is None or (made(cid) or word.read) >'
+                    ' changed]\n')
+    ANSWER_RULE = ('    if own is not None and (asked is None or not outranks(asked[:2], own)):\n'
+                   '        return []\n' + FOUND_ANSWERS + ANSWERS_MADE)
+    BY_POST = (ANSWER_RULE,
+               '    newest = asked[:2] if asked and (own is None or outranks(asked[:2], own)) else own\n'
+               + FOUND_ANSWERS
+               + '    return [word for word, _cid in found if newest is None or outranks(word[:2], newest)]\n')
+
+    def test_a_will_fix_answer_stops_only_the_fix_of_the_review_that_it_answered(self):
+        """OSSV-613's architect's rulings of 2026-11-28 21:19Z, (i), and 21:35Z, N3: the step "Whether a fix runs"
+        (FIXABLE) of a review with a blocking finding of mallory's #7 at HEAD counts an answer at HEAD whose author said
+        they will make the change only when it answers the newest review comment of HEAD (R2: the author's word covers
+        the change that it answered), by the rule of relabel_facts (rules.py will-fix and will_fix_answers): when the
+        comment of mallory that it answers was made after that review comment last changed. The review of this run has
+        not posted, and is the newest from the time when the trust job of this run read #7 (STARTED, 10:00) unless a
+        review comment of another run is newer: no answer answers it, as it posts after them. Run 90's blocking review
+        read #7 at 09:00 and posted at 09:10. (a) mallory's comment 899 (09:20), and its answer (09:30), before this run
+        read #7: the fix of this review runs. (b) The same comment, whose answer posted at 10:05, after this run read
+        #7: it answered the older review of run 90, so the fix runs. (c) As (b), with the review comment of run 110,
+        which read #7 at 10:20 and posted at 10:25, newer than this run's read: the fix runs. (d) mallory's comment 900
+        at 10:28, after that review comment, and its answer at 10:30: no fix runs, and will_fix is true. (e) mallory's
+        comment 899 at 10:22, after run 110 read #7 but before its review comment posted, and its answer at 10:30: it
+        answered the review of run 90, so the fix runs. The controls: the read of before (i) (ANY_WILL_FIX) counts each
+        answer, so no fix runs; the rule of before N3 (BY_POST), which orders the answer by when it posted, counts the
+        answer of (b) and of (e), so the fix does not run there."""
+        self.pull_request()
+        older = review_of(HEAD, "blocking", at="2026-11-02T09:10:00Z", run=90, read="2026-11-02T09:00:00Z")
+        newer = review_of(HEAD, "blocking", at="2026-11-02T10:25:00Z", id_=31, run=110, read="2026-11-02T10:20:00Z")
+
+        def said(cid, at):
+            return {"id": cid, "user": {"login": "mallory"}, "created_at": at, "updated_at": at,
+                    "body": "I will make the change."}
+
+        def answer(cid, at):
+            return {"id": 33, "user": {"login": BOT}, "created_at": at, "updated_at": at,
+                    "body": f"<!-- review-answer {cid} will-fix {HEAD} -->\n**Automated answer**\n\nYou will fix it."}
+
+        before = said(899, "2026-11-02T09:20:00Z")
+        for case, comments, fix, by_post in (
+                ("(a) an answer before this run read #7", [older, before, answer(899, "2026-11-02T09:30:00Z")],
+                 "true", "true"),
+                ("(b) an answer to the older review after this run read #7",
+                 [older, before, answer(899, "2026-11-02T10:05:00Z")], "true", "false"),
+                ("(c) an answer before a newer review comment",
+                 [older, before, answer(899, "2026-11-02T10:05:00Z"), newer], "true", "true"),
+                ("(d) an answer to a comment made after it",
+                 [older, newer, said(900, "2026-11-02T10:28:00Z"), answer(900, "2026-11-02T10:30:00Z")],
+                 "false", "false"),
+                ("(e) an answer to a comment made before it posted",
+                 [older, said(899, "2026-11-02T10:22:00Z"), newer, answer(899, "2026-11-02T10:30:00Z")],
+                 "true", "false")):
+            with self.subTest(case=case):
+                def run():
+                    return self.fixable("review", self.reviewed(), comments=comments)
+
+                for want, ran in ((fix, run),
+                                  ("false", lambda: self.changed_step("review", self.FIXABLE, *self.ANY_WILL_FIX, run)),
+                                  (by_post, lambda: self.changed_rules(*self.BY_POST, run))):
+                    rc, out, fixable = ran()
+                    self.assertEqual((rc, fixable["fix"], fixable["will_fix"]),
+                                     (0, want, "false" if want == "true" else "true"), out)
 
     def refusing(self, reason):
         """A fresh reader that refuses each text, with reason: a function of the request's body."""
@@ -18983,9 +19079,9 @@ class ImportCheckTest(ReaderRunner):
         -f screen=true. The trust job gives the route review and no outsider, so no screen runs, and the review comment
         of that run holds no marker <!-- review-screened <head> -->. The review passes a change of Markdown files
         alone. A relabel of the head (run 140, another run than the review's) then records no import check run: its
-        decision is screen, and the label comment says that no screen passed the head. The same path after a run whose
-        route was screen and whose screen passed records the check run: the review comment of that run holds the
-        marker."""
+        decision is screen, and the label comment says that the workflow recorded no screen of the head that passed in
+        a run that also reviewed it (rules.py UNSCREENED). The same path after a run whose route was screen and whose
+        screen passed records the check run: the review comment of that run holds the marker."""
         self.permissions(alice="write", mallory="read")
         self.serve_item(7, "mallory", kind="pr", head=HEAD)
         self.serve(f"repos/{REPO}/actions/runs", {"workflow_runs": []})
@@ -19499,11 +19595,12 @@ class ImportCheckTest(ReaderRunner):
         request. When the newest review comment is the screened one, the relabel records the check run. When a hold
         comment of the screen comes between the two review comments, the relabel records no check run (the decision is
         held), and withdraws the one that is still success, because an automated screen held the head. Its label comment
-        says that a screen held the head after the screened review, not that no screen passed it. OSSV-221's
-        architect's ruling of 2026-11-20 22:21Z: when the newest screened review comment gave a blocking finding, or a
-        review comment newer than it did, and the withdrawal of that run failed, a pass by hand after it does not stop
-        the withdrawal: the relabel withdraws the check run that still stands, for that blocking finding (the decision
-        screened), and the label comment says that the screen and the review passed the pull request."""
+        says that a screen held the head after the screened review, not that the workflow recorded no screen that passed
+        it (UNSCREENED). OSSV-221's architect's ruling of 2026-11-20 22:21Z: when the newest screened review comment
+        gave a blocking finding, or a review comment newer than it did, and the withdrawal of that run failed, a pass by
+        hand after it does not stop the withdrawal: the relabel withdraws the check run that still stands, for that
+        blocking finding (the decision screened), and the label comment says that the screen and the review passed the
+        pull request."""
         listed, _others = self.recorded()
         screened = review_of(HEAD, at=ago(90), run=80)
         by_hand = review_of(HEAD, at=ago(30), id_=31, screened=False, run=90)
@@ -19584,10 +19681,10 @@ class ImportCheckTest(ReaderRunner):
         the relabel reads the state earlier with no why, and gives the decision hand: #7 gets the state decide,
         waits-on-theorem, and a label comment that says that the screen and the review passed the pull request (rules.py
         PASSED), with Sami's steps of the import. (Before ruling (A), the review comment of this run replaced the
-        screened one, so that no screened word was left, and the label comment said that no screen passed the head,
-        rules.py UNSCREENED: round 36's fresh reader, item 1.) After a merge conflict of OTHER_HEAD, whose label comment
-        still holds the marker line of HEAD, and a push back to HEAD, the state also comes from this run and the check
-        run, never from the label comment of OTHER_HEAD. A blocking finding or the verdict person, with the decision
+        screened one, so that no screened word was left, and the relabel gave the decision screen and its text (rules.py
+        UNSCREENED): round 36's fresh reader, item 1.) After a merge conflict of OTHER_HEAD, whose label comment still
+        holds the marker line of HEAD, and a push back to HEAD, the state also comes from this run and the check run,
+        never from the label comment of OTHER_HEAD. A blocking finding or the verdict person, with the decision
         hand, withdraws the check run and sets the state of the verdict. When the screened review of HEAD gave a
         blocking finding instead (#7 waits on its author), a pass by hand gets the decision screened: it records
         nothing, and withdraws a check run of HEAD that still stands (its withdrawal failed, say) for the blocking
@@ -19596,10 +19693,11 @@ class ImportCheckTest(ReaderRunner):
         With no withdrawal by this run, the relabel decides screened too, and its label comment says that the screen
         and the review passed #7. After that withdrawal, which names no time (from none), the relabel reads it as the
         newest word, and those review comments name no run, so no comment gives its reason: the decision withdrawn,
-        with the text that no comment gives the reason (rules.py NO_REASON). With no review comment of HEAD whose run
-        screened it, and no check run of HEAD that stands, a pass gets the decision screen, and the label comment says
-        that no screen passed the head. With such a check run, the decision is hand (round 12, item 3; the test of a
-        second pass by hand below). review-held comes off in each case."""
+        with the text that a run found a reason to withdraw the check (rules.py NO_REASON). With no review comment of
+        HEAD whose run screened it, and no check run of HEAD that stands, a pass gets the decision screen, and the label
+        comment says that the workflow recorded no screen of the head that passed in a run that also reviewed it
+        (rules.py UNSCREENED). With such a check run, the decision is hand (round 12, item 3; the test of a second pass
+        by hand below). review-held comes off in each case."""
         listed, _others = self.recorded()
         marker = rules.import_marker(HEAD, self.LPS)
         old = {"id": 40, "user": {"login": BOT}, "created_at": ago(90), "updated_at": ago(90),
@@ -19681,9 +19779,10 @@ class ImportCheckTest(ReaderRunner):
         review, or replace the one posted before"), as a review with no screen never replaces a screened review comment
         of its head (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A)). A relabel of HEAD after that (a change of
         REPO_PAIRS_IMPORT_PATHS, say) reads the state earlier: it must still find that the check run stands and keep #7
-        in the state import, not give it decide with the text that no screen passed the head and that the workflow did
-        not record the check. So must a relabel after a pass by hand that replaced the screened run's review comment
-        before that ruling, so that the marker <!-- review-screened <head> --> of the screened run went."""
+        in the state import, not give it decide with the text that the workflow recorded no screen of the head that
+        passed in a run that also reviewed it (rules.py UNSCREENED). So must a relabel after a pass by hand that
+        replaced the screened run's review comment before that ruling, so that the marker
+        <!-- review-screened <head> --> of the screened run went."""
         listed, _others = self.recorded()
         screened = review_of(HEAD, at=ago(90))
         old = {"id": 40, "user": {"login": BOT}, "created_at": ago(90), "updated_at": ago(90),
@@ -21103,7 +21202,7 @@ class ImportCheckTest(ReaderRunner):
         ruling of 2026-11-27 21:00Z, architect-rulings v21). A relabel
         of HEAD then reads a pass with no screen and the line: the state unscreened, with the reason blocking, which no
         comment gives. Its decision is withdrawn (OSSV-613's architect, 2026-11-28 06:13Z, item A; screen before it),
-        so the label comment says that no comment gives the reason of a withdrawal (NO_REASON), not that the screen and
+        so the label comment says that a run found a reason to withdraw the check (NO_REASON), not that the screen and
         the review passed it, and no log says that a screen passed the head. It withdraws for the line and finds no
         check run of HEAD that stands. The line stays all the same (OSSV-221's architect, 2026-11-22 14:21Z and
         16:06Z): alice's pass replaced her blocking review of run 100, and the decide step reads no review with no
@@ -23124,8 +23223,8 @@ class ImportCheckTest(ReaderRunner):
         HEAD and recorded check run 901. Run 100 then gave HEAD a blocking finding: its post job withdrew 901, its
         comment job recorded <!-- withdraw-owed <head> blocking 100 -->, and GitHub refused the post of its review. So
         the screened pass of run 70 is still the newest review comment of HEAD, and no comment gives the reason of the
-        line. A relabel of HEAD gets the decision withdrawn. Its label comment says that a later run withdrew the check
-        and that no comment gives the reason, and names Sami's review of the head by hand as the next step. That text
+        line. A relabel of HEAD gets the decision withdrawn. Its label comment says that a run found a reason to
+        withdraw the check (rules.py NO_REASON), and names Sami's review of the head by hand as the next step. That text
         takes the place of the text that the screen and the review passed the pull request, and of the steps of the
         import. The state label stays waits-on-theorem. A relabel whose decision is screened for another reason keeps
         that text and those steps: a pass by hand follows a screened blocking finding (the state earlier). On the
@@ -23180,16 +23279,17 @@ class ImportCheckTest(ReaderRunner):
     def test_a_relabel_in_the_state_earlier_whose_why_no_comment_gives_gets_the_decision_withdrawn(self):
         """OSSV-613's architect, 2026-11-28 06:13Z, item A: in the state earlier, a relabel with the verdict pass whose
         why no comment of the workflow gives gets the decision withdrawn, as in the state screened, and its label
-        comment says that no comment gives the reason (rules.py NO_REASON), with Sami's review by hand as the next step
-        (REVIEW_AGAIN). The newest review comment of HEAD of mallory's #7 is alice's pass by hand of run 130, which read
-        the item 20 minutes ago. (i) Check run 901 of the screened pass of run 100, which read the item 60 minutes ago,
-        stands with the conclusion success, and the label comment holds <!-- withdraw-owed HEAD blocking 120 <read> -->
-        of run 120, which read the item 40 minutes ago and whose comment never posted: the cause unposted. (ii) An older
-        screened review comment of run 90, which read the item 70 minutes ago, gives a blocking finding, and run 120
-        withdrew 901 for its refused review; (iii) as (ii), but run 120 recorded the check run of not-approved for the
-        verdict person. No comment of run 120 posted and no line stands, so the check run gives the why: the cause
-        neutral, with that check run. The control, relabeled as before item A (relabeled_before), gives the decision
-        screened with the why, and its label comment says that the screen and the review passed the pull request."""
+        comment says that a run found a reason to withdraw the check (rules.py NO_REASON), with Sami's review by hand as
+        the next step (REVIEW_AGAIN). The newest review comment of HEAD of mallory's #7 is alice's pass by hand of run
+        130, which read the item 20 minutes ago. (i) Check run 901 of the screened pass of run 100, which read the item
+        60 minutes ago, stands with the conclusion success, and the label comment holds
+        <!-- withdraw-owed HEAD blocking 120 <read> --> of run 120, which read the item 40 minutes ago and whose comment
+        never posted: the cause unposted. (ii) An older screened review comment of run 90, which read the item 70
+        minutes ago, gives a blocking finding, and run 120 withdrew 901 for its refused review; (iii) as (ii), but run
+        120 recorded the check run of not-approved for the verdict person. No comment of run 120 posted and no line
+        stands, so the check run gives the why: the cause neutral, with that check run. The control, relabeled as before
+        item A (relabeled_before), gives the decision screened with the why, and its label comment says that the screen
+        and the review passed the pull request."""
         relabel = dict(self.RELABEL, started=ago(-1))
         read = ago(40)
         hand = review_of(HEAD, at=ago(15), id_=31, screened=False, run=130, read=ago(20))
@@ -23240,12 +23340,12 @@ class ImportCheckTest(ReaderRunner):
         review by hand of run 110: the state unscreened, which only the decide step reads, as the comment job replaces
         the newest review comment of the item unless it is a screened review comment of the same head, of any verdict
         (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A)), and so never leaves that review beside the pass. The
-        decision is withdrawn, with the cause neutral and check run 901, and the label comment says that no comment
-        gives the reason (rules.py NO_REASON), with Sami's review by hand as the next step (REVIEW_AGAIN): no PASSED, no
-        steps of the import and no claim that the workflow recorded the check. The control, relabeled as before the
-        ruling of 08:11Z (GIVEN_RULE), gives the decision screened for earlier, whose label comment says that the screen
-        and the review passed the pull request (PASSED), and screen for unscreened (UNSCREENED), each with the steps of
-        the import."""
+        decision is withdrawn, with the cause neutral and check run 901, and the label comment says that a run found a
+        reason to withdraw the check (rules.py NO_REASON), with Sami's review by hand as the next step (REVIEW_AGAIN):
+        no PASSED, no steps of the import and no claim that the workflow recorded the check. The control, relabeled as
+        before the ruling of 08:11Z (GIVEN_RULE), gives the decision screened for earlier, whose label comment says that
+        the screen and the review passed the pull request (PASSED), and screen for unscreened (UNSCREENED), each with
+        the steps of the import."""
         relabel = dict(self.RELABEL, started=ago(-1))
         read, since = ago(70), ago(40)
         hand = review_of(HEAD, at=ago(15), id_=31, screened=False, run=130, read=ago(20))
@@ -23376,7 +23476,8 @@ class ImportCheckTest(ReaderRunner):
         screen, so the post job reads whether a check run of HEAD stands. While 901 stands, the decision is hand. With
         no check run that stands, the decision is screen. The label step then writes the labels of a relabel
         (OSSV-613's architect, 2026-11-28 16:05Z and 18:22Z; relabelled), which reads the same: #7 stays import while
-        901 stands, and else gets decide, with the text that no screen passed the head."""
+        901 stands, and else gets decide, with the text that the workflow recorded no screen of the head that passed in
+        a run that also reviewed it (rules.py UNSCREENED)."""
         listed, _others = self.recorded()
         by_hand = review_of(HEAD, at=ago(30), screened=False)
         old = {"id": 40, "user": {"login": BOT}, "created_at": ago(90), "updated_at": ago(90),
@@ -23533,9 +23634,10 @@ class ImportCheckTest(ReaderRunner):
         its decision (here, at the read of the files of #7) gives the comment job no decision, and the label comment
         would then say that the screen and the review passed the head. So the label step of a relabel whose post job
         failed or was cancelled writes no label and no label comment, and its log says so. The same relabel whose post
-        job succeeded gets the decision screen, and the label comment says that no screen passed the head. A skipped
-        post job (HeadScheduleTest's stand-in for a relabel; in a run, the post job of a relabel runs whenever its
-        comment job does) leaves the label step as it was: it writes the label comment."""
+        job succeeded gets the decision screen, and the label comment says that the workflow recorded no screen of the
+        head that passed in a run that also reviewed it (rules.py UNSCREENED). A skipped post job (HeadScheduleTest's
+        stand-in for a relabel; in a run, the post job of a relabel runs whenever its comment job does) leaves the label
+        step as it was: it writes the label comment."""
         review = review_of(HEAD, screened=False)
         said = ("#7: the post job of this relabel failed or was cancelled, so the workflow changes neither its labels "
                 "nor its label comment.")
@@ -24081,8 +24183,8 @@ class ImportCheckTest(ReaderRunner):
         not run. So the three steps of a relabel of HEAD run, and they write the state label and the label comment that
         a relabel of HEAD gives now: the state earlier, as the screened pass of run 100 is older than the line, and the
         decision withdrawn, as no comment gives the reason of the withdraw-owed line of run 120 (OSSV-613's architect,
-        2026-11-28 06:13Z, item A), so the state decide, with waits-on-theorem, the text that no comment gives the
-        reason of a withdrawal (rules.py NO_REASON) and Sami's review by hand as the next step (REVIEW_AGAIN). At the
+        2026-11-28 06:13Z, item A), so the state decide, with waits-on-theorem, the text that a run found a reason to
+        withdraw the check (rules.py NO_REASON) and Sami's review by hand as the next step (REVIEW_AGAIN). At the
         end no success stands, no label comment says that the workflow recorded the check, and a relabel of HEAD at the
         end (relabel_at_the_end) changes nothing on #7: the label of run 120 is the one that the relabel gives. The
         controls: the give-way branch of 972a0ebb (GIVE_WAY_972A0EBB) skips the three steps, and the label comment of
@@ -24090,8 +24192,7 @@ class ImportCheckTest(ReaderRunner):
         (relabeled_before) gives the decision screened for the state earlier with a why, and writes the text that the
         screen and the review passed the pull request (rules.py PASSED), with Sami's steps of the import. (Before
         ruling (A), the review of run 130 replaced the review comment of run 100, the relabel read the state
-        unscreened, and that control wrote the text that no screen passed HEAD in a run that also reviewed it, rules.py
-        UNSCREENED.)"""
+        unscreened, and that control wrote the text of the decision screen, rules.py UNSCREENED.)"""
         comments, labels, checks, done = self.reviewers_order()
         got, outcomes = done["120"]
         body = self.label_body(comments)
@@ -24126,9 +24227,9 @@ class ImportCheckTest(ReaderRunner):
         relabel of HEAD at the end (relabel_at_the_end) reads the state earlier with the why blocking, which the review
         comment of run 120 gives: the decision screened, and its label comment says that the screen and the review
         passed the pull request (rules.py PASSED). (ii) Run 130 alone, with no withdrawal and no withdraw-owed line:
-        the state unscreened with no why, and the label comment of the relabel at the end says that no screen passed
-        HEAD in a run that also reviewed it (rules.py UNSCREENED). In each, relabeled as before item A
-        (relabeled_before, in the post job of the relabel) gives the same label comment."""
+        the state unscreened with no why, and the label comment of the relabel at the end says that the workflow
+        recorded no screen of HEAD that passed in a run that also reviewed it (rules.py UNSCREENED). In each, relabeled
+        as before item A (relabeled_before, in the post job of the relabel) gives the same label comment."""
         _label, step, _text = rules.STATES["decide"]
         ci = ("100", dict(self.REVIEWED, started=ago(60)), "pass", {})
         rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
@@ -24162,12 +24263,12 @@ class ImportCheckTest(ReaderRunner):
         with no screen never replaces: OSSV-613's architect, 2026-11-28 19:32Z, ruling (A)), the verdict pass and the
         why of run 120, which no comment gives: the decision withdrawn. For blocking and person, the withdraw-owed line
         of run 120 gives the why (the cause unposted); for refused, which writes no line, check run 901 gives it (the
-        cause neutral). The label comment then has the state decide, the text that no comment gives the reason
-        (rules.py NO_REASON) and Sami's review by hand as the next step (REVIEW_AGAIN), and no success stands. The
+        cause neutral). The label comment then has the state decide, the text that a run found a reason to withdraw the
+        check (rules.py NO_REASON) and Sami's review by hand as the next step (REVIEW_AGAIN), and no success stands. The
         control, relabeled as before item A (relabeled_before), gives the decision screened for the state earlier with
         a why, and writes the text that the screen and the review passed the pull request (PASSED). (Before ruling (A),
-        the decide step read the state unscreened, and that control wrote the text that no screen passed HEAD in a run
-        that also reviewed it, UNSCREENED.)"""
+        the decide step read the state unscreened, and that control wrote the text of the decision screen,
+        UNSCREENED.)"""
         _label, step, _text = rules.STATES["decide"]
         for interleaved, verdict, cause in ((False, "person", "unposted"), (False, "refused", "neutral"),
                                             (True, "blocking", "unposted"), (True, "person", "unposted"),
@@ -24218,8 +24319,8 @@ class ImportCheckTest(ReaderRunner):
         each order of refused_then_by_hand, the decide step of run 130 reads the why refused, which no comment gives,
         and the withdrawal 901 that stands: the decision withdrawn, cause neutral, check 901, from the read of run
         120. (In the deep review's order, only that check run of not-approved stands, and no success was ever
-        recorded.) Its label comment has the state decide, the text that no comment gives the reason (rules.py
-        NO_REASON) and the next step REVIEW_AGAIN, no success stands, and a relabel of HEAD at the end
+        recorded.) Its label comment has the state decide, the text that a run found a reason to withdraw the check
+        (rules.py NO_REASON) and the next step REVIEW_AGAIN, no success stands, and a relabel of HEAD at the end
         (relabel_at_the_end) leaves #7 as it is. The control, by_hand as 8e0d84b1 made it (BY_HAND_8E0D84B1) with the
         label step of a668477f (label_a668477f), which writes the label of that decision (since OSSV-613's architect's
         ruling of 2026-11-28 16:05Z, the label step of a pass by hand writes the labels of a relabel, whatever the
@@ -24276,8 +24377,8 @@ class ImportCheckTest(ReaderRunner):
         at the end (relabel_at_the_end) leaves #7 as it is. The control, with the state of the read (STATE_AFTER) and
         the label step of a668477f (label_a668477f), which writes the label of that decision (since OSSV-613's
         architect's ruling of 2026-11-28 16:05Z, the label step of a pass by hand writes the labels of a relabel,
-        whatever the decision of by_hand), gives the decision withdrawn, whose text says that no comment gives the
-        reason (NO_REASON), and the relabel at the end changes it."""
+        whatever the decision of by_hand), gives the decision withdrawn, whose text says that a run found a reason to
+        withdraw the check (NO_REASON), and the relabel at the end changes it."""
         ci = ("100", dict(self.REVIEWED, started=ago(60)), "pass", {})
         rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
                     {"event": "workflow_dispatch", "named": HEAD})
@@ -24955,13 +25056,13 @@ class ImportCheckTest(ReaderRunner):
         19:32Z, ruling (A)): the decision is hand, with no success that stands; (iii) a screened blocking review of run
         100, which read #7 40 minutes ago: the decision is screened. In each, the label step writes the output relabel,
         and the three steps of a relabel of HEAD write the label comment of the state decide that a relabel gives after
-        the review comment of run 120 posted: the text that no screen passed HEAD in a run that also reviewed it
-        (rules.py UNSCREENED) for (i), as no screened word is there, and the text that the screen and the review passed
-        the pull request (rules.py PASSED) for (ii), the state earlier, and (iii). (Before ruling (A), the review
-        comment of run 120 replaced the screened pass of (ii), and the relabel wrote UNSCREENED: round 36's fresh
-        reader, item 1.) A relabel of HEAD at the end (relabel_at_the_end) leaves #7 as it is. The control, the label
-        step of a668477f (label_a668477f), skips the three steps and writes the label of the decision of the post job:
-        the same for each."""
+        the review comment of run 120 posted: the text that the workflow recorded no screen of HEAD that passed in a run
+        that also reviewed it (rules.py UNSCREENED) for (i), as no screened word is there, and the text that the screen
+        and the review passed the pull request (rules.py PASSED) for (ii), the state earlier, and (iii). (Before ruling
+        (A), the review comment of run 120 replaced the screened pass of (ii), and the relabel wrote UNSCREENED: round
+        36's fresh reader, item 1.) A relabel of HEAD at the end (relabel_at_the_end) leaves #7 as it is. The control,
+        the label step of a668477f (label_a668477f), skips the three steps and writes the label of the decision of the
+        post job: the same for each."""
         label = {"id": 40, "user": {"login": BOT}, "created_at": ago(70), "updated_at": ago(70),
                  "body": rules.label_comment("working")}
         by_hand = dict(self.BY_HAND, started=ago(20))
@@ -25048,9 +25149,9 @@ class ImportCheckTest(ReaderRunner):
         why of run 110, which the comment of run 110 gives, and decides screened. (Before ruling (A), the review comment
         of run 110 replaced the screened pass of run 100, and the post job of run 130 decided screen.) In each, the
         three steps of a relabel of HEAD after the label step of run 130 read the why blocking, which 901 gives and no
-        comment does now: the decision withdrawn, so the text that no comment gives the reason that the newest run that
-        found one found (rules.py NO_REASON) and the next step REVIEW_AGAIN (assertHandEnds). The control writes the
-        text of the decision of the post job of run 130: for S1, screen, that no screen passed HEAD in a run that also
+        comment does now: the decision withdrawn, so the text that a run found a reason to withdraw the check (rules.py
+        NO_REASON) and the next step REVIEW_AGAIN (assertHandEnds). The control writes the text of the decision of the
+        post job of run 130: for S1, screen, that the workflow recorded no screen of HEAD that passed in a run that also
         reviewed it (rules.py UNSCREENED); for S2, screened, that the screen and the review passed the pull request
         (rules.py PASSED)."""
         withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"
@@ -25078,17 +25179,16 @@ class ImportCheckTest(ReaderRunner):
         post job reads the state screened and the why of run 125, which the comment of run 125 gives, and decides
         screened. Its review comment then replaces the comment of run 125. The three steps of a relabel of HEAD after
         the label step of run 130 read the state earlier and the why of run 125, which no comment gives now: the
-        decision withdrawn, so the text that no comment gives the reason that the newest run that found one found
-        (rules.py NO_REASON) and the next step REVIEW_AGAIN (assertHandEnds). That text is true here, and does not say
-        that no comment asks for a change (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A), on round 36's fresh
-        reader, item 4): at the end the review comments of HEAD are those of runs 120 and 130, the newest word that
-        withdraws is of run 125, and no comment gives its reason (rules.py reason_posted), while the comment of run 120
-        still gives the older reason of run 120. The control writes the text of the decision screened, that the screen
-        and the review passed the pull request (rules.py PASSED)."""
+        decision withdrawn, so the text that a run found a reason to withdraw the check (rules.py NO_REASON) and the
+        next step REVIEW_AGAIN (assertHandEnds). That text is true here, and says nothing of the comments (OSSV-613's
+        architect, 2026-11-28 19:32Z, ruling (A), on round 36's fresh reader, item 4, and 21:35Z, N1): at the end the
+        review comments of HEAD are those of runs 120 and 130, the newest word that withdraws is of run 125, and no
+        comment gives its reason (rules.py reason_posted), while the comment of run 120 still gives the older reason of
+        run 120. The control writes the text of the decision screened, that the screen and the review passed the pull
+        request (rules.py PASSED)."""
         self.assertEqual(rules.NO_REASON, "The automated review passed this pull request. A run of the workflow found "
                                           "a reason to withdraw the check `repo-pairs/import-approved` from its head "
-                                          "commit. No comment on this pull request gives the reason that the newest "
-                                          "such run found. So no such check approves this head commit for the import.")
+                                          "commit. So no such check approves this head commit for the import.")
         withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"
         by_hand = {"event": "workflow_dispatch", "screened": False}
         rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
@@ -25122,11 +25222,12 @@ class ImportCheckTest(ReaderRunner):
         review; (ii) it gave a blocking finding, records 901 too, and its review comment posts and stays. Then the
         comment job of run 130, whose read is newer, so it does not give way. The three steps of a relabel of HEAD after
         its label step read #7 after its review comment posted: (i) the why refused of 901, which no comment gives, so
-        the decision withdrawn, the text that no comment gives the reason (rules.py NO_REASON) and the next step
-        REVIEW_AGAIN; (ii) the state earlier and the why blocking, which the review comment of run 120 gives, so the
-        decision screened, the text that the screen and the review passed the pull request (rules.py PASSED) and Sami's
-        steps of the import (assertHandEnds). The control writes the text of the decision screen of the post job of run
-        130, that no screen passed HEAD in a run that also reviewed it (rules.py UNSCREENED)."""
+        the decision withdrawn, the text that a run found a reason to withdraw the check (rules.py NO_REASON) and the
+        next step REVIEW_AGAIN; (ii) the state earlier and the why blocking, which the review comment of run 120 gives,
+        so the decision screened, the text that the screen and the review passed the pull request (rules.py PASSED) and
+        Sami's steps of the import (assertHandEnds). The control writes the text of the decision screen of the post job
+        of run 130, that the workflow recorded no screen of HEAD that passed in a run that also reviewed it (rules.py
+        UNSCREENED)."""
         _label, step_, _text = rules.STATES["decide"]
         by_hand = {"event": "workflow_dispatch", "screened": False}
         hand = dict(self.BY_HAND, started=ago(20))
@@ -25189,14 +25290,20 @@ class ImportCheckTest(ReaderRunner):
     POST_STEP = "Post the review, or replace the one posted before"
     SPARES_SCREENED = '" (pass|blocking|person)( will-fix)? -->$"'
     REPLACE_SCREENED_PASS = (SPARES_SCREENED, '" (blocking|person)( will-fix)? -->$"')
-    # The tests of rules.py relabel_facts that a fix review of the head and an answer at it whose author said they will
-    # make the change count only when they answer the newest review comment of the head (the same ruling), and what a
-    # control puts in their place: ANY_FIX counts each fix review of the head, and ANY_ANSWER each such answer at it,
-    # as before that ruling.
-    FIX_ANSWERS = "and (asked is None or fix_read(r) >= asked.read) for r in found"
-    ANY_FIX = (FIX_ANSWERS, "for r in found")
-    WILL_FIX_ANSWERS = "    answers = [word for word in answers if asked is None or outranks(word[:2], asked[:2])]\n"
-    ANY_ANSWER = (WILL_FIX_ANSWERS, "")
+    # The tests of rules.py that a fix review of the head and an answer at it whose author said they will make the
+    # change count only when they answer the newest review comment of the head (the same ruling), a fix review only
+    # when that review comment gives a blocking finding (OSSV-613's architect, 2026-11-28 21:19Z, (ii)), and what a
+    # control puts in their place: ANY_FIX counts each fix review of the head and ANY_ANSWER each such answer at it, as
+    # before ruling (A); FIX_OF_ANY counts a fix review that answers the newest review comment whatever its verdict, as
+    # before (ii). ANY_ANSWER changes will_fix_answers, which relabel_facts and rules.py will-fix both read.
+    FIX_ANSWERS = ('    fix_posted = asked is not None and asked.kind == "blocking" and any(\n'
+                   '        of_bot(r) and (m := FIX_MARKER.search(r.get("body") or "")) and m.group(1) == head\n'
+                   '        and newest_word(words, carriers={"review"}, run=run, until=fix_read(r)) is asked for r in'
+                   ' found)\n')
+    ANY_FIX = (FIX_ANSWERS, "    fix_posted = own > 0\n")
+    FIX_OF_BLOCKING = '    fix_posted = asked is not None and asked.kind == "blocking" and any(\n'
+    FIX_OF_ANY = (FIX_OF_BLOCKING, "    fix_posted = any(\n")
+    ANY_ANSWER = (AnswerFixTest.ANSWERS_MADE, "    return [word for word, _cid in found]\n")
 
     def test_a_pass_by_hand_after_a_screened_pass_that_recorded_nothing_keeps_that_screened_word(self):
         """OSSV-613's architect's ruling of 2026-11-28 19:32Z (A), on round 36's fresh reader, items 1 and 2: a review
@@ -25209,12 +25316,12 @@ class ImportCheckTest(ReaderRunner):
         CI review whose screen held HEAD 60 minutes ago (its post job and its hold job). In each, the three steps of a
         relabel of HEAD after the label step of run 130 read the state earlier with no why (rules.py verdict): the
         decision hand, with no success that stands, so the state decide, waits-on-theorem, the text that the screen and
-        the review passed the pull request (rules.py PASSED) and Sami's steps of the import; not the text that no screen
-        passed HEAD in a run that also reviewed it (UNSCREENED), nor that a screen held HEAD after each screened review
-        (SCREEN_HELD_AFTER). A relabel of HEAD at the end (relabel_at_the_end) leaves #7 as it is. The control, the rule
-        of before that ruling (REPLACE_SCREENED_PASS), lets the review comment of run 130 replace the one of run 100, so
-        that no screened word is left: the relabel reads the state unscreened and writes UNSCREENED for (a) and (b), and
-        reads the state held and writes SCREEN_HELD_AFTER for (c)."""
+        the review passed the pull request (rules.py PASSED) and Sami's steps of the import; not the text that the
+        workflow recorded no screen of HEAD that passed in a run that also reviewed it (UNSCREENED), nor that a screen
+        held HEAD after each screened review (SCREEN_HELD_AFTER). A relabel of HEAD at the end (relabel_at_the_end)
+        leaves #7 as it is. The control, the rule of before that ruling (REPLACE_SCREENED_PASS), lets the review comment
+        of run 130 replace the one of run 100, so that no screened word is left: the relabel reads the state unscreened
+        and writes UNSCREENED for (a) and (b), and reads the state held and writes SCREEN_HELD_AFTER for (c)."""
         _label, step_, _text = rules.STATES["decide"]
         held = ("90", dict(self.REVIEWED, started=ago(60)), "pass", {"screen": "held"})
 
@@ -25258,27 +25365,81 @@ class ImportCheckTest(ReaderRunner):
                 self.assertEqual((got["post"]["decision"], read), ("hand", state), self.logs[-8:])
                 self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{text}"), body)
 
+    # The text of rules.py UNSCREENED (OSSV-613's architect, 2026-11-28 21:35Z, O2), and what a control puts in its
+    # place: OLD_UNSCREENED is the text of before that ruling, that no automated screen passed the head commit in a run
+    # that also reviewed it.
+    UNSCREENED_TEXT = ('The workflow recorded no automated screen of its head "\n'
+                       '              "commit that passed in a run that also reviewed it, so it did not record the'
+                       ' check "')
+    OLD_UNSCREENED = (UNSCREENED_TEXT, 'No automated screen passed its head commit in a run that also reviewed it,'
+                                       ' so the workflow did not record the check "')
+
+    def test_a_pass_by_hand_that_posts_before_a_screened_pass_that_recorded_nothing_says_what_was_recorded(self):
+        """OSSV-613's architect's ruling of 2026-11-28 21:35Z, O2, on the second fresh reader of round 36: the jobs of
+        runs of mallory's #7 at HEAD interleave (ordered, alone). The post job of run 100, a screened CI review that
+        read #7 40 minutes ago and passed HEAD, records no check run, as the environment post holds no key of the App.
+        Then run 130, alice's review by hand with no screen (BY_HAND), read #7 20 minutes ago and passes HEAD, whole: no
+        screened word of HEAD is on #7 yet, so the three steps of a relabel of HEAD after its label step read the state
+        unscreened and give the decision screen. Then the comment job of run 100 gives way to the newer pass of run 130
+        and posts nothing. So the screen of run 100 passed HEAD in a run that also reviewed it, but the workflow
+        recorded no such screen: the label comment says that it recorded none (rules.py UNSCREENED), with the state
+        decide, waits-on-theorem. A relabel of HEAD at the end leaves #7 as it is. The control, the text of before that
+        ruling (OLD_UNSCREENED), says that no automated screen passed the head commit in a run that also reviewed it."""
+        _label, step_, _text = rules.STATES["decide"]
+        screened = dict(self.REVIEWED, started=ago(40))
+        jobs = [("100", screened, "pass", {"key": False, "alone": "post"}),
+                ("130", dict(self.BY_HAND, started=ago(20)), "pass", {"event": "workflow_dispatch", "screened": False}),
+                ("100", screened, "pass", {"alone": "comment"})]
+
+        def ended(control=False):
+            self.tearDown()
+            self.setUp()
+
+            def run():
+                comments, labels, checks, done = self.ordered(jobs)
+                return (done["130"], rules.review_verdict(comments, HEAD, checks), self.label_body(comments), labels,
+                        self.successes(checks), self.relabel_at_the_end(comments, labels, checks))
+
+            return self.changed_rules(*self.OLD_UNSCREENED, run) if control else run()
+
+        (got, outcomes), read, body, labels, successes, end = ended()
+        steps = [outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)]
+        self.assertEqual((got["post"]["decision"], steps, read),
+                         ("screen", ["success"] * 5, ("pass", "unscreened", "")), self.logs[-8:])
+        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.UNSCREENED}"), body)
+        self.assertNotIn("No automated screen passed", body)
+        self.assertEqual((rules.says_recorded(body), labels, successes), (False, [THEOREM_LABEL], []), body)
+        self.assertEqual(end, (True, "success", body), self.logs[-4:])
+        _got, _read, body, labels, _successes, _end = ended(True)
+        self.assertIn("No automated screen passed its head commit in a run that also reviewed it", body)
+        self.assertEqual(labels, [THEOREM_LABEL], body)
+
     def test_a_pass_by_hand_after_a_fix_or_a_will_fix_answer_of_a_blocking_review_drops_their_state(self):
         """OSSV-613's architect's ruling of 2026-11-28 19:32Z (A), on round 36's fresh reader, items 3 and 5: rules.py
         relabel_facts counts a fix review of the head, and an answer at the head whose author said they will make the
         change, only when it answers the newest review comment of the head. Neither names the review that it answers
         (rules.py FIX_MARKER, ANSWER_WILL_FIX), so the order says it: a fix review counts when its run read the item at
-        or after the run of that review comment did (rules.py fix_read), and such an answer when it is newer than that
-        review comment. Runs of mallory's #7 at HEAD, each whole (ordered): a blocking finding, then run 130, alice's
-        review by hand with no screen (BY_HAND), which read #7 20 minutes ago and passes HEAD. The blocking finding is
-        (a) run 110, a review by hand with no screen that read #7 30 minutes ago, whose review comment the one of run
-        130 replaces, or (b) rescreen run 120, a screened review that read #7 40 minutes ago, whose review comment
-        stays. Between the two: (fix) the fix review of that blocking finding, with the read of its run, which GitHub
-        lists among the reviews of #7 from the comment job of run 130 on; (will-fix) an answer whose author said they
-        will make the change, posted 5 minutes after the read of the blocking finding. In each, relabel_facts gives the
-        facts of the pass alone, and the three steps of a relabel of HEAD after the label step of run 130 give the state
-        decide, waits-on-theorem: for (a) the text that no comment gives the reason that the newest run that found one
-        found (rules.py NO_REASON, as in the reviewer's S1), and for (b) the text that the screen and the review passed
-        the pull request (PASSED). A relabel of HEAD at the end, which reads the same reviews, leaves #7 as it is. The
-        controls, relabel_facts as before that ruling, which counts each fix review of the head (ANY_FIX) or each such
-        answer at it (ANY_ANSWER), give the state fix, waits-on-author, whose text says that the automated review asks
-        for a change and that the automated fix posted suggested changes for it, or the state will-fix, whose text
-        says that the author wrote that they will make the change."""
+        or after the run of that review comment did (rules.py fix_read), and such an answer when the comment of the
+        author that it answers was made after that review comment last changed (21:35Z, N3). Runs of mallory's #7 at
+        HEAD, each whole (ordered): a blocking finding, then run 130, alice's review by hand with no screen (BY_HAND),
+        which read #7 20 minutes ago and passes HEAD. The blocking finding is (a) run 110, a review by hand with no
+        screen that read #7 30 minutes ago, whose review comment the one of run 130 replaces, or (b) rescreen run 120, a
+        screened review that read #7 40 minutes ago, whose review comment stays. Between the two: (fix) the fix review
+        of that blocking finding, with the read of its run, which GitHub lists among the reviews of #7 from the comment
+        job of run 130 on; (will-fix) mallory's comment 77 and its answer, whose author said they will make the change,
+        posted 5 minutes after the read of the blocking finding; (will-fix after run 130 read #7) the same comment,
+        whose answer posted 15 minutes ago, after run 130 read #7 and before its jobs ran: it answers the blocking
+        finding, as the comment was made before the review comment of run 130 (the fresh reader's N3). In each,
+        relabel_facts gives the facts of the pass alone, and the three steps of a relabel of HEAD after the label step
+        of run 130 give the state decide, waits-on-theorem: for (a) the text that a run found a reason to withdraw the
+        check (rules.py NO_REASON, as in the reviewer's S1), which says nothing of the comments, so that it is true also
+        beside the fix review of run 110, which names its findings (OSSV-613's architect, 2026-11-28 21:35Z, N1), and
+        for (b) the text that the screen and the review passed the pull request (PASSED). A relabel of HEAD at the end,
+        which reads the same reviews, leaves #7 as it is. The controls, relabel_facts as before ruling (A), which counts
+        each fix review of the head (ANY_FIX) or each such answer at it (ANY_ANSWER), and as before N3, which orders an
+        answer by when it posted (AnswerFixTest.BY_POST), give the state fix, waits-on-author, whose text says that the
+        automated review asks for a change and that the automated fix posted suggested changes for it, or the state
+        will-fix, whose text says that the author wrote that they will make the change."""
         _label, step_, _text = rules.STATES["decide"]
         by_hand = {"event": "workflow_dispatch", "screened": False}
         reads = {"110": ago(30), "120": ago(40), "130": ago(20)}
@@ -25293,9 +25454,17 @@ class ImportCheckTest(ReaderRunner):
             fix = {"id": 60, "user": {"login": BOT}, "state": "COMMENTED", "submitted_at": blocking[1]["started"],
                    "body": f"<!-- review-fix {HEAD} -->\n<!-- review-read {blocking[1]['started']} -->\n"
                            f"**Automated fix** of commit {HEAD[:12]}, as suggested changes"}
-            answer = {"id": 70, "user": {"login": BOT}, "created_at": answered, "updated_at": answered,
-                      "body": f"<!-- review-answer 77 will-fix {HEAD} -->\n**Automated answer**\n\nYes."}
-            for word, control, state in (("fix", self.ANY_FIX, "fix"), ("will-fix", self.ANY_ANSWER, "will-fix")):
+            asked = {"id": 77, "user": {"login": "mallory"}, "created_at": answered, "updated_at": answered,
+                     "body": "I will make the change."}
+
+            def answer(at):
+                return {"id": 70, "user": {"login": BOT}, "created_at": at, "updated_at": at,
+                        "body": f"<!-- review-answer 77 will-fix {HEAD} -->\n**Automated answer**\n\nYes."}
+
+            for word, posted, control, state in (("fix", [], self.ANY_FIX, "fix"),
+                                                 ("will-fix", [asked, answer(answered)], self.ANY_ANSWER, "will-fix"),
+                                                 ("will-fix after run 130 read #7", [asked, answer(ago(15))],
+                                                  AnswerFixTest.BY_POST, "will-fix")):
                 with self.subTest(case=case, word=word):
                     reviews = [fix] if word == "fix" else []
 
@@ -25308,7 +25477,7 @@ class ImportCheckTest(ReaderRunner):
 
                         def run():
                             comments, labels, checks, _done = self.ordered([blocking])
-                            comments += [answer] if word == "will-fix" else []
+                            comments += posted
                             comments, labels, checks, done = self.ordered(
                                 [("130", hand, "pass", dict(by_hand, before=served))], comments, labels, checks)
                             facts = rules.relabel_facts(comments, lambda: reviews, HEAD, list, checks)
@@ -25329,6 +25498,156 @@ class ImportCheckTest(ReaderRunner):
                     label, step, said = rules.STATES[state]
                     self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step}\n\n{said}"), body)
                     self.assertEqual(labels, [label], body)
+
+    # The third sentence of rules.py NO_REASON (OSSV-613's architect, 2026-11-28 21:35Z, N1), and what a control puts
+    # in its place: OLD_NO_REASON adds back the sentence of before that ruling, that no comment gives the reason that
+    # the newest such run found.
+    NO_REASON_THIRD = "from its head commit. So no such check approves"
+    OLD_NO_REASON = (NO_REASON_THIRD, "from its head commit. No comment on this pull request gives the reason that the "
+                                      "newest such run found. So no such check approves")
+
+    def test_a_pass_by_hand_after_a_blocking_review_whose_fix_posted_says_nothing_of_the_comments(self):
+        """OSSV-613's architect's ruling of 2026-11-28 21:35Z, N1, on the second fresh reader of round 36: runs of
+        mallory's #7 at HEAD, each whole (ordered). Run 110, alice's review by hand with no screen (BY_HAND), read #7 30
+        minutes ago and gave a blocking finding, and its fix posted: a fix review of HEAD from the read of run 110,
+        whose text names the findings that its suggestions fix, and which GitHub lists among the reviews of #7 from the
+        comment job of run 130 on. Run 130, alice's review by hand with no screen, read #7 20 minutes ago and passes
+        HEAD: its review comment replaces the one of run 110, which has no screen. The three steps of a relabel of HEAD
+        after the label step of run 130 give the decision withdrawn: the state decide, waits-on-theorem, with Sami's
+        review by hand with the screen first as the next step (REVIEW_AGAIN) and the text that a run found a reason to
+        withdraw the check (rules.py NO_REASON). That text says nothing of the comments, so it is true beside the fix
+        review, which gives the reason. A relabel of HEAD at the end leaves #7 as it is. The control, NO_REASON with
+        the sentence of before that ruling (OLD_NO_REASON), says that no comment on this pull request gives the reason
+        that the newest such run found, while the fix review still gives it."""
+        by_hand = {"event": "workflow_dispatch", "screened": False}
+        read = ago(30)
+        fix = {"id": 60, "user": {"login": BOT}, "state": "COMMENTED", "submitted_at": read,
+               "body": f"<!-- review-fix {HEAD} -->\n<!-- review-read {read} -->\n**Automated fix** of commit "
+                       f"{HEAD[:12]}, as suggested changes. They fix the blocking finding of `theories/A.v:3`."}
+
+        def served():
+            self.serve(f"repos/{REPO}/pulls/7/reviews", [fix])
+
+        jobs = [("110", dict(self.BY_HAND, started=read), "blocking", by_hand),
+                ("130", dict(self.BY_HAND, started=ago(20)), "pass", dict(by_hand, before=served))]
+
+        def ended(control=False):
+            self.tearDown()
+            self.setUp()
+
+            def run():
+                comments, labels, checks, done = self.ordered(jobs)
+                return (done["130"][1], self.label_body(comments), labels,
+                        self.relabel_at_the_end(comments, labels, checks, served))
+
+            return self.changed_rules(*self.OLD_NO_REASON, run) if control else run()
+
+        withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n"
+        outcomes, body, labels, end = ended()
+        self.assertEqual([outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)], ["success"] * 5,
+                         self.logs[-8:])
+        self.assertTrue(body.startswith(withdrawn + rules.NO_REASON), body)
+        self.assertNotIn("comment", rules.NO_REASON)
+        self.assertEqual(labels, [THEOREM_LABEL], body)
+        self.assertEqual(end, (True, "success", body), self.logs[-4:])
+        _outcomes, body, labels, _end = ended(True)
+        self.assertTrue(body.startswith(withdrawn + rules.NO_REASON.replace(*self.OLD_NO_REASON)), body)
+        self.assertIn("No comment on this pull request gives the reason", body)
+        self.assertEqual(labels, [THEOREM_LABEL], body)
+
+    def test_a_fix_review_after_a_passing_review_gives_no_state_fix(self):
+        """OSSV-613's architect's ruling of 2026-11-28 21:19Z, (ii): rules.py relabel_facts counts a fix review of the
+        head only when the newest review comment of the head before it, by read (rules.py fix_read), is the newest
+        review comment of the head and gives a blocking finding. Run 100, a screened CI review of mallory's #7, read #7
+        40 minutes ago, passed HEAD and recorded 901 (ordered): #7 gets the state import. Then a fix review of HEAD from
+        the read of a later run, 30 minutes ago (an answer whose action was fix), which GitHub lists among the reviews
+        of #7. relabel_facts gives the facts of the pass alone, and a relabel of HEAD that reads those reviews
+        (relabel_at_the_end) gives the state import again, whose label comment says that the workflow recorded the
+        check. The control, the rule of before (ii) (FIX_OF_ANY), counts that fix review, as it answers the newest
+        review comment: the relabel gives the state fix, waits-on-author, whose text says that the automated review asks
+        for a change. A fix review from the read of a screened blocking review, the newest review comment, counts."""
+        read, fixed = ago(40), ago(30)
+        _label, step_, _text = rules.STATES["import"]
+        fix = {"id": 60, "user": {"login": BOT}, "state": "COMMENTED", "submitted_at": fixed,
+               "body": f"<!-- review-fix {HEAD} -->\n<!-- review-read {fixed} -->\n**Automated fix** of {HEAD[:12]}"}
+
+        def served():
+            self.serve(f"repos/{REPO}/pulls/7/reviews", [fix])
+
+        def ended(control=False):
+            self.tearDown()
+            self.setUp()
+
+            def run():
+                comments, labels, checks, _done = self.ordered([("100", dict(self.REVIEWED, started=read), "pass", {})])
+                facts = rules.relabel_facts(comments, lambda: [fix], HEAD, list, checks)
+                end = self.relabel_at_the_end(comments, labels, checks, served)
+                return facts, self.label_body(comments), labels, end
+
+            return self.changed_rules(*self.FIX_OF_ANY, run) if control else run()
+
+        facts, body, labels, end = ended()
+        self.assertEqual(facts, {"verdict": "pass", "will_fix": False, "fix_posted": False, "fix_stop": False})
+        self.assertEqual((rules.says_recorded(body), labels), (True, []), body)
+        self.assertEqual((end[1], rules.says_recorded(end[2]), end[2].split("\n")[1]),
+                         ("success", True, f"**Next step:** {step_}"), end[2])
+        _facts, _body, _labels, end = ended(True)
+        label, step, said = rules.STATES["fix"]
+        self.assertEqual((end[0], label), (False, AUTHOR_LABEL), end[2])
+        self.assertTrue(end[2].startswith(f"{rules.FIRST}\n**Next step:** {step}\n\n{said}"), end[2])
+        blocking = review_of(HEAD, "blocking", at=ago(35), run=100, read=read)
+        own = dict(fix, submitted_at=read, body=fix["body"].replace(fixed, read))
+        self.assertEqual(rules.relabel_facts([blocking], lambda: [own], HEAD, list),
+                         {"verdict": "blocking", "will_fix": False, "fix_posted": True, "fix_stop": False})
+
+    def test_a_fix_review_after_the_read_of_a_pass_by_hand_gives_no_state_fix(self):
+        """OSSV-613's architect's rulings of 2026-11-28 21:19Z, (ii), and 21:35Z, N2 (the fresh reader's order): runs of
+        mallory's #7 at HEAD (ordered). Rescreen run 120, a screened review, read #7 40 minutes ago and gave a blocking
+        finding, and posted no fix. Run 130, alice's review by hand with no screen (BY_HAND), read #7 20 minutes ago
+        and passes HEAD. Then mallory asks for a fix, and an answer run whose trust job read #7 15 minutes ago posts a
+        fix review of HEAD, which GitHub lists among the reviews of #7 from the comment job of run 130 on. That fix read
+        #7 after run 130 did, so it answers no newer review comment than the pass of run 130, which gives no blocking
+        finding: relabel_facts gives the facts of the pass alone, and the three steps of a relabel of HEAD after the
+        label step of run 130 give the state decide, waits-on-theorem, with the text that the screen and the review
+        passed the pull request (PASSED). A relabel of HEAD at the end leaves #7 as it is. The control, the rule of
+        before (ii) (FIX_OF_ANY), counts that fix review whatever the verdict of the review comment that it answers:
+        the state fix, waits-on-author, whose text says that the automated review asks for a change."""
+        _label, step_, _text = rules.STATES["decide"]
+        fixed = ago(15)
+        fix = {"id": 60, "user": {"login": BOT}, "state": "COMMENTED", "submitted_at": fixed,
+               "body": f"<!-- review-fix {HEAD} -->\n<!-- review-read {fixed} -->\n**Automated fix** of {HEAD[:12]}"}
+        rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
+                    {"event": "workflow_dispatch", "named": HEAD})
+
+        def served():
+            self.serve(f"repos/{REPO}/pulls/7/reviews", [fix])
+
+        hand = ("130", dict(self.BY_HAND, started=ago(20)), "pass",
+                {"event": "workflow_dispatch", "screened": False, "before": served})
+
+        def ended(control=False):
+            self.tearDown()
+            self.setUp()
+
+            def run():
+                comments, labels, checks, done = self.ordered([rescreen, hand])
+                facts = rules.relabel_facts(comments, lambda: [fix], HEAD, list, checks)
+                return (done["130"][1], facts, self.label_body(comments), labels,
+                        self.relabel_at_the_end(comments, labels, checks, served))
+
+            return self.changed_rules(*self.FIX_OF_ANY, run) if control else run()
+
+        outcomes, facts, body, labels, end = ended()
+        self.assertEqual([outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)], ["success"] * 5,
+                         self.logs[-8:])
+        self.assertEqual(facts, {"verdict": "pass", "will_fix": False, "fix_posted": False, "fix_stop": False})
+        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.PASSED}"), body)
+        self.assertEqual(labels, [THEOREM_LABEL], body)
+        self.assertEqual(end, (True, "success", body), self.logs[-4:])
+        _outcomes, _facts, body, labels, _end = ended(True)
+        label, step, said = rules.STATES["fix"]
+        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step}\n\n{said}"), body)
+        self.assertEqual(labels, [label], body)
 
     # The line of the comment job's step that skips the posts (SKIP) that lets a success that the post job of this run
     # recorded start the three steps of a relabel when the newer word is a pass (OSSV-613's architect, 2026-11-27
@@ -26275,17 +26594,18 @@ class ImportCheckTest(ReaderRunner):
             lambda: self.label_step(trust, got, [withdrawn], [labelled]))
         self.assertEqual((rc, [recorded in label for label in labels]), (0, [True]), out)
 
-    def test_a_label_step_that_finds_its_record_withdrawn_does_not_say_that_no_comment_gives_the_reason(self):
+    def test_a_label_step_that_finds_its_record_withdrawn_does_not_say_that_a_run_found_a_reason(self):
         """The tester's fresh reader of round 22, row 20: when the label step reads the check runs again and finds the
         record of its post job withdrawn, the label comment says so in a text of its own (rules.py GONE), never in
-        NO_REASON, which says that no comment on the pull request gives the reason. Run 90 of mallory's #7 read the
-        item 50 minutes ago and gave HEAD a blocking finding. GitHub refused its withdrawal, so the label comment holds
-        the line <!-- withdraw-owed HEAD blocking 90 -->, and its review comment (30) has posted since. The screened CI
-        review run 100 read the item 40 minutes ago and passed HEAD, and its post job recorded check run 901. Before
-        the comment job of run 100 ran, relabel run 130 withdrew 901 for the line of run 90 (kind owed). The label
-        step of run 100 finds no success. It writes the state decide with GONE and Sami's review by hand as the next
-        step, and it keeps the line. It never says that no comment gives the reason: comment 30 gives it. The control,
-        the label step that gives the decision withdrawn as before round 23, writes NO_REASON."""
+        NO_REASON, which says that a run of the workflow found a reason to withdraw the check (OSSV-613's architect,
+        2026-11-28 21:35Z, N1): the label step reads no reason. Run 90 of mallory's #7 read the item 50 minutes ago
+        and gave HEAD a blocking finding. GitHub refused its withdrawal, so the label comment holds the line
+        <!-- withdraw-owed HEAD blocking 90 -->, and its review comment (30) has posted since. The screened CI review
+        run 100 read the item 40 minutes ago and passed HEAD, and its post job recorded check run 901. Before the
+        comment job of run 100 ran, relabel run 130 withdrew 901 for the line of run 90 (kind owed). The label step of
+        run 100 finds no success. It writes the state decide with GONE and Sami's review by hand as the next step, and
+        it keeps the line. The control, the label step that gives the decision withdrawn as before round 23, writes
+        NO_REASON."""
         trust = dict(self.REVIEWED, started=ago(40))
         marker = rules.import_marker(HEAD, self.LPS)
         labelled = {"id": 40, "user": {"login": BOT}, "updated_at": ago(60), "body": rules.label_comment("change")}
@@ -26307,7 +26627,7 @@ class ImportCheckTest(ReaderRunner):
         self.assertIn(f"{rules.GONE} You do not need to do anything.", labels[0])
         self.assertIn(rules.REVIEW_AGAIN, labels[0])
         self.assertIn(line, labels[0])
-        self.assertNotIn("No comment on this pull request gives the reason", labels[0])
+        self.assertNotIn("found a reason to withdraw", labels[0])
         rc, out, _wrote, labels = self.changed_step(
             "comment", self.LABEL, "approved=false decision=gone\n", "approved=false decision=withdrawn\n",
             lambda: self.label_step(trust, got, [withdrawn], [reason, owed]))
@@ -28370,12 +28690,12 @@ class ImportCheckTest(ReaderRunner):
         relabel_facts): a relabel takes the verdict of its state from a review comment alone. The line
         <!-- withdraw-owed HEAD blocking 120 <read> -->, or a check run that run 120 recorded for its blocking finding,
         newer than the screened pass of run 100, gives no verdict: the review comment of that finding never posted, so
-        the label comment says that no comment gives the reason. A refusal of either carrier still gives the state
-        refused-review, and a line or a check run for screen gives the hold. No word of the relabel's own run counts:
-        run 140 withdrew a check run for a hold comment that names no run, so that withdrawal counts from when it
-        withdrew, after each word; relabel_facts of run 140 reads the pass, and with no run it reads that withdrawal as
-        the newest hold. The control, rules.py whose relabel_facts takes a verdict from each carrier, gives the
-        blocking verdict of the line and of the check run."""
+        the label comment says that a run found a reason to withdraw the check (rules.py NO_REASON). A refusal of
+        either carrier still gives the state refused-review, and a line or a check run for screen gives the hold. No
+        word of the relabel's own run counts: run 140 withdrew a check run for a hold comment that names no run, so that
+        withdrawal counts from when it withdrew, after each word; relabel_facts of run 140 reads the pass, and with no
+        run it reads that withdrawal as the newest hold. The control, rules.py whose relabel_facts takes a verdict from
+        each carrier, gives the blocking verdict of the line and of the check run."""
         t40, t20 = ago(40), ago(20)
         passed = review_of(HEAD, at=ago(35), run=100, read=t40)
         record = dict(rules.check_run("7", HEAD, self.LPS, False, "100", t40), id=901, app={"id": VERIFY_APP_ID})
