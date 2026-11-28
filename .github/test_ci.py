@@ -7,9 +7,10 @@ failure. Each gate must run always, need every job of its workflow, and read the
 Then its script runs against the results it must judge: it passes when every job it needs
 succeeded, and fails when any one of them failed, was cancelled or was skipped.
 
-The job of test_review.py runs its tests in parallel processes (.github/parallel_tests.py). Its step runs here with
-a test file of four tests in the place of test_review.py. The step must pass when no test fails. When a test fails, the
-step must fail and list each test that failed, whichever process ran it, and every other test must still run.
+The job of test_review.py runs in 2 shards, each its tests in parallel processes (.github/parallel_tests.py). Its step
+runs here in each shard with a test file of four tests in the place of test_review.py. Together the shards must run each
+test once. A shard's step must pass when none of its tests fails. When a test fails, that step must fail and list each
+of its tests that failed, whichever process ran it, and every other test must still run.
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -102,27 +103,41 @@ def main():
                 report(rc != 0, f"{job['name']:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
 
     # The step of the job of test_review.py, run from the root of the checkout, as GitHub runs it, with SAMPLE in the
-    # place of test_review.py.
-    run = WORKFLOWS["review-tests.yml"][0]["jobs"]["review-workflow-review"]["steps"][-1]["run"]
+    # place of test_review.py, once in each shard of the job's matrix with the env of the step for that shard.
+    review = WORKFLOWS["review-tests.yml"][0]["jobs"]["review-workflow-review"]
+    step = review["steps"][-1]
+    run = step["run"]
     report(run.count(".github/test_review.py") == 1, f"runner the step names .github/test_review.py once: {run!r}")
+    shards = review["strategy"]["matrix"]["shard"]
+    envs = [{k: str(v).replace("${{ matrix.shard }}", str(s)) for k, v in (step.get("env") or {}).items()}
+            for s in shards]
     with tempfile.TemporaryDirectory(prefix="test-ci-") as folder:
         sample = os.path.join(folder, "test_sample.py")
         with open(sample, "w", encoding="utf-8") as f:
             f.write(SAMPLE)
         script = run.replace(".github/test_review.py", shlex.quote(sample))
-        for failing in ("", "a,d", "d"):
-            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-                               cwd=os.path.dirname(HERE), env=dict(os.environ, FAILING=failing),
-                               capture_output=True, text=True)
-            out = r.stdout + r.stderr
+        for failing in ("", "a,d", "d", "a,b,c,d"):
             want = sorted(failing.split(",")) if failing else []
-            # The list after the output of the processes: each line ends with the process that ran the test.
-            listed = sorted(re.findall(r"^FAIL: test_([a-d]) .*\[process [0-9]+\]$", out, re.M))
-            # Each process ends with "Ran <n> tests": together they ran every test, the ones after a failure too.
-            ran = sum(int(n) for n in re.findall(r"^Ran ([0-9]+) tests? in ", out, re.M))
-            report((r.returncode == 0) == (not want) and listed == want and ran == 4,
-                   f"runner {'failing ' + (failing or 'none'):30} exit {r.returncode}, listed {listed} (wanted {want}),"
-                   f" ran {ran} of the 4 tests")
+            listed, ran, codes = [], 0, []
+            for env in envs:
+                r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                   cwd=os.path.dirname(HERE), env=dict(os.environ, FAILING=failing, **env),
+                                   capture_output=True, text=True)
+                out = r.stdout + r.stderr
+                # The list after the output of the processes: each line ends with the process that ran the test.
+                mine = sorted(re.findall(r"^FAIL: test_([a-d]) .*\[process [0-9]+\]$", out, re.M))
+                listed += mine
+                codes.append(r.returncode)
+                # Each process ends with "Ran <n> tests": together they ran every test of the shard, the ones after a
+                # failure too.
+                ran += sum(int(n) for n in re.findall(r"^Ran ([0-9]+) tests? in ", out, re.M))
+                report((r.returncode == 0) == (not mine),
+                       f"runner {'failing ' + (failing or 'none'):30} shard {env or 'none'} exit {r.returncode},"
+                       f" listed {mine}")
+            # The shards together run each test once, and list each test that failed once.
+            report(sorted(listed) == want and ran == 4 and all(c == 0 for c in codes) == (not want),
+                   f"runner {'failing ' + (failing or 'none'):30} {len(envs)} shards listed {sorted(listed)} (wanted"
+                   f" {want}), ran {ran} of the 4 tests")
 
     print("\nno failures" if not failures else f"\n{failures} FAILURES")
     return 1 if failures else 0

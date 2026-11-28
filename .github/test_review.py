@@ -16439,7 +16439,9 @@ class TriggerTest(unittest.TestCase):
         """b4 (R7): the tests of the review workflow run on each pull request, so a pull request that changes only a
         workflow file of the review (rescreen.yml, say) or only a file of .github/review/ runs them. Since main's #158
         they have their own workflow, review-tests.yml, with no path selection: its pull_request trigger names no paths,
-        no paths-ignore and no branches, and no test job has an if. Its third test job runs .github/test_orders.py in 60
+        no paths-ignore and no branches, and no test job has an if. Its first test job runs .github/test_review.py in 2
+        shards (TESTS_SHARD, .github/parallel_tests.py), so that each ends in under 10 minutes (CI rule 3; OSSV-613's
+        architect, 2026-11-28 04:52Z and 19:32Z). Its third test job runs .github/test_orders.py in 60
         shards, so that each shard ends in under 10 minutes (OSSV-221's architect, 2026-11-24 14:36Z; OSSV-613's
         architect, 2026-11-26 02:17Z; 60 for the refused review of round 30). The failure sweep of test_orders.py
         (ORDERS_FAILURES) runs on the build cluster and never in this workflow, so no env of that job, of its steps or
@@ -16448,8 +16450,8 @@ class TriggerTest(unittest.TestCase):
         60 shards keep the 1,285 combinations of before round 33. It runs on pull_request alone: no push to main and no
         run by hand starts it (OSSV-221's architect, 2026-11-24 01:33Z). The controls, b4's negative control: a copy of
         review-tests.yml with a push trigger on main, with a workflow_dispatch trigger, with a paths filter on
-        pull_request, with an if on a test job, or with ORDERS_FAILURES in the env of the step of test_orders.py, fails
-        the case."""
+        pull_request, with an if on a test job, with ORDERS_FAILURES in the env of the step of test_orders.py, or with
+        no TESTS_SHARD in the env of the step of test_review.py (each shard would run every test), fails the case."""
 
         def check(wf):
             on = wf["on"]
@@ -16462,6 +16464,9 @@ class TriggerTest(unittest.TestCase):
                              {"python3 .github/parallel_tests.py --processes 4 .github/test_review.py",
                               "python3 .github/test_screen.py",
                               "python3 .github/parallel_tests.py --processes 4 .github/test_orders.py"})
+            review = wf["jobs"]["review-workflow-review"]
+            self.assertEqual(review["strategy"]["matrix"]["shard"], [0, 1])
+            self.assertEqual(review["steps"][-1].get("env"), {"TESTS_SHARD": "${{ matrix.shard }}/2"})
             orders = wf["jobs"]["review-workflow-orders"]
             self.assertEqual(orders["strategy"]["matrix"]["shard"], list(range(60)))
             for env in (wf.get("env"), orders.get("env"), *(s.get("env") for s in orders["steps"])):
@@ -16472,12 +16477,16 @@ class TriggerTest(unittest.TestCase):
         screen, orders = jobs["review-workflow-screen"], jobs["review-workflow-orders"]
         *before, tests = orders["steps"]
         failures = dict(orders, steps=[*before, dict(tests, env={**tests["env"], "ORDERS_FAILURES": "1"})])
+        review = jobs["review-workflow-review"]
+        *before, step = review["steps"]
+        unsharded = dict(review, steps=[*before, {k: v for k, v in step.items() if k != "env"}])
         for case, changed in (
                 ("a push trigger on main", {"on": {**on, "push": {"branches": ["main"]}}}),
                 ("a workflow_dispatch trigger", {"on": {**on, "workflow_dispatch": None}}),
                 ("a paths filter on pull_request", {"on": {"pull_request": {"paths": [".github/review/**"]}}}),
                 ("an if on a test job", {"jobs": {**jobs, "review-workflow-screen": dict(screen, **{"if": "false"})}}),
-                ("ORDERS_FAILURES in the env of the step", {"jobs": {**jobs, "review-workflow-orders": failures}})):
+                ("ORDERS_FAILURES in the env of the step", {"jobs": {**jobs, "review-workflow-orders": failures}}),
+                ("no TESTS_SHARD in the env of the step", {"jobs": {**jobs, "review-workflow-review": unsharded}})):
             with self.subTest(control=case):
                 with self.assertRaises(AssertionError):
                     check(dict(REVIEW_TESTS, **changed))

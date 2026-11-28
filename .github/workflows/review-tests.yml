@@ -24,20 +24,28 @@ jobs:
   # The scripts of .github/workflows/review.yml, .github/workflows/rescreen.yml and .github/workflows/screen-start.yml,
   # run against a stand-in gh (.github/test_review.py): who is reviewed and who is screened first, which jobs run on
   # each route, which comments the review reads, and what the posted comment can notify or link; and its screen,
-  # against stand-in services (.github/test_screen.py). Each of the two test files runs in its own job, in parallel,
-  # so a failure of one does not hide the result of the other. The job of test_review.py runs its tests in 4
-  # processes, one for each core of the runner (.github/parallel_tests.py): in INFRA-5317's measurement in a container
-  # like the runner, 4 processes took 276 s and one process 876 s. Its job keeps its 20 minutes (OSSV-221's architect,
-  # 2026-11-22 03:17Z, after a run that 10 minutes cancelled).
+  # against stand-in services (.github/test_screen.py). Each test file runs in jobs of its own, in parallel, so a
+  # failure of one does not hide the result of another. test_review.py runs in 2 shards (TESTS_SHARD), and each shard's
+  # job runs its half of the tests in 4 processes, one for each core of the runner (.github/parallel_tests.py): in
+  # INFRA-5317's measurement in a container like the runner, 4 processes took 276 s and one process 876 s. The one
+  # job of before took 9 min 39 s at a668477f9587, and round 36 adds tests that took about 160 s in a pod, so one job
+  # could pass the 10 minutes of CI rule 3 (OSSV-613's architect, 2026-11-28 04:52Z and 19:32Z). Each job keeps its
+  # 20 minutes (OSSV-221's architect, 2026-11-22 03:17Z, after a run that 10 minutes cancelled).
   review-workflow-review:
-    name: 'Review workflow: test_review.py'
+    name: 'Review workflow: test_review.py (${{ matrix.shard }}/2)'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 .github/parallel_tests.py --processes 4 .github/test_review.py
+      - env:
+          TESTS_SHARD: ${{ matrix.shard }}/2
+        run: python3 .github/parallel_tests.py --processes 4 .github/test_review.py
 
   review-workflow-screen:
     name: 'Review workflow: test_screen.py'

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Runs the tests of one unittest file in parallel processes, as the job of .github/test_review.py in
+"""Runs the tests of one unittest file in parallel processes, as each job of .github/test_review.py in
 .github/workflows/review-tests.yml does:
 
-    python3 .github/parallel_tests.py --processes 4 .github/test_review.py
+    TESTS_SHARD=0/2 python3 .github/parallel_tests.py --processes 4 .github/test_review.py
 
-The tests of the file go to the processes in turn, in the order in which unittest loads them, so the tests of each
-class spread over all the processes. Each process runs `python3 <file> <its tests>`, as `python3 <file>` runs all of
-them in one process. Each process writes its output to a file of its own, and runs each of its tests whatever the
-other processes give. When a process ends, this script prints its output whole. Then it lists each test that failed or
-gave an error, in all processes, and each process that ended with no summary of unittest. It exits 0 only when each
-process exited 0.
+With TESTS_SHARD set to <k>/<n> (0 <= k < n), it runs only the tests whose place in the order in which unittest loads
+them is k modulo n: the job of test_review.py runs in 2 shards, 0/2 and 1/2, which together run each test once. With
+TESTS_SHARD not set or empty, it runs every test. The tests it runs go to the processes in turn, in that order, so the
+tests of each class spread over all the processes. Each process runs `python3 <file> <its tests>`, as `python3 <file>`
+runs all of them in one process. Each process writes its output to a file of its own, and runs each of its tests
+whatever the other processes give. When a process ends, this script prints its output whole. Then it lists each test
+that failed or gave an error, in all processes, and each process that ended with no summary of unittest. It exits 0
+only when each process exited 0.
 
 The tests must not share a state: each test of test_review.py has its own temporary directory, its own copy of the
 environment and its own servers on port 0, and no test changes the working directory. .github/test_ci.py tests this
-script with the command of the job.
+script with the command of the job, in each shard.
 """
 import argparse
 import importlib.util
@@ -57,9 +59,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.processes < 1:
         parser.error("--processes must be 1 or more")
+    shard = os.environ.get("TESTS_SHARD", "")
+    m = re.fullmatch(r"([0-9]+)/([1-9][0-9]*)", shard)
+    if shard and not (m and int(m.group(1)) < int(m.group(2))):
+        parser.error(f"TESTS_SHARD must be <k>/<n> with 0 <= k < n: {shard!r}")
     ids = test_ids(args.file)
+    if m:
+        ids = ids[int(m.group(1))::int(m.group(2))]
     if not ids:
-        print(f"{args.file} has no tests.")
+        print(f"{args.file} has no tests{' in the shard ' + shard if shard else ''}.")
         return 1
     shares = [share for share in (ids[k::args.processes] for k in range(args.processes)) if share]
     start = time.monotonic()
