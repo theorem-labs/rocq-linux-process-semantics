@@ -506,8 +506,8 @@ whose run is not known, which counts from when it withdrew. RELABEL_RUN, when th
 GITHUB_RUN_ID, and an empty one names no run, so that each word counts: the comment job and the hold job set it empty
 in the steps of a relabel that they run (after a run whose posts were skipped withdrew a success of <head>, its post
 job recorded one and the newer word is a pass, or the label comment claims a success of <head> that no check run shows,
-and after the label step of a pass by hand while a success stands), as they set the labels that a relabel of <head>
-gives now, and the words of their own run are words of another run for that relabel.
+and after the label step of a pass by hand of an outside author), as they set the labels that a relabel of <head> gives
+now, and the words of their own run are words of another run for that relabel.
 
 answers: the answers of the author-kind table (TABLE) for <task>, one of TASKS, as <answer>=<value> lines for
 $GITHUB_OUTPUT: label (set, off or unchanged), then approve, record, withdraw and retry (true or false). <outside> and
@@ -849,7 +849,7 @@ LOG_DECISIONS = {
     # show that an earlier attempt of this run withdrew one with the conclusion success (withdrew-success: the run that
     # withdrew it, not the run of its reason, and never a check run of not-approved; OSSV-613's architect, 2026-11-28
     # 00:14Z, C4). The comment job alone also runs them when its post job recorded the import check run and the cause
-    # is pass, and after the label step of a pass by hand while a success of the head stands.
+    # is pass, and after the label step of a pass by hand of an outside author.
     # A line that the comment job derives for its own review whose post job did not finish starts none of them: that
     # post job did not succeed, so the comment job reads no record of it, and it gave no output withdrew (OSSV-613's
     # architect, 2026-11-28 00:08Z, C3). The decisions of the decide step there are these words too. No step of that

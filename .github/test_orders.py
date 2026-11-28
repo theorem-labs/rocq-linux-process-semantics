@@ -52,20 +52,22 @@ the state change, the label waits-on-author, and no import check run. At the end
 The newest words (OrderTest.newest) are the words of the newest read, and at a tie of read times a verdict, a refusal
 or a hold outranks a pass. The newest read decides the label (OSSV-613's architect, 2026-11-27 15:50Z): for I3 and I4,
 a pass by hand counts as the pass of an outsider's read that it is, and a writer's pass stands as the newest word as it
-did before round 33. The state of a pass by hand that is the newest word is the state of the label comment that the
-decision of by_hand gives, the function of the decision step of review.yml's post job that decides for a review with
-no screen, from the words of the order (by_hand_state). by_hand reads rules.py review_verdict (rules.py verdict, with
-no import check run), and for an outside author the author-kind table's record answer lets it decide. review_verdict
-gives the state held when a hold of the screen (held or answer) outranks the newest screened review comment (of a run
-on the route screen, so not a pass by hand), or when no review comment is screened and such a hold stands; and a why
-when the newest blocking, person or refused word is not outranked by that review comment. held gives the decision
-held and a why the decision screened. Each records nothing, so the label step gives the verdict pass with no record
-the state decide (rules.label_state; rules.import_steps gives each decision the step of decide, held with the text of
-a hold after each screened review). Else by_hand gives the decision hand with its output standing (the states
-screened and earlier), or the step's replaced gives hand when a success stands and else the import check gives the
-decision screen (the state unscreened). The label step counts a success that stands as recorded for the decision
-hand, so the state is import with a success, and decide with none. So a word that withdraws (held, answer, blocking,
-person, refused or refusedline) gives the state decide unless a screened pass of a newer read outranks it.
+did before round 33. The state of a pass by hand that is the newest word is the state that a relabel gives after its
+post: the label step of its comment job runs the steps of a relabel for it (OSSV-613's architect, 2026-11-28 16:05Z and
+18:22Z). The model gives that state from the words of the order as by_hand, the function of the decision step of
+review.yml's post job that decides for a review with no screen, reads them (by_hand_state). by_hand reads rules.py
+review_verdict (rules.py verdict, with no import check run), and for an outside author the author-kind table's record
+answer lets it decide. review_verdict gives the state held when a hold of the screen (held or answer) outranks the
+newest screened review comment (of a run on the route screen, so not a pass by hand), or when no review comment is
+screened and such a hold stands; and a why when the newest blocking, person or refused word is not outranked by that
+review comment. held gives the decision held and a why the decision screened. Each records nothing, so the label step
+gives the verdict pass with no record the state decide (rules.label_state; rules.import_steps gives each decision the
+step of decide, held with the text of a hold after each screened review). Else by_hand gives the decision hand with its
+output standing (the states screened and earlier), or the step's replaced gives hand when a success stands and else the
+import check gives the decision screen (the state unscreened). The label step counts a success that stands as recorded
+for the decision hand, so the state is import with a success, and decide with none. So a word that withdraws (held,
+answer, blocking, person, refused or refusedline) gives the state decide unless a screened pass of a newer read
+outranks it.
 
 After the last job of each order of two runs, one relabel run of #7 runs (the task relabel, a run of the rescreen pass
 with no screen and no model: its post job, then its comment job), as a change of the variable, a merge conflict that
@@ -113,9 +115,10 @@ named is empty), its event is workflow_dispatch and its actor alice. Its trust j
 review, no outsider, outside true and the kind outsider, and alice as its account, so no screen runs; its review job
 gives the verdict pass, and its review comment holds no marker <!-- review-screened <head> --> (review_of,
 screened=False). Its post job's decision comes from by_hand of review.yml (hand earlier or standing, or screened with
-a why). Run 0 is a CI review (workflow_run), each other run a rescreen (workflow_dispatch), a run of hand a review by
-hand wherever it is, and an answer is an answer. Each run reads the author as its true kind or as unknown (GitHub did
-not say), and one author has one true kind:
+a why), and the label step of its comment job runs the steps of a relabel for it, so its state is the state that a
+relabel gives after its post. Run 0 is a CI review (workflow_run), each other run a rescreen (workflow_dispatch), a run
+of hand a review by hand wherever it is, and an answer is an answer. Each run reads the author as its true kind or as
+unknown (GitHub did not say), and one author has one true kind:
   2 runs: the true kind outsider (each run reads outsider or unknown) or writer (each run reads writer or unknown, not
           both unknown, which the first already runs); each word of a run that reads outsider is one of the seven or
           (under ORDERS_HAND=1 alone) hand, of a run that reads unknown one of the seven, and a writer's one of pass,
@@ -384,18 +387,19 @@ def verdict_of(run):
 
 def by_hand_state(runs, success):
     """The state of the label comment that a pass by hand (HAND) gives as the newest word of runs, at the end of an
-    order in which a success stands or not (success): the state of the decision that by_hand of review.yml's decision
-    step gives when it reads the words of runs (the module's text). rules.py review_verdict, which by_hand reads, gives
-    the state held when a hold of the screen outranks the newest screened review comment (of a run on the route screen:
-    a pass by hand and a writer's pass have none), or when no review comment is screened and such a hold stands; and a
-    why when the newest blocking, person or refused word is not outranked by that review comment. So a word of
-    WITHDRAWING gives one of the two unless a screened pass of a newer read outranks it. held gives the decision held,
-    and a why the decision screened; each records nothing, so the label step gives the state decide (rules.label_state,
-    the verdict pass with no record; rules.import_steps gives each the step of decide). With neither, by_hand gives the
-    decision hand (the states screened and earlier, with the output standing), or replaced gives it when a success
-    stands and else the import check gives the decision screen (the state unscreened): the label step counts a success
-    that stands as recorded for the decision hand, so the state is import when a success stands, and decide when none
-    does."""
+    order in which a success stands or not (success): the state that a relabel gives after its post, as the label step
+    of its comment job runs the steps of a relabel for it, which the model gives as the state of the decision that
+    by_hand of review.yml's decision step gives when it reads the words of runs (the module's text). rules.py
+    review_verdict, which by_hand reads, gives the state held when a hold of the screen outranks the newest screened
+    review comment (of a run on the route screen: a pass by hand and a writer's pass have none), or when no review
+    comment is screened and such a hold stands; and a why when the newest blocking, person or refused word is not
+    outranked by that review comment. So a word of WITHDRAWING gives one of the two unless a screened pass of a newer
+    read outranks it. held gives the decision held, and a why the decision screened; each records nothing, so the label
+    step gives the state decide (rules.label_state, the verdict pass with no record; rules.import_steps gives each the
+    step of decide). With neither, by_hand gives the decision hand (the states screened and earlier, with the output
+    standing), or replaced gives it when a success stands and else the import check gives the decision screen (the
+    state unscreened): the label step counts a success that stands as recorded for the decision hand, so the state is
+    import when a success stands, and decide when none does."""
     screened = [r["minutes"] for r in runs if r["word"] == "pass" and r["kind"] != "writer"]
     newest = min(screened, default=None)
     why = any(r["word"] in WITHDRAWING and (newest is None or r["minutes"] <= newest) for r in runs)

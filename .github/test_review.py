@@ -19567,21 +19567,26 @@ class ImportCheckTest(ReaderRunner):
         screen. The post job reads the state of the head from the review comments, as a relabel does (rules.py
         verdict). A screen passed HEAD in the run of a review whose verdict is pass, so the decision is hand, and the
         run records no check run, as no screen ran in it. A pass withdraws nothing either, and the post job reads
-        whether an import check run of HEAD still stands (its output standing). When the screened run recorded one that
-        still stands, #7 stays in the state import, with no state label, and the post job makes no write. When none
-        stands, #7 gets the state decide, waits-on-theorem, and a label comment that says that the screen and the review
-        passed it. After a merge conflict of OTHER_HEAD, whose label comment still holds the marker line of HEAD, and a
-        push back to HEAD, the state also comes from this run and the check run, never from the label comment of
-        OTHER_HEAD. A blocking finding or the verdict person, with the decision hand, withdraws the check run and sets
-        the state of the verdict. When the screened review of HEAD gave a blocking finding instead (#7 waits on its
-        author), a pass by hand gets the decision screened: it records nothing, withdraws a check run of HEAD that still
-        stands (its withdrawal failed, say) for the blocking finding of the review before this run, and #7 waits on
-        Sami, with a label comment that says that the screen and the review passed it. So does a pass by hand after a
-        screened pass, a blocking finding with no screen whose withdrawal failed, and a pass by hand (OSSV-221's
-        architect, 2026-11-20 22:21Z). With no review comment of HEAD whose run screened it, and no check run of HEAD
-        that stands, a pass gets the decision screen, and the label comment says that no screen passed the head. With
-        such a check run, the decision is hand (round 12, item 3; the test of a second pass by hand below).
-        review-held comes off in each case."""
+        whether an import check run of HEAD still stands (its output standing). The label step of each pass writes the
+        labels of a relabel (OSSV-613's architect, 2026-11-28 16:05Z and 18:22Z; relabelled), which reads #7 after the
+        review comment of this run replaced the screened one. When the screened run recorded a check run that still
+        stands, #7 stays in the state import, with no state label, and the post job makes no write. When none stands,
+        no screened word is left, so #7 gets the state decide, waits-on-theorem, and a label comment that says that no
+        screen passed the head (rules.py UNSCREENED). After a merge conflict of OTHER_HEAD, whose label comment still
+        holds the marker line of HEAD, and a push back to HEAD, the state also comes from this run and the check run,
+        never from the label comment of OTHER_HEAD. A blocking finding or the verdict person, with the decision hand,
+        withdraws the check run and sets the state of the verdict. When the screened review of HEAD gave a blocking
+        finding instead (#7 waits on its author), a pass by hand gets the decision screened: it records nothing, and
+        withdraws a check run of HEAD that still stands (its withdrawal failed, say) for the blocking finding of the
+        review before this run. So does a pass by hand after a screened pass, a blocking finding with no screen whose
+        withdrawal failed, and a pass by hand (OSSV-221's architect, 2026-11-20 22:21Z). #7 waits on Sami. With no
+        withdrawal by this run, the relabel decides screened too, and its label comment says that the screen and the
+        review passed #7. After that withdrawal, which names no time (from none), the relabel reads it as the newest
+        word, and those review comments name no run, so no comment gives its reason: the decision withdrawn, with the
+        text that no comment gives the reason (rules.py NO_REASON). With no review comment of HEAD whose run screened
+        it, and no check run of HEAD that stands, a pass gets the decision screen, and the label comment says that no
+        screen passed the head. With such a check run, the decision is hand (round 12, item 3; the test of a second
+        pass by hand below). review-held comes off in each case."""
         listed, _others = self.recorded()
         marker = rules.import_marker(HEAD, self.LPS)
         old = {"id": 40, "user": {"login": BOT}, "created_at": ago(90), "updated_at": ago(90),
@@ -19600,31 +19605,32 @@ class ImportCheckTest(ReaderRunner):
         moved = [("-", AUTHOR_LABEL), ("+", THEOREM_LABEL)]
         stands, neutral = [listed], [dict(listed, conclusion="neutral")]
         started = ago(1)
-        for case, verdict, comments, before, checks, decision, withdrawn, labels, state in (
+        for case, verdict, comments, before, checks, decision, withdrawn, labels, state, written in (
                 ("a pass after a screened pass whose check run stands", "pass", [screened, old], held, stands, "hand",
-                 [], [], "import"),
+                 [], [], "import", "hand"),
                 ("a pass after a screened pass with no check run", "pass", [screened], held, [], "hand", [],
-                 [("+", THEOREM_LABEL)], "decide"),
+                 [("+", THEOREM_LABEL)], "decide", "screen"),
                 ("a pass at the head again after a conflict of another head, with the check run", "pass", conflict,
-                 author, stands, "hand", [], [("-", AUTHOR_LABEL)], "import"),
+                 author, stands, "hand", [], [("-", AUTHOR_LABEL)], "import", "hand"),
                 ("a pass at the head again after a conflict of another head, with no check run", "pass", conflict,
-                 author, [], "hand", [], moved, "decide"),
+                 author, [], "hand", [], moved, "decide", "screen"),
                 ("a blocking finding after a screened review", "blocking", [screened, old], held, stands, "hand",
-                 [title + "asks for a change"], [("+", AUTHOR_LABEL)], "change"),
+                 [title + "asks for a change"], [("+", AUTHOR_LABEL)], "change", "hand"),
                 ("the verdict person after a screened review", "person", [screened, old], held, stands, "hand",
-                 [title + "has questions for Sami"], [("+", THEOREM_LABEL)], "person"),
+                 [title + "has questions for Sami"], [("+", THEOREM_LABEL)], "person", "hand"),
                 ("a pass after a screened review with a blocking finding", "pass", blocked, author, neutral,
-                 "screened", [], moved, "decide"),
+                 "screened", [], moved, "decide", "screened"),
                 ("a pass after a screened review with a blocking finding whose withdrawal failed", "pass", blocked,
-                 author, stands, "screened", [asked], moved, "decide"),
+                 author, stands, "screened", [asked], moved, "decide", "withdrawn"),
                 ("a pass after a screened pass, a blocking finding with no screen and a pass by hand", "pass", later,
-                 author, stands, "screened", [asked], moved, "decide"),
+                 author, stands, "screened", [asked], moved, "decide", "withdrawn"),
                 ("a pass with no screened review", "pass", [review_of(HEAD, at=ago(90), screened=False), old], held,
-                 [], "screen", [], [("+", THEOREM_LABEL)], "decide")):
+                 [], "screen", [], [("+", THEOREM_LABEL)], "decide", "screen")):
             with self.subTest(case=case):
                 start = len(self.logs)
-                got = self.judge(["README.md"], verdict, self.LPS, trust=dict(self.BY_HAND, started=started),
-                                 event="workflow_dispatch", comments=comments, listed=checks, labels=before)
+                trust = dict(self.BY_HAND, started=started)
+                got = self.judge(["README.md"], verdict, self.LPS, trust=trust, event="workflow_dispatch",
+                                 comments=comments, listed=checks, labels=before)
                 self.assertEqual((got["result"], got["post"]["decision"], got["post"]["recorded"],
                                   got["steps"][self.RECORD]), ("success", decision, "false", "skipped"), self.logs)
                 self.assertEqual([body["output"]["title"] for _t, _endpoint, body in got["withdrawn"]], withdrawn)
@@ -19634,21 +19640,22 @@ class ImportCheckTest(ReaderRunner):
                     self.assertEqual(got["post"]["standing"], "true" if checks and not withdrawn else "false")
                 if decision == "screened":
                     self.assertIn(f"#7 at {HEAD}: decision screened, cause blocking, read {started}\n", logs)
-                    self.assertIn(rules.PASSED, got["comments"][0])
-                    self.assertNotIn(rules.UNSCREENED, got["comments"][0])
                     said = (f"#7 at {HEAD}: decision withdraw, cause blocking, read {started}, check 901, from none\n"
                             if withdrawn else f"#7 at {HEAD}: decision clear, cause blocking, read {started}\n")
                     self.assertIn(said, logs)
                 if not withdrawn:
                     self.assertEqual((got["writes"], got["steps"][MINT_A]), ([], "skipped"), self.logs)
+                if verdict == "pass":
+                    got = self.relabelled(got, trust, comments, checks)
+                if verdict == "pass" and state == "decide":
+                    text = {"screen": rules.UNSCREENED, "screened": rules.PASSED, "withdrawn": rules.NO_REASON}[written]
+                    self.assertIn(text, got["comments"][-1])
                 self.assertEqual(got["labels"], labels, got["log"])
-                body = rules.label_comment(state, "", [marker], "", (self.LPS, decision))
+                body = rules.label_comment(state, "", [marker], "", (self.LPS, written))
                 prior = [c["body"] for c in comments if c["body"].startswith("<!-- review-label -->")]
                 self.assertEqual(got["comments"], [] if prior and prior[-1] == body else [body], got["log"])
                 if state == "import" and prior == [old["body"]]:
                     self.assertIn("#7: no state label (import), as its label comment says already.", got["log"])
-                if state == "decide" and decision == "hand":
-                    self.assertIn(rules.PASSED, body)
                 self.assertIn(["--method", "DELETE", f"repos/{REPO}/issues/7/labels/review-held"], gh_calls(self.api))
 
     def test_a_relabel_after_a_pass_by_hand_over_a_screened_pass_keeps_the_state_import(self):
@@ -21892,19 +21899,22 @@ class ImportCheckTest(ReaderRunner):
         def __missing__(self, _name):
             return "token-A"
 
-    def comment_job_after_post(self, got, trust, verdict, comments, run, cancel=None, screened=True, event=None):
+    def comment_job_after_post(self, got, trust, verdict, comments, run, cancel=None, screened=True, event=None,
+                               value=None):
         """The comment job of run <run> (trust; its review gave verdict) after its post job gave got, with #7's comments
         now comments: (outcomes, writes as (method, endpoint), label comment bodies, its review comment). The check runs
         of HEAD are what the test served before (serve_checks). cancel is the step that a cancel of the job ends
         (run_job). The review comment holds the marker <!-- review-screened <head> --> unless screened is False (a
         review by hand, which runs no screen). event is the event of the run: by default workflow_dispatch for a
-        relabel or a rescreen, and workflow_run for each other task. For the verdict refused, the review job's outputs
-        are those of refused_review: refused is review, and the body is empty."""
+        relabel or a rescreen, and workflow_run for each other task. value is the variable REPO_PAIRS_IMPORT_PATHS, LPS
+        by default. For the verdict refused, the review job's outputs are those of refused_review: refused is review,
+        and the body is empty."""
         event = event or ("workflow_dispatch" if trust["task"] in ("relabel", "rescreen") else "workflow_run")
         ctx = {f"needs.trust.outputs.{k}": v for k, v in trust.items()}
         ctx.update({"github.event_name": event, "github.ref": "refs/heads/main", "github.repository": REPO,
                     "github.token": self.RUN_TOKEN, "needs.trust.result": "success", "github.run_id": run,
-                    "env.POST_REVIEW": WF["env"]["POST_REVIEW"], "vars.REPO_PAIRS_IMPORT_PATHS": self.LPS,
+                    "env.POST_REVIEW": WF["env"]["POST_REVIEW"],
+                    "vars.REPO_PAIRS_IMPORT_PATHS": self.LPS if value is None else value,
                     "needs.post.result": got["result"],
                     **{f"needs.post.outputs.{k}": v for k, v in got["post"].items()}})
         mine = review_of(HEAD, verdict, at=ago(0), run=int(run), read=trust["started"], screened=screened)
@@ -22020,6 +22030,31 @@ class ImportCheckTest(ReaderRunner):
         finally:
             self.env["GITHUB_RUN_ID"] = "100"
         return got, self.applied_checks(checks)
+
+    def relabelled(self, got, trust, comments, checks, value=None):
+        """After judge gave got for a pass by hand of trust (BY_HAND) on #7 with comments, while GitHub listed checks
+        as the check runs of HEAD: its label step wrote no state label and no label comment, and wrote the output
+        relabel, whatever the decision of its post job (OSSV-613's architect, 2026-11-28 16:05Z and 18:22Z). So the
+        comment job of that run whole (comment_job_after_post, with value), while #7's comments change with its writes
+        (live; GitHub answers the PATCH of each review comment) and HEAD has the check runs that the post job left: its
+        review comment posts, and the three steps of a relabel of HEAD write the labels. got with the state labels and
+        the label comments of that job, and its log."""
+        self.assertEqual((got["labels"], got["comments"]), ([], []), got["log"])
+        self.assertIn(f"#7: the review of this run passed {HEAD} with no screen. So this step writes no state label "
+                      f"and no label comment. The steps after it run as a relabel of {HEAD} that reads #7 at ",
+                      got["log"])
+        self.serve_checks(self.applied_checks(checks))
+        for c in comments:
+            if c["body"].startswith("<!-- review -->"):
+                self.serve(f"repos/{REPO}/issues/comments/{c['id']}",
+                           {"html_url": f"https://github.com/{REPO}/pull/7#c{c['id']}"})
+        live, start = [dict(c) for c in comments], len(self.logs)
+        outcomes, *_rest = self.live(live, lambda: self.comment_job_after_post(
+            got, trust, "pass", live, "100", screened=False, event="workflow_dispatch", value=value))
+        self.assertEqual([outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)], ["success"] * 5,
+                         self.logs[start:])
+        return dict(got, labels=state_labels(self.api), comments=[b for _m, _e, b in label_comments(self.api)],
+                    log="".join(self.logs[start:]))
 
     @staticmethod
     def successes(checks):
@@ -23270,9 +23305,10 @@ class ImportCheckTest(ReaderRunner):
         HEAD, its review passed it, and its post job recorded the check run 901. alice then passed HEAD by hand with no
         screen, and the comment job replaced the screened review comment with hers, which holds no screened marker.
         alice reviews HEAD by hand again, and the review passes it. The newest review comment of HEAD is a pass with no
-        screen, so the post job reads whether a check run of HEAD stands. While 901 stands, the decision is hand, and
-        #7 stays import. With no check run that stands, the decision is screen: #7 gets decide, with the text that no
-        screen passed the head."""
+        screen, so the post job reads whether a check run of HEAD stands. While 901 stands, the decision is hand. With
+        no check run that stands, the decision is screen. The label step then writes the labels of a relabel
+        (OSSV-613's architect, 2026-11-28 16:05Z and 18:22Z; relabelled), which reads the same: #7 stays import while
+        901 stands, and else gets decide, with the text that no screen passed the head."""
         listed, _others = self.recorded()
         by_hand = review_of(HEAD, at=ago(30), screened=False)
         old = {"id": 40, "user": {"login": BOT}, "created_at": ago(90), "updated_at": ago(90),
@@ -23280,10 +23316,12 @@ class ImportCheckTest(ReaderRunner):
         for case, checks, decision, standing in (("901 stands", [listed], "hand", "true"),
                                                  ("none stands", [], "screen", "false")):
             with self.subTest(case=case):
-                got = self.judge(["README.md"], "pass", self.LPS, trust=dict(self.BY_HAND, started=ago(1)),
-                                 event="workflow_dispatch", comments=[by_hand, old], listed=checks)
+                trust = dict(self.BY_HAND, started=ago(1))
+                got = self.judge(["README.md"], "pass", self.LPS, trust=trust, event="workflow_dispatch",
+                                 comments=[by_hand, old], listed=checks)
                 self.assertEqual((got["result"], got["post"]["decision"], got["post"]["standing"], got["writes"]),
                                  ("success", decision, standing, []), self.logs)
+                got = self.relabelled(got, trust, [by_hand, old], checks)
                 if standing == "true":
                     self.assertEqual((got["labels"], got["comments"]), ([], []), got["log"])
                 else:
@@ -23295,19 +23333,22 @@ class ImportCheckTest(ReaderRunner):
         The variable is then set to theories/**, and #7 also changes tools/x.py. Then alice reviews HEAD by hand with no
         screen, and the review passes it: the decision is hand. The post job counts a check run as standing only when
         its output text holds the marker line for the value now (rules.py import-marker). So that check run does not
-        stand: #7 gets the state decide, waits-on-theorem, and the steps of the import, not import. A check run recorded
-        for theories/** stands, and #7 gets the state import with no state label."""
+        stand. The label step then writes the labels of a relabel (OSSV-613's architect, 2026-11-28 16:05Z and 18:22Z;
+        relabelled), whose decision is hand too, as that check run names the screened run: #7 gets the state decide,
+        waits-on-theorem, and the steps of the import, not import. A check run recorded for theories/** stands, and #7
+        gets the state import with no state label."""
         listed, _others = self.recorded()
         value = "theories/**"
         for case, recorded, standing in (("recorded with no variable", None, "false"),
                                          ("recorded for the value now", value, "true")):
             with self.subTest(case=case):
                 check = dict(listed, output=dict(listed["output"], text=rules.import_marker(HEAD, recorded)))
-                got = self.judge(["theories/NOTES.md", "tools/x.py"], "pass", value,
-                                 trust=dict(self.BY_HAND, started=ago(1)), event="workflow_dispatch",
-                                 comments=[review_of(HEAD, at=ago(90))], listed=[check])
+                trust, comments = dict(self.BY_HAND, started=ago(1)), [review_of(HEAD, at=ago(90))]
+                got = self.judge(["theories/NOTES.md", "tools/x.py"], "pass", value, trust=trust,
+                                 event="workflow_dispatch", comments=comments, listed=[check])
                 self.assertEqual((got["result"], got["post"]["decision"], got["post"]["standing"], got["writes"]),
                                  ("success", "hand", standing, []), self.logs)
+                got = self.relabelled(got, trust, comments, [check], value)
                 if standing == "true":
                     self.assertEqual((got["labels"], got["comments"]), ([], []), got["log"])
                 else:
@@ -23320,15 +23361,19 @@ class ImportCheckTest(ReaderRunner):
         and is newer than the review comment, and the withdrawal of its run did not take (GitHub refused it, say). Then
         alice reviews HEAD by hand with no screen, and the review passes it. The decision is held, as for a relabel, and
         the post job withdraws the check run with token A, to the conclusion neutral, because an automated screen held
-        HEAD. The label comment says that a screen held the head after the screened review."""
+        HEAD. The label step then writes the labels of a relabel (OSSV-613's architect, 2026-11-28 16:05Z; relabelled).
+        That withdrawal names no time (from none), so the relabel reads it as a hold of the screen newer than the review
+        of this run (rules.py relabel_facts): the state screen, whose next step is Sami's start of the work that the
+        hold comment names."""
         listed, _others = self.recorded()
         hold = {"id": 50, "user": {"login": BOT}, "created_at": ago(60), "updated_at": ago(60),
                 "body": "<!-- review-held -->\n**Automated review held.**\n\nThe automated screen held this pull "
                         "request, so the automated review did not run. You do not need to do anything.\n\n"
                         f"<!-- review-held-head {HEAD} -->"}
         start, started = len(self.logs), ago(1)
-        got = self.judge(["README.md"], "pass", self.LPS, trust=dict(self.BY_HAND, started=started),
-                         event="workflow_dispatch", comments=[review_of(HEAD, at=ago(90)), hold], listed=[listed])
+        trust, comments = dict(self.BY_HAND, started=started), [review_of(HEAD, at=ago(90)), hold]
+        got = self.judge(["README.md"], "pass", self.LPS, trust=trust, event="workflow_dispatch", comments=comments,
+                         listed=[listed])
         logs = "\n".join(self.logs[start:])
         self.assertEqual((got["result"], got["post"]["decision"], got["post"]["recorded"]),
                          ("success", "held", "false"), logs)
@@ -23339,7 +23384,7 @@ class ImportCheckTest(ReaderRunner):
                           for token, endpoint, body in got["withdrawn"]],
                          [("token-A", f"repos/{REPO}/check-runs/901", "neutral", title)])
         self.assertIn(f"#7 at {HEAD}: decision withdraw, cause screen, read {started}, check 901, from none\n", logs)
-        self.assertWaits(got, self.SOME, rules.SCREEN_HELD_AFTER, value=self.LPS)
+        self.assertWaits(self.relabelled(got, trust, comments, [listed]), rules.STATES["screen"][1], value=self.LPS)
 
     def test_a_review_by_hand_of_a_draft_promises_no_retry_of_the_rescreen_pass(self):
         """The fresh reader of round 11 (b, finding 1): the rescreen pass takes no draft (held.sh, consider), so it
@@ -23786,16 +23831,33 @@ class ImportCheckTest(ReaderRunner):
     CLAIM_UNCHECKED = (CLAIM_BACKED, "    if found is None:\n")
     # The step of the post job whose PATCH of a check run GitHub takes before the job ends with no output withdrew.
     WITHDRAW_STEP = "Withdraw the import check runs of the head"
-    # The line of the label step that marks a pass of a review by hand that the step would give the state decide, so
-    # that it reads the import check runs of the head (OSSV-613's architect, 2026-11-27 19:02Z), and the line that
-    # gives relabel when such a check run stands. Also what a control puts in their place. HAND_UNREAD is the label
-    # step of before that ruling: it never reads them for such a pass, and never writes the output relabel.
-    # HAND_ALWAYS_RELABELS writes that output for such a pass also when no such check run stands.
-    HAND_READS = "hand=true"
-    HAND_UNREAD = (HAND_READS, "hand=false")
-    HAND_ALWAYS_RELABELS = ('[ -z "$found" ] || relabel=true', "relabel=true")
-    # The read of the import check runs of HEAD that the label step makes, as the stand-in gh records it.
-    CHECKS_READ = ["--method", "GET", "--paginate", f"repos/{REPO}/commits/{HEAD}/check-runs"]
+    # The line of the label step that gives a pass of a review by hand of an outside author the labels of a relabel,
+    # whatever the import check runs of the head and the decision of its post job (OSSV-613's architect, 2026-11-28
+    # 16:05Z and 18:22Z), and the gate of that pass. Also what a control puts in their place. HAND_UNREAD is the label
+    # step of before 2026-11-27 19:02Z: it never writes the output relabel for such a pass. UNAPPROVED_GATE is the gate
+    # of before 18:22Z, which takes such a pass only while approved is false, so that the decision hand with a success
+    # that stands (STANDING) goes to the read of the check runs. HAND_A668477F is the label step of a668477f, in three
+    # parts: it marks such a pass (hand) at that gate, reads the import check runs of the head for it too, and writes
+    # the output relabel only when an import check run of the head with the conclusion success stands.
+    HAND_RELABELS = "  relabel=true\n"
+    HAND_UNREAD = (HAND_RELABELS, "  relabel=false\n")
+    HAND_GATE = 'relabel=false\nif [ "$unposted" = false ] && '
+    UNAPPROVED_GATE = (HAND_GATE, 'relabel=false\nif [ "$approved" = false ] && ')
+    HAND_A668477F = ((HAND_GATE, 'hand=false relabel=false\nif [ "$approved" = false ] && '),
+                     (f'{HAND_RELABELS}fi\n'
+                      'if [ "$relabel" = false ] && [ "$approved" = true ] && [ -n "$paths" ]; then\n',
+                      '  hand=true\nfi\n'
+                      'if { [ "$approved" = true ] || [ "$hand" = true ]; } && [ -n "$paths" ]; then\n'),
+                     ('  if [ -z "$found" ] && [ "$unposted" = true ]; then\n',
+                      '  if [ "$hand" = true ]; then\n    [ -z "$found" ] || relabel=true\n'
+                      '  elif [ -z "$found" ] && [ "$unposted" = true ]; then\n'))
+
+    def label_a668477f(self, run):
+        """run() with the comment job's label step as a668477f made it (HAND_A668477F), as a control. Its result."""
+        (unmarked, marked), (unread, read), (relabels, found) = self.HAND_A668477F
+        return self.changed_step("comment", self.LABEL, unmarked, marked, lambda: self.changed_step(
+            "comment", self.LABEL, unread, read,
+            lambda: self.changed_step("comment", self.LABEL, relabels, found, run)))
 
     # The rule of relabeled for the verdict pass with a why, which its function pass_why holds (OSSV-613's architect,
     # 2026-11-28 06:13Z, item A, and 13:03Z: by_hand calls it too; 08:11Z, GIVEN_RULE): the decision withdrawn also for
@@ -24079,10 +24141,12 @@ class ImportCheckTest(ReaderRunner):
         120. (In the deep review's order, only that check run of not-approved stands, and no success was ever
         recorded.) Its label comment has the state decide, the text that no comment gives the reason (rules.py
         NO_REASON) and the next step REVIEW_AGAIN, no success stands, and a relabel of HEAD at the end
-        (relabel_at_the_end) leaves #7 as it is. The control, by_hand as 8e0d84b1 made it (BY_HAND_8E0D84B1), gives
-        the decision screened in the reviewer's order (the text that the screen and the review passed the pull
-        request, rules.py PASSED) and screen in the deep review's order (UNSCREENED), each with Sami's steps of the
-        import, and the relabel at the end changes that label to the one of withdrawn."""
+        (relabel_at_the_end) leaves #7 as it is. The control, by_hand as 8e0d84b1 made it (BY_HAND_8E0D84B1) with the
+        label step of a668477f (label_a668477f), which writes the label of that decision (since OSSV-613's architect's
+        ruling of 2026-11-28 16:05Z, the label step of a pass by hand writes the labels of a relabel, whatever the
+        decision of by_hand), gives the decision screened in the reviewer's order (the text that the screen and the
+        review passed the pull request, rules.py PASSED) and screen in the deep review's order (UNSCREENED), each with
+        Sami's steps of the import, and the relabel at the end changes that label to the one of withdrawn."""
         _label, step, _text = rules.STATES["decide"]
         withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"
         for deep, decision, text in ((False, "screened", rules.PASSED), (True, "screen", rules.UNSCREENED)):
@@ -24099,7 +24163,10 @@ class ImportCheckTest(ReaderRunner):
                         return done["130"][0], logs, comments, labels, checks, self.relabel_at_the_end(comments,
                                                                                                        labels, checks)
 
-                    return self.changed_step("post", self.DECIDE, *self.BY_HAND_8E0D84B1, run) if control else run()
+                    def control_run():
+                        return self.changed_step("post", self.DECIDE, *self.BY_HAND_8E0D84B1, run)
+
+                    return self.label_a668477f(control_run) if control else run()
 
                 got, logs, comments, labels, checks, end = ended()
                 body = self.label_body(comments)
@@ -24127,9 +24194,11 @@ class ImportCheckTest(ReaderRunner):
         gives, and the withdrawal 901: the decision screened, as before round 35 (as in the case "a pass after a
         screened review with a blocking finding" of the test of a review by hand after a screened review), and its
         label comment says that the screen and the review passed the pull request (rules.py PASSED). A relabel of HEAD
-        at the end (relabel_at_the_end) leaves #7 as it is. The control, with the state of the read (STATE_AFTER),
-        gives the decision withdrawn, whose text says that no comment gives the reason (NO_REASON), and the relabel at
-        the end changes it."""
+        at the end (relabel_at_the_end) leaves #7 as it is. The control, with the state of the read (STATE_AFTER) and
+        the label step of a668477f (label_a668477f), which writes the label of that decision (since OSSV-613's
+        architect's ruling of 2026-11-28 16:05Z, the label step of a pass by hand writes the labels of a relabel,
+        whatever the decision of by_hand), gives the decision withdrawn, whose text says that no comment gives the
+        reason (NO_REASON), and the relabel at the end changes it."""
         ci = ("100", dict(self.REVIEWED, started=ago(60)), "pass", {})
         rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
                     {"event": "workflow_dispatch", "named": HEAD})
@@ -24144,7 +24213,10 @@ class ImportCheckTest(ReaderRunner):
                 comments, labels, checks, done = self.ordered([ci, rescreen, hand])
                 return done["130"][0], self.label_body(comments), self.relabel_at_the_end(comments, labels, checks)
 
-            return self.changed_step("post", self.DECIDE, *self.STATE_AFTER, run) if control else run()
+            def control_run():
+                return self.changed_step("post", self.DECIDE, *self.STATE_AFTER, run)
+
+            return self.label_a668477f(control_run) if control else run()
 
         got, body, end = ended()
         self.assertEqual(got["post"]["decision"], "screened", self.logs[-8:])
@@ -24727,7 +24799,8 @@ class ImportCheckTest(ReaderRunner):
     def test_a_pass_by_hand_whose_label_step_finds_a_success_writes_the_labels_of_a_relabel(self):
         """OSSV-613's architect's ruling of 2026-11-27 19:02Z, on test_orders.py's
         OrderTest.test_1458_3_runs_oblocking0_opass1_ohand2 and test_1285_2_runs_opass0_ohand0 (ORDERS_HAND=1, I2 and
-        I3): the label step of a pass by hand reads the import check runs of the head again before it writes decide.
+        I3), and of 2026-11-28 16:05Z: the label step of a pass by hand that would write decide writes the labels of a
+        relabel, here while a success stands that its post job did not read.
         An order of the runs of each method (interleaved), whose last job is the comment job of alice's review by hand
         with no screen (BY_HAND). (i) test_1458: run 100, a screened CI review, read 40 and gave a blocking finding; run
         110, a screened rescreen, read 30 and passed HEAD; run 120, the review by hand, read 20 and passed HEAD. Post
@@ -24738,14 +24811,13 @@ class ImportCheckTest(ReaderRunner):
         hand.) No post job withdraws that success: run 110 read #7 after run 100. (ii) test_1285: run 100, a screened
         CI review, and run 110, the review by hand, each read 40 and passed HEAD. Post 110, post 100, comment 100,
         comment 110: the post job of run 110 decides hand before run 100 records its success, so none stands for it. In
-        each order, the label step of the review by hand would give the state
-        decide while that success stands. It reads the import check runs of HEAD again, finds the success, takes
-        review-held off as for any review, and writes the output relabel in the place of its state label and its label
-        comment. So the three steps of a relabel of HEAD run, and they write what a relabel of HEAD gives now: the
+        each order, the label step of the review by hand would give the state decide while that success stands. It
+        takes review-held off as for any review, and writes the output relabel in the place of its state label and its
+        label comment. So the three steps of a relabel of HEAD run, and they write what a relabel of HEAD gives now: the
         state import, whose label comment says that the workflow recorded the check. At the end the success stands, and
         a relabel of HEAD at the end (relabel_at_the_end) changes nothing on #7. The control, the label step of before
-        that ruling (HAND_UNREAD), skips the three steps, and its label comment of the state decide does not say that
-        the workflow recorded the check while the success stands."""
+        the ruling of 19:02Z (HAND_UNREAD), skips the three steps, and its label comment of the state decide does not
+        say that the workflow recorded the check while the success stands."""
         by_hand = {"event": "workflow_dispatch", "screened": False}
         rescreen = {"event": "workflow_dispatch", "named": HEAD}
         cases = {
@@ -24758,9 +24830,8 @@ class ImportCheckTest(ReaderRunner):
                                 "110": (dict(self.BY_HAND, started=ago(40)), "pass", by_hand)},
                                [("post", "110"), ("post", "100"), ("comment", "100"), ("comment", "110")], "110",
                                "hand")}
-        said = (f"#7: the review of this run passed {HEAD} with no screen, and an import check run of {HEAD} with the "
-                "conclusion success stands. So this step writes no state label and no label comment. The steps "
-                f"after it run as a relabel of {HEAD} that reads #7 at ")
+        said = (f"#7: the review of this run passed {HEAD} with no screen. So this step writes no state label and no "
+                f"label comment. The steps after it run as a relabel of {HEAD} that reads #7 at ")
         for case, (runs, order, hand, decision) in cases.items():
             with self.subTest(case=case):
                 self.tearDown()
@@ -24785,52 +24856,211 @@ class ImportCheckTest(ReaderRunner):
                                   rules.says_recorded(body), body.startswith(f"{rules.FIRST}\n**Next step:** {step_}")),
                                  (["skipped"] * 3, 1, False, True), self.logs[-8:])
 
-    def test_a_pass_by_hand_whose_label_step_finds_no_success_writes_as_before(self):
-        """OSSV-613's architect's ruling of 2026-11-27 19:02Z: when no import check run of HEAD with the conclusion
-        success stands, the label step of a pass by hand that gives the state decide writes decide as before the
-        ruling. alice's review by hand with no screen (BY_HAND) of mallory's #7, run 120, read 20 minutes ago and passed
+    def test_a_pass_by_hand_with_no_success_writes_the_labels_of_a_relabel(self):
+        """OSSV-613's architect's ruling of 2026-11-28 16:05Z: the label step of a pass by hand that would give the
+        state decide writes the labels of a relabel also when no import check run of HEAD with the conclusion success
+        stands. alice's review by hand with no screen (BY_HAND) of mallory's #7, run 120, read 20 minutes ago and passed
         HEAD, which has no import check run. Before it, #7 holds (i) its label comment alone: the decision is screen;
-        (ii) an older screened pass of HEAD that counts at no time: the decision is hand, with no success that stands;
-        (iii) a screened blocking review of run 100, which read #7 40 minutes ago: the decision is screened. In each,
-        the label step reads the import check runs of HEAD once more, finds no success, and the three steps of a
-        relabel do not run. Its calls of GitHub are those of the label step of before the ruling (HAND_UNREAD) but that
-        one read (CHECKS_READ), and #7 at the end is the same. The control, a label step that writes the output
-        relabel for such a pass whatever it found (HAND_ALWAYS_RELABELS), runs the three steps, and its calls
-        differ."""
+        (ii) an older screened pass of HEAD that counts at no time, which the review comment of run 120 replaces: the
+        decision is hand, with no success that stands; (iii) a screened blocking review of run 100, which read #7 40
+        minutes ago: the decision is screened. In each, the label step writes the output relabel, and the three steps of
+        a relabel of HEAD write the label comment of the state decide that a relabel gives after the review comment of
+        run 120 posted: the text that no screen passed HEAD in a run that also reviewed it (rules.py UNSCREENED) for (i)
+        and (ii), as no screened word is left, and the text that the screen and the review passed the pull request
+        (rules.py PASSED) for (iii). A relabel of HEAD at the end (relabel_at_the_end) leaves #7 as it is. The control,
+        the label step of a668477f (label_a668477f), skips the three steps and writes the label of the decision of the
+        post job: the same for (i) and (iii), and PASSED for (ii), which the relabel at the end changes."""
         label = {"id": 40, "user": {"login": BOT}, "created_at": ago(70), "updated_at": ago(70),
                  "body": rules.label_comment("working")}
         by_hand = dict(self.BY_HAND, started=ago(20))
-        for case, before_hand, decision in (
-                ("(i) no review", [], "screen"),
-                ("(ii) an older screened pass", [review_of(HEAD, at=ago(70), run=60)], "hand"),
+        _label, step_, _text = rules.STATES["decide"]
+        for case, before_hand, decision, text, before in (
+                ("(i) no review", [], "screen", rules.UNSCREENED, rules.UNSCREENED),
+                ("(ii) an older screened pass", [review_of(HEAD, at=ago(70), run=60)], "hand", rules.UNSCREENED,
+                 rules.PASSED),
                 ("(iii) a screened blocking review", [review_of(HEAD, "blocking", at=ago(35), run=100, read=ago(40))],
-                 "screened")):
+                 "screened", rules.PASSED, rules.PASSED)):
             with self.subTest(case=case):
 
-                def passed(control=None):
+                def passed(control=False):
                     self.tearDown()
                     self.setUp()
 
                     def run():
-                        return self.ordered([("120", by_hand, "pass", {"event": "workflow_dispatch",
-                                                                       "screened": False})], [*before_hand, label])
+                        comments, labels, checks, done = self.ordered(
+                            [("120", by_hand, "pass", {"event": "workflow_dispatch", "screened": False})],
+                            [*before_hand, label])
+                        got, outcomes = done["120"]
+                        return ((got["post"]["decision"], outcomes[self.LABEL],
+                                 [outcomes[n] for n in self.RELABEL_STEPS]),
+                                self.label_body(comments), self.relabel_at_the_end(comments, labels, checks))
 
-                    end, labels, checks, done = (self.changed_step("comment", self.LABEL, *control, run) if control
-                                                 else run())
-                    got, outcomes = done["120"]
-                    calls = [[a.replace(self.dir, "<dir>") for a in c] for c in gh_calls(self.api)]
-                    return ((got["post"]["decision"], outcomes[self.LABEL], [outcomes[n] for n in self.RELABEL_STEPS]),
-                            calls, [c["body"] for c in end], labels, checks)
+                    return self.label_a668477f(run) if control else run()
 
-                now, before = passed(), passed(self.HAND_UNREAD)
-                self.assertEqual(now[0], (decision, "success", ["skipped"] * 3), self.logs[-6:])
-                self.assertEqual(now[2:], before[2:])
-                self.assertFalse(rules.says_recorded(self.label_body([{"body": b} for b in now[2]])))
-                read = [k for k in range(len(now[1])) if now[1][:k] + now[1][k + 1:] == before[1]]
-                self.assertEqual([now[1][k][:4] for k in read[:1]], [self.CHECKS_READ], (now[1], before[1]))
-                always = passed(self.HAND_ALWAYS_RELABELS)
-                self.assertEqual(always[0][2], ["success"] * 3, self.logs[-6:])
-                self.assertNotEqual(always[1], before[1])
+                outcomes, body, end = passed()
+                self.assertEqual(outcomes, (decision, "success", ["success"] * 3), self.logs[-6:])
+                self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{text}"), body)
+                self.assertEqual(end, (True, "success", body), self.logs[-4:])
+                outcomes, body, end = passed(True)
+                self.assertEqual(outcomes, (decision, "success", ["skipped"] * 3), self.logs[-6:])
+                self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{before}"), body)
+                self.assertEqual(end[0], text == before, end[2])
+
+    def hand_ends(self, jobs, run, control=None):
+        """The jobs of ordered, in a new setUp, run by control when given (label_a668477f, say): (the post job's result
+        of run <run> and the outcomes of its comment job, the label comment at the end, #7's labels, the successes of
+        HEAD, and relabel_at_the_end)."""
+        self.tearDown()
+        self.setUp()
+
+        def run_jobs():
+            comments, labels, checks, done = self.ordered(jobs)
+            return (done[run], self.label_body(comments), labels, self.successes(checks),
+                    self.relabel_at_the_end(comments, labels, checks))
+
+        return control(run_jobs) if control else run_jobs()
+
+    def assertHandEnds(self, jobs, decision, text, control_text):
+        """In the jobs of ordered, the post job of run 130, the last pass by hand of alice (BY_HAND), decides decision.
+        Its label step writes the output relabel, and the three steps of a relabel of HEAD write the label comment that
+        begins with text, with waits-on-theorem and no success of HEAD. A relabel of HEAD at the end
+        (relabel_at_the_end) leaves #7 as it is. The control, the label step of a668477f (label_a668477f), skips the
+        three steps, and writes the label comment of the state decide whose text is control_text, with Sami's steps of
+        the import, which the relabel at the end changes to the one that begins with text."""
+        (got, outcomes), body, labels, successes, end = self.hand_ends(jobs, "130")
+        steps = [outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)]
+        self.assertEqual((got["post"]["decision"], steps), (decision, ["success"] * 5), self.logs[-8:])
+        self.assertTrue(body.startswith(text), body)
+        self.assertEqual((rules.says_recorded(body), labels, successes), (False, [THEOREM_LABEL], []), body)
+        self.assertEqual(end, (True, "success", body), self.logs[-4:])
+        (got, outcomes), body, _labels, _successes, end = self.hand_ends(jobs, "130", self.label_a668477f)
+        _label, step_, _text = rules.STATES["decide"]
+        self.assertEqual((got["post"]["decision"], [outcomes[n] for n in self.RELABEL_STEPS]),
+                         (decision, ["skipped"] * 3), self.logs[-8:])
+        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{control_text}"), body)
+        self.assertIn(rules.IMPORT_STEPS, body)
+        self.assertEqual((end[0], end[2].startswith(text)), (False, True), end[2])
+
+    def test_a_pass_by_hand_that_replaces_the_only_comment_of_the_why_gets_the_label_that_a_relabel_gives(self):
+        """The reviewer's round 5, finding 1 (pull request #152, review 6098936980, at review.yml:3314), by OSSV-613's
+        architect's ruling of 2026-11-28 16:05Z: a review with no screen replaces the newest review comment in place,
+        so the review comment of a pass by hand can replace the only comment that gives the why. Runs of mallory's #7
+        at HEAD, each whole, in this order (ordered). (S1) Run 110, alice's review by hand with no screen (BY_HAND),
+        read #7 30 minutes ago and gave a blocking finding: its post job records the check run of not-approved (901),
+        and its review comment posts. Run 130, a review by hand, read #7 20 minutes ago and passed HEAD: its post job
+        reads the comment of run 110, which gives the why, and decides screen. Its review comment then replaces the
+        comment of run 110. (S2) The same after run 100, a screened CI review that read #7 60 minutes ago and passed
+        HEAD: it records 901, the review comment of run 110 replaces its comment, and the post job of run 110
+        withdraws 901. In each, the three steps of a relabel of HEAD after the label step of run 130 read the why
+        blocking, which 901 gives and no comment does now: the decision withdrawn, so the text that no comment gives
+        the reason (rules.py NO_REASON) and the next step REVIEW_AGAIN (assertHandEnds). The control writes the text of
+        the decision screen, that no screen passed HEAD in a run that also reviewed it (rules.py UNSCREENED)."""
+        withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"
+        by_hand = {"event": "workflow_dispatch", "screened": False}
+        ci = ("100", dict(self.REVIEWED, started=ago(60)), "pass", {})
+        blocking = ("110", dict(self.BY_HAND, started=ago(30)), "blocking", by_hand)
+        hand = ("130", dict(self.BY_HAND, started=ago(20)), "pass", by_hand)
+        for case, jobs in (("S1", [blocking, hand]),
+                           ("S2, after a screened pass that recorded 901", [ci, blocking, hand])):
+            with self.subTest(case=case):
+                self.assertHandEnds(jobs, "screen", withdrawn, rules.UNSCREENED)
+
+    def test_a_pass_by_hand_after_a_review_by_hand_that_withdraws_gets_the_label_that_a_relabel_gives(self):
+        """The deep review's variant of the reviewer's round 5, finding 1, by OSSV-613's architect's ruling of
+        2026-11-28 16:05Z: runs of mallory's #7 at HEAD, each whole, in this order (ordered). Rescreen run 120, a
+        screened review, read #7 40 minutes ago and gave a blocking finding: its review comment posts and stays, as no
+        review with no screen replaces it. Run 125, alice's review by hand with no screen (BY_HAND), read #7 30 minutes
+        ago and gave a blocking finding or the verdict person: its review comment posts beside the one of run 120, as
+        comment 31, whose PATCH GitHub answers. Run 130, a review by hand, read #7 20 minutes ago and passed HEAD: its
+        post job reads the state screened and the why of run 125, which the comment of run 125 gives, and decides
+        screened. Its review comment then replaces the comment of run 125. The three steps of a relabel of HEAD after
+        the label step of run 130 read the state earlier and the why of run 125, which no comment gives now: the
+        decision withdrawn, so the text that no comment gives the reason (rules.py NO_REASON) and the next step
+        REVIEW_AGAIN (assertHandEnds). The control writes the text of the decision screened, that the screen and the
+        review passed the pull request (rules.py PASSED)."""
+        withdrawn = f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"
+        by_hand = {"event": "workflow_dispatch", "screened": False}
+        rescreen = ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
+                    {"event": "workflow_dispatch", "named": HEAD})
+
+        def served():
+            self.serve(f"repos/{REPO}/issues/comments/31", {"html_url": f"https://github.com/{REPO}/pull/7#c31"})
+
+        hand = ("130", dict(self.BY_HAND, started=ago(20)), "pass", dict(by_hand, before=served))
+        for verdict in ("blocking", "person"):
+            with self.subTest(verdict=verdict):
+                jobs = [rescreen, ("125", dict(self.BY_HAND, started=ago(30)), verdict, by_hand), hand]
+                self.assertHandEnds(jobs, "screened", withdrawn, rules.PASSED)
+
+    def test_a_pass_by_hand_whose_post_job_ran_before_a_newer_word_gets_the_label_that_a_relabel_gives(self):
+        """The reviewer's round 5, finding 2 (pull request #152, review 6098936980, at review.yml:4959), by OSSV-613's
+        architect's ruling of 2026-11-28 16:05Z: the jobs of runs of mallory's #7 at HEAD interleave (ordered, with
+        alone). The post job of run 130, alice's review by hand with no screen (BY_HAND), which read #7 20 minutes ago
+        and passed HEAD, runs first: no word of another run exists yet, so it decides screen. Then the post job and the
+        comment job of rescreen run 120, a screened review that read #7 40 minutes ago: (i) the fresh reader refused its
+        review, so its post job records the check run of not-approved for refused (901), and its comment job posts no
+        review; (ii) it gave a blocking finding, records 901 too, and its review comment posts and stays. Then the
+        comment job of run 130, whose read is newer, so it does not give way. The three steps of a relabel of HEAD after
+        its label step read #7 after its review comment posted: (i) the why refused of 901, which no comment gives, so
+        the decision withdrawn, the text that no comment gives the reason (rules.py NO_REASON) and the next step
+        REVIEW_AGAIN; (ii) the state earlier and the why blocking, which the review comment of run 120 gives, so the
+        decision screened, the text that the screen and the review passed the pull request (rules.py PASSED) and Sami's
+        steps of the import (assertHandEnds). The control writes the text of the decision screen of the post job of run
+        130, that no screen passed HEAD in a run that also reviewed it (rules.py UNSCREENED)."""
+        _label, step_, _text = rules.STATES["decide"]
+        by_hand = {"event": "workflow_dispatch", "screened": False}
+        hand = dict(self.BY_HAND, started=ago(20))
+        rescreen = dict(self.REVIEWED, task="rescreen", started=ago(40))
+        for case, verdict, text in (
+                ("(i) refused", "refused", f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"),
+                ("(ii) blocking", "blocking", f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.PASSED}")):
+            with self.subTest(case=case):
+                given = {"event": "workflow_dispatch", "named": HEAD,
+                         **({"refused": "review"} if verdict == "refused" else {})}
+                jobs = [("130", hand, "pass", dict(by_hand, alone="post")), ("120", rescreen, verdict, given),
+                        ("130", hand, "pass", dict(by_hand, alone="comment"))]
+                self.assertHandEnds(jobs, "screen", text, rules.UNSCREENED)
+
+    def test_a_pass_by_hand_whose_post_job_read_a_success_that_a_newer_word_withdrew_gets_the_label_of_a_relabel(self):
+        """OSSV-613's architect's ruling of 2026-11-28 18:22Z (A), on the order that round 36 reported: the label step
+        of a pass by hand of an outside author writes the labels of a relabel whatever the decision of its post job.
+        Run 100, a screened CI review that read #7 60 minutes ago, passes HEAD and records 901. The post job of run
+        130, alice's review by hand with no screen (BY_HAND), which read #7 20 minutes ago and passed HEAD, runs alone:
+        901 stands, so it decides hand, and its output standing is true. Then rescreen run 120, a screened review that
+        read #7 40 minutes ago, gives a blocking finding: it withdraws 901, and its review comment posts and stays. Then
+        the comment job of run 130. Its label step writes the output relabel, and the three steps of a relabel read the
+        state earlier and the why blocking, which the review comment of run 120 gives: the decision screened, so the
+        text that the screen and the review passed the pull request (rules.py PASSED) and Sami's steps of the import.
+        No success stands, and a relabel of HEAD at the end (relabel_at_the_end) leaves #7 as it is. The control, the
+        gate of before that ruling (UNAPPROVED_GATE), reads the check runs for the decision hand, finds 901 withdrawn
+        and writes the decision gone (rules.py GONE) with the next step REVIEW_AGAIN, which the relabel at the end
+        changes."""
+        _label, step_, _text = rules.STATES["decide"]
+        text = f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.PASSED}"
+        by_hand = {"event": "workflow_dispatch", "screened": False}
+        hand = dict(self.BY_HAND, started=ago(20))
+        jobs = [("100", dict(self.REVIEWED, started=ago(60)), "pass", {}),
+                ("130", hand, "pass", dict(by_hand, alone="post")),
+                ("120", dict(self.REVIEWED, task="rescreen", started=ago(40)), "blocking",
+                 {"event": "workflow_dispatch", "named": HEAD}),
+                ("130", hand, "pass", dict(by_hand, alone="comment"))]
+        (got, outcomes), body, labels, successes, end = self.hand_ends(jobs, "130")
+        steps = [outcomes[n] for n in (self.REVIEW, self.LABEL, *self.RELABEL_STEPS)]
+        self.assertEqual((got["post"]["decision"], got["post"]["standing"], steps), ("hand", "true", ["success"] * 5),
+                         self.logs[-8:])
+        self.assertTrue(body.startswith(text), body)
+        self.assertIn(rules.IMPORT_STEPS, body)
+        self.assertEqual((rules.says_recorded(body), labels, successes), (False, [THEOREM_LABEL], []), body)
+        self.assertEqual(end, (True, "success", body), self.logs[-4:])
+
+        def gate(run):
+            return self.changed_step("comment", self.LABEL, *self.UNAPPROVED_GATE, run)
+
+        (got, outcomes), body, _labels, _successes, end = self.hand_ends(jobs, "130", gate)
+        self.assertEqual((got["post"]["decision"], [outcomes[n] for n in self.RELABEL_STEPS]),
+                         ("hand", ["skipped"] * 3), self.logs[-8:])
+        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.GONE}"), body)
+        self.assertEqual((end[0], end[2].startswith(text)), (False, True), end[2])
 
     # The line of the comment job's step that skips the posts (SKIP) that lets a success that the post job of this run
     # recorded start the three steps of a relabel when the newer word is a pass (OSSV-613's architect, 2026-11-27
@@ -25757,7 +25987,7 @@ class ImportCheckTest(ReaderRunner):
         self.assertIn(f"::error::the import check runs of {HEAD} could not be read, so the labels stay.", out)
         os.remove(os.path.join(self.api, f"repos_{REPO.replace('/', '_')}_commits_{HEAD}_check-runs.fail"))
         rc, out, _wrote, labels = self.changed_step(
-            "comment", self.LABEL, 'if { [ "$approved" = true ] || [ "$hand" = true ]; } && [ -n "$paths" ]; then\n',
+            "comment", self.LABEL, 'if [ "$relabel" = false ] && [ "$approved" = true ] && [ -n "$paths" ]; then\n',
             "if false; then\n",
             lambda: self.label_step(trust, got, [withdrawn], [labelled]))
         self.assertEqual((rc, [recorded in label for label in labels]), (0, [True]), out)
@@ -27889,7 +28119,8 @@ class ImportCheckTest(ReaderRunner):
                           rules.relabel_facts([passed], lambda: [], HEAD, lambda: [], [own])), (facts, held))
 
 
-def want(state=None, decision="", app="", held="", stop=None, owed=None, jobs=None, said="", marked=False, rerun=False):
+def want(state=None, decision="", app="", held="", stop=None, owed=None, jobs=None, said="", marked=False, rerun=False,
+         label=""):
     """What the approved author-kind table gives for one cell of KindTableTest. state: the state of the label call
     (None: no label call runs; KindTableTest.UNCHANGED: a label call that changes nothing). decision: the post job's
     decision on the import check run. app: each write of the App, in order: R records the import check run, W withdraws
@@ -27899,9 +28130,10 @@ def want(state=None, decision="", app="", held="", stop=None, owed=None, jobs=No
     fails for #7 (fails). jobs: the jobs that run. said: a line that the log holds. marked: the label comment records
     the catch-up of the head. rerun: the name of the run gives no head, so the error of a withdrawal that fails says
     "Re-run this run." for an outside author too (the fresh reader of round 11, finding 1): the rescreen pass takes no
-    such run again (held.sh, take and due_retry)."""
+    such run again (held.sh, take and due_retry). label: the decision whose text the label comment gives, when it is
+    not decision: a pass by hand gets the labels of a relabel (OSSV-613's architect, 2026-11-28 16:05Z)."""
     return {"state": state, "decision": decision, "app": app, "held": held, "stop": stop, "owed": owed, "jobs": jobs,
-            "said": said, "marked": marked, "rerun": rerun}
+            "said": said, "marked": marked, "rerun": rerun, "label": label}
 
 
 class KindTableTest(Scheduled, ReaderRunner):
@@ -28007,12 +28239,14 @@ class KindTableTest(Scheduled, ReaderRunner):
         # Review by hand, no screen (14:00Z ruling 1: an outside pull request's state by verdict, decision screen), with
         # no earlier review of the head whose run screened it (ImportCheckTest holds the decisions hand and screened
         # after one). The soundness rule holds back for carol too (16:22Z): her proof gets the verdict person. Its name
-        # gives no head (rerun), as for the run by hand of the routes screen and approve below.
+        # gives no head (rerun), as for the run by hand of the routes screen and approve below. An outside author's pass
+        # gets the labels of a relabel after its review comment posts (OSSV-613's architect, 2026-11-28 16:05Z): with
+        # no variable, the success that an earlier run recorded on HEAD (RECORDED) stands, so the relabel decides hand.
         ("hand", "pass", "writer", want("reviewed", "writer")),
         ("hand", "blocking", "writer", want("reviewed", "writer", "W")),
         ("hand", "person", "writer", want("reviewed", "writer", "W")),
         ("hand", "proof", "writer", want("reviewed", "writer")),
-        ("hand", "pass", "outsider", want("decide", "screen")),
+        ("hand", "pass", "outsider", want("decide", "screen", label="hand")),
         ("hand", "blocking", "outsider", want("change", "screen", "W", rerun=True)),
         ("hand", "person", "outsider", want("person", "screen", "W", rerun=True)),
         ("hand", "proof", "outsider", want("person", "screen", "W", rerun=True)),
@@ -28120,7 +28354,7 @@ class KindTableTest(Scheduled, ReaderRunner):
         if kind == "outsider" and not w["held"] and route in ("ci", "rescreen", "relabel", "hand", "screen", "answer"):
             value = "docs/**" if case == "pass-var" else None
             markers.append(rules.import_marker(HEAD, value))
-            imports = (value, w["decision"])
+            imports = (value, w["label"] or w["decision"])
         return rules.label_comment(w["state"], "", markers, head, imports)
 
     def relabelled(self, case):
@@ -28298,7 +28532,16 @@ class KindTableTest(Scheduled, ReaderRunner):
             ran.add(job)
             given = dict(ctx)
             got[f"before {job}"] = dict(ctx)
-            steps = run_job(self, job, given, ApproveTest.TOKENS)
+            if (job == "comment" and got["verdict"] == "pass" and trust["outside"] == "true"
+                    and trust["route"] != "screen"):
+                # A pass by hand of an outside author: the steps of a relabel after its label step read #7 after its
+                # review comment posted (OSSV-613's architect, 2026-11-28 16:05Z), so #7's comments change with the
+                # writes of the job, as on GitHub (ImportCheckTest.live).
+                with open(os.path.join(self.api, f"repos/{REPO}/issues/7/comments".replace("/", "_") + ".json")) as f:
+                    comments = json.load(f)
+                steps = ImportCheckTest.live(self, comments, lambda: run_job(self, job, given, ApproveTest.TOKENS))
+            else:
+                steps = run_job(self, job, given, ApproveTest.TOKENS)
             ctx[f"needs.{job}.result"] = "failure" if "failure" in steps.values() else "success"
             if job == "post":
                 outputs["post"] = filled(JOBS["post"]["outputs"], given)
