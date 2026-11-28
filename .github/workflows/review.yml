@@ -3035,10 +3035,11 @@ jobs:
       # relabel gives after its review comment posts (pass_why). Else, for screened or earlier, its decision is
       # screened when the rule withdraws, and hand when it does not.
       # The comment job replaces the review comment in place, but a review with no screen never replaces a screened
-      # review of the same head that gives a blocking finding or the verdict person: it posts a comment of its own. So a
-      # review with no screen hides only a screened pass of the same head, and a run whose posts are skipped posts no
-      # review comment. An import check run of the head with the conclusion success is the record of such a screened
-      # pass, as only a screened pass records one. So the rule counts each one whose summary names the run that recorded
+      # review of the same head, whatever its verdict: it posts a comment of its own (OSSV-613's architect, 2026-11-28
+      # 19:32Z). Before that ruling, a review with no screen replaced a screened pass of the same head. And a run whose
+      # posts are skipped posts no review comment. So the review comment of a screened pass can be missing. An import
+      # check run of the head with the conclusion success is the record of such a screened pass, as only a screened
+      # pass records one. So the rule counts each one whose summary names the run that recorded
       # it and the time when that run read the item as the screened pass of that run, from that time, and this step
       # gives the rule the import check runs of the head (import_checks; OSSV-613's architect, 2026-11-27 20:53Z).
       # Such a check run outranks each older word that withdraws, and each older hold of the screen. The state still
@@ -3168,13 +3169,14 @@ jobs:
             [ -z "$found" ] || stands=true
             echo "standing=$stands" >> "$GITHUB_OUTPUT"
           }
-          # replaced <verdict> <state> <why>: the rule's verdict, state and why of the head, for an outside author. The
-          # comment job replaces the review comment in place, so a pass with no screen can hide a screened pass of the
-          # head. For the state unscreened, the verdict pass and no why, an import check run of the head that stands
-          # (standing) is the record of that screened pass: the decision is hand. In that state the rule counted no such
-          # check run as a screened review: its summary names no run that recorded it and no read of that run
-          # (OSSV-613's architect, 2026-11-27 20:53Z: a success that names them gives the state earlier). Else this
-          # decides nothing.
+          # replaced <verdict> <state> <why>: the rule's verdict, state and why of the head, for an outside author.
+          # Before OSSV-613's architect's ruling of 2026-11-28 19:32Z, the comment job replaced a screened pass of the
+          # head in place with a pass that had no screen, which can hide that screened pass now (the step "Post the
+          # review, or replace the one posted before"). For the state unscreened, the verdict pass and no why, an import
+          # check run of the head that stands (standing) is the record of that screened pass: the decision is hand. In
+          # that state the rule counted no such check run as a screened review: its summary names no run that recorded
+          # it and no read of that run (OSSV-613's architect, 2026-11-27 20:53Z: a success that names them gives the
+          # state earlier). Else this decides nothing.
           replaced() {
             if [ "$RECORD" = true ] && [ "$2" = unscreened ] && [ "$1" = pass ] && [ "$3" = - ]; then
               standing
@@ -3294,10 +3296,10 @@ jobs:
           # withdraw-word, with this run's own verdict.
           # Only for an outside author does the rule give a decision: held gives held, and the pass of this run with a
           # why gives what pass_why gives for the state that a relabel reads after the review comment of this run posts
-          # (after: earlier where rules.py verdict gives screened, as that comment is unscreened and the newest; when it
-          # replaced the only screened pass and no screened word is left, a relabel reads unscreened). Else
-          # screened or earlier gives screened with a why, and hand with none, with the output standing. The state
-          # unscreened gives replaced, and else the import check below gives the decision screen.
+          # (after: earlier where rules.py verdict gives screened, as that comment is unscreened and the newest, and it
+          # replaces no screened review comment of the head, so each screened word stays: OSSV-613's architect,
+          # 2026-11-28 19:32Z). Else screened or earlier gives screened with a why, and hand with none, with the output
+          # standing. The state unscreened gives replaced, and else the import check below gives the decision screen.
           by_hand() {
             local reviewed earlier state why from posted stands since given ahead owed after
             reviewed=$(python3 .github/review/rules.py verdict "$NUMBER" "$HEAD" own="$verdict" started="$STARTED") \
@@ -4449,9 +4451,11 @@ jobs:
           echo "relabel=$now" >> "$GITHUB_OUTPUT"
       # The review comment: it replaces the newest review comment of the workflow on the item, or posts a new one when
       # there is none. A review with no screen in its run (its marker lines hold no <!-- review-screened <head> -->)
-      # never replaces a screened review comment of the same head that gives a blocking finding or the verdict person:
-      # it posts a comment of its own. A relabel and a review by hand read that screened review (rules.py verdict), and
-      # withdraw the import check runs of the head for it, also after GitHub refused an earlier withdrawal. The
+      # never replaces a screened review comment of the same head, whatever its verdict: it posts a comment of its own
+      # (OSSV-613's architect, 2026-11-28 19:32Z). So the screened word of the head stays on the item. A relabel and a
+      # review by hand read that screened review (rules.py verdict): they withdraw the import check runs of the head for
+      # a blocking finding or the verdict person, also after GitHub refused an earlier withdrawal, and they read a
+      # screened pass whose run recorded no check run as the screened word of the head (the state earlier). The
       # review of a review job that failed or was cancelled after its verdict posts here too, as that job gave it, but
       # only while the pull request is at the head of that review: a newer run of the same item and task cancels the
       # review job (its concurrency), and a new push replaces the review of the old head. When the head moved, this
@@ -4482,17 +4486,17 @@ jobs:
               | {id, body} | @json' | tail -n 1)
           id=""
           if [ -n "$last" ]; then
-            # The id of that comment, or nothing when it is a screened review of this review's head with a blocking
-            # finding or the verdict person and this review has no screen. The marker lines are at their fixed places.
+            # The id of that comment, or nothing when it is a screened review of this review's head, of any verdict, and
+            # this review has no screen. The marker lines are at their fixed places.
             # shellcheck disable=SC2016 # $new, $o, $n and $h are jq's
             id=$(jq -r --arg new "$BODY" '(.body | split("\n")) as $o | ($new | split("\n")) as $n
               | ((($o[1] // "") | capture("^<!-- review-head (?<h>[0-9a-f]{40}) -->$") | .h) // "") as $h
               | if $h != "" and $n[1] == $o[1]
-                   and (($o[2] // "") | test("^<!-- review-verdict " + $h + " (blocking|person)( will-fix)? -->$"))
+                   and (($o[2] // "") | test("^<!-- review-verdict " + $h + " (pass|blocking|person)( will-fix)? -->$"))
                    and $o[3] == "<!-- review-screened " + $h + " -->" and $n[3] != "<!-- review-screened " + $h + " -->"
                 then "" else .id end' <<< "$last")
-            [ -n "$id" ] || echo "#$NUMBER: its newest review comment is a screened review of the same head that asks" \
-              "for a change or has questions for Sami. This review had no screen, so it posts a comment of its own."
+            [ -n "$id" ] || echo "#$NUMBER: its newest review comment is a screened review of the same head. This" \
+              "review had no screen, so it posts a comment of its own."
           fi
           if [ -n "$id" ]; then
             gh api --method PATCH "repos/$REPO/issues/comments/$id" -f body="$BODY" --jq .html_url
@@ -4675,7 +4679,9 @@ jobs:
       # the fix: else the label stays as the item's review, hold or reply set it. A relabel posts no review and leaves
       # review-held on: it sets the state of its head again from what the workflow wrote of that head
       # (.github/review/rules.py relabel): the verdict and will-fix of the review comment that names it, an answer's
-      # will-fix at it, its fix reviews, and a hold comment that names it, the newer of a review and a hold first. A
+      # will-fix at it and its fix reviews, each only when it answers the newest review comment of the head (by the
+      # order of the words: OSSV-613's architect, 2026-11-28 19:32Z), and a hold comment that names it, the newer of a
+      # review and a hold first. A
       # review that the fresh reader refused posts no comment. So rules.py relabel reads its withdraw-owed line and the
       # import check runs of the head for it. When that refusal is newer than the review, it gives the state
       # refused-review, unless a newer hold gives its own state. With
