@@ -8,15 +8,15 @@
 ;
 ; vdso_clock has ONE binary, so there is no Checker.v rule here.
 ; tools/gen_checker.py renders the equivalence checker, which ascribes
-; Proof.strong_universal for a SOURCE and a TARGET image; this example has
+; the example's theorem for a SOURCE and a TARGET image; this example has
 ; no such pair.  `python3 tools/gen_checker.py --check` reads ../dune
 ; only, so it is unaffected by this file.
 ;
-; tools/gen_fd_lemmas.py always reads two images (see DEFAULT_IMAGES in
-; it).  Both flags therefore name the one image of this example.  The
-; generated file holds the fetch and decode lemmas twice: the S-prefixed
-; lemmas (SF_<addr>, SD_<addr>) and the T-prefixed lemmas are the same
-; facts about the same binary.  The proof uses the S-prefixed ones.
+; gen-fd-lemmas reads one image with --single and two without it.  This
+; rule does not pass --single: it names the one image of this example
+; with both flags, so the generated file holds the fetch and decode
+; lemmas twice: the S-prefixed lemmas (SF_<addr>, SD_<addr>) and the
+; T-prefixed lemmas are the same facts about the same binary.
 ; Measured in the checker image: 1209 instruction words, every word
 ; decodes, 1.4 s to generate.
 ;

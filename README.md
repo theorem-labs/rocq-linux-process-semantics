@@ -119,10 +119,11 @@ file, give its target, for example `dune build theories/Riscv/Decode.vo`.
 `dune build -p <package>` builds one package only. It uses the installed
 versions of the packages that it depends on, so install them first.
 
-To run the tests of the ELF snapshot tool:
+To run the tests of the ELF snapshot tool and of `tools/gen_checker.py`:
 
 ```sh
 python3 tools/test_elf_snapshot.py
+python3 tools/test_gen_checker.py
 ```
 
 ### Check one new file in a second
