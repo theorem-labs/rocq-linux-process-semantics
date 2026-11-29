@@ -24202,41 +24202,39 @@ class ImportCheckTest(ReaderRunner):
     def test_a_run_that_gives_way_after_its_post_job_withdrew_a_success_writes_the_labels_of_a_relabel(self):
         """The reviewer's finding on pull request #152 (review 6088962018, inline at review.yml:4287), by OSSV-613's
         architect's ruling of 2026-11-27 15:50Z: after a run that gives way withdrew a success, no label comment that
-        says that the workflow recorded the check stands. The reviewer's order (reviewers_order): run 100 records 901,
-        and its label comment says that the workflow recorded the check. Run 130's decision is hand, as 901 stands, so
-        its label comment says that too, and its review comment posts beside the screened pass of run 100, which a
-        review with no screen never replaces (OSSV-613's architect, 2026-11-28 19:32Z, ruling (A)). Run 120's post job
-        withdraws 901 for its blocking finding (its output withdrew names HEAD): the pass of run 130 has no screen, so
-        it lifts nothing. Run 120's comment job gives way to that newer pass: it posts no review and its label step does
-        not run. So the three steps of a relabel of HEAD run, and they write the state label and the label comment that
-        a relabel of HEAD gives now: the state earlier, as the screened pass of run 100 is older than the line, and the
-        decision withdrawn, as no comment gives the reason of the withdraw-owed line of run 120 (OSSV-613's architect,
-        2026-11-28 06:13Z, item A), so the state decide, with waits-on-theorem, the text that a run found a reason not
-        to approve the head (rules.py NO_REASON) and Sami's review by hand as the next step (REVIEW_AGAIN). At the
-        end no success stands, no label comment says that the workflow recorded the check, and a relabel of HEAD at the
-        end (relabel_at_the_end) changes nothing on #7: the label of run 120 is the one that the relabel gives. Since
-        OSSV-613's architect's ruling of 2026-11-29 00:39Z (the reviewer's round 6, H2), the newer pass of run 130
-        starts the three steps by itself too. The controls: the give-way branch of 972a0ebb (GIVE_WAY_972A0EBB), which
-        starts no relabel for a newer pass either (give_way_a3c06eec), skips the three steps, and the label comment of
-        run 130 that says that the workflow recorded the check stands with no success; relabeled as before item A
+        says that the workflow recorded the check stands. In refused_after_a_withdrawal, run 100 records 901, and its
+        label comment says that the workflow recorded the check. Run 120's post job withdraws 901 for its blocking
+        finding (its output withdrew names HEAD). The post job of rescreen run 130, whose review the fresh reader
+        refused, runs alone: it finds no success to withdraw and records the check run of not-approved 902, so its
+        refusal is the newer word on HEAD, and no pass. Run 120's comment job gives way to that refusal: it posts no
+        review and its label step does not run. So only the withdrawal of run 120's own post job starts the three
+        steps of a relabel of HEAD (round 33, design A), and they write what a relabel of HEAD gives now: the state
+        refused-review, as the refusal is the newest word on HEAD, with Sami's review by hand as the next step. At the
+        end no success stands, no label comment says that the workflow recorded the check, and a relabel of HEAD at
+        the end (relabel_at_the_end) changes nothing on #7. The control, the give-way branch of 972a0ebb
+        (GIVE_WAY_972A0EBB), which starts no relabel after this run's own withdrawal, skips the three steps, and the
+        label comment of run 100 that says that the workflow recorded the check stands with no success. (In
+        reviewers_order, the newer word is the pass by hand of run 130. Since OSSV-613's architect's ruling of
+        2026-11-29 00:39Z, on the reviewer's round 6, H2, that pass starts the three steps by itself, so no assertion
+        of that order depends on the withdrawal: round 38 (2026-11-29 05:33Z) gave this test its claim back with the
+        order of refused_after_a_withdrawal. The last control stays in reviewers_order: relabeled as before item A
         (relabeled_before) gives the decision screened for the state earlier with a why, and writes the text that the
-        screen and the review passed the pull request (rules.py PASSED), with Sami's steps of the import. (Before
-        ruling (A), the review of run 130 replaced the review comment of run 100, the relabel read the state
-        unscreened, and that control wrote the text of the decision screen, rules.py UNSCREENED.)"""
-        comments, labels, checks, done = self.reviewers_order()
+        screen and the review passed the pull request (rules.py PASSED), with Sami's steps of the import. A refusal
+        decides the label whatever that decision, so in the new order that control shows nothing.)"""
+        refused = f"{rules.FIRST}\n**Next step:** {rules.STATES['refused-review'][1]}"
+        comments, labels, checks, done = self.refused_after_a_withdrawal()
         got, outcomes = done["120"]
         body = self.label_body(comments)
         self.assertEqual((got["post"]["withdrew"], self.successes(checks)), (HEAD, []), self.logs[-8:])
         self.assertEqual([outcomes[n] for n in (self.SKIP, self.REVIEW, self.LABEL, *self.RELABEL_STEPS, UNCLAIM)],
                          ["success", "skipped", "skipped", "success", "success", "success", "skipped"], self.logs[-8:])
-        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {rules.REVIEW_AGAIN}\n\n{rules.NO_REASON}"),
-                        body)
+        self.assertTrue(body.startswith(refused), body)
         self.assertEqual((rules.says_recorded(body), labels), (False, [THEOREM_LABEL]), body)
         self.assertEqual(self.relabel_at_the_end(comments, labels, checks), (True, "success", body), self.logs[-4:])
         self.tearDown()
         self.setUp()
-        comments, labels, checks, done = self.changed_step("comment", self.SKIP, *self.GIVE_WAY_972A0EBB,
-                                                           lambda: self.give_way_a3c06eec(self.reviewers_order))
+        comments, _labels, checks, done = self.changed_step("comment", self.SKIP, *self.GIVE_WAY_972A0EBB,
+                                                            self.refused_after_a_withdrawal)
         self.assertEqual(([done["120"][1][n] for n in self.RELABEL_STEPS], self.successes(checks),
                           rules.says_recorded(self.label_body(comments))),
                          (["skipped"] * 3, [], True), self.logs[-8:])
@@ -24489,60 +24487,51 @@ class ImportCheckTest(ReaderRunner):
                 self.assertEqual((self.successes(checks), labels), ([], [THEOREM_LABEL]), body)
 
     def test_a_hold_job_that_gives_way_after_its_post_job_withdrew_a_success_writes_the_labels_of_a_relabel(self):
-        """As for the comment job (OSSV-613's architect, 2026-11-27 15:50Z), in the hold job: the reviewer's order
-        (reviewers_order) in which the screen of rescreen run 120, which read #7 40 minutes ago, held HEAD. Run 100
-        records 901 and run 130's decision is hand, and the label comment of each says that the workflow recorded the
-        check. Run 120's post job withdraws 901 for the screen of run 120 (its output withdrew names HEAD), and its hold
-        job gives way to the newer pass of run 130: it posts no hold comment, and its step "Label it and say that it
-        was held" does not run. So the three steps of a relabel of HEAD run, and they write what a relabel of HEAD
-        gives now: the state decide, with waits-on-theorem and Sami's steps of the import, and the text that a screen
-        held HEAD and no screen passed it after that in a run that also reviewed it (rules.py SCREEN_HELD_AFTER: the
-        decision held, as the line of run 120 for its screen is newer than each screened review comment of HEAD: the
-        screened pass of run 100 stays beside the review of run 130, which a review with no screen never replaces,
-        OSSV-613's architect, 2026-11-28 19:32Z, ruling (A), and it is older than that line). At the end no success
-        stands, no label comment says that the workflow recorded the check, and a relabel of HEAD at the end changes
-        nothing on #7. Since OSSV-613's architect's ruling of 2026-11-29 00:39Z (the reviewer's round 6, H2), the newer
-        pass of run 130 starts the three steps by itself too. The control, the give-way branch of 972a0ebb
-        (GIVE_WAY_972A0EBB) in the step HOLD_RELABEL of the hold job, which starts no relabel for a newer pass either
-        (give_way_a3c06eec), skips the three steps, and the label comment of run 130 that says that the workflow
-        recorded the check stands with no success."""
-        comments, labels, checks, done = self.reviewers_order(screen="held")
+        """As for the comment job (OSSV-613's architect, 2026-11-27 15:50Z), in the hold job:
+        refused_after_a_withdrawal in which the screen of rescreen run 120, which read #7 40 minutes ago, held HEAD.
+        Run 100 records 901, and its label comment says that the workflow recorded the check. Run 120's post job
+        withdraws 901 for the screen of run 120 (its output withdrew names HEAD). The post job of rescreen run 130,
+        whose review the fresh reader refused, runs alone: it finds no success to withdraw and records the check run
+        of not-approved 902, so its refusal is the newer word on HEAD, and no pass. Run 120's hold job gives way to
+        that refusal: it posts no hold comment, and its step "Label it and say that it was held" does not run. So only
+        the withdrawal of run 120's own post job starts the three steps of a relabel of HEAD, and they write what a
+        relabel of HEAD gives now: the state refused-review, as the refusal is the newest word on HEAD, with Sami's
+        review by hand as the next step. At the end no success stands, no label comment says that the workflow
+        recorded the check, and a relabel of HEAD at the end (relabel_at_the_end) changes nothing on #7. The control,
+        the give-way branch of 972a0ebb (GIVE_WAY_972A0EBB) in the step HOLD_RELABEL of the hold job, which starts no
+        relabel after this run's own withdrawal, skips the three steps, and the label comment of run 100 that says
+        that the workflow recorded the check stands with no success. (In reviewers_order, the newer word is the pass
+        by hand of run 130. Since OSSV-613's architect's ruling of 2026-11-29 00:39Z, on the reviewer's round 6, H2,
+        that pass starts the three steps by itself, so no assertion of that order depends on the withdrawal: round 38
+        (2026-11-29 05:33Z) gave this test its claim back with the order of refused_after_a_withdrawal.)"""
+        refused = f"{rules.FIRST}\n**Next step:** {rules.STATES['refused-review'][1]}"
+        comments, labels, checks, done = self.refused_after_a_withdrawal(screen="held")
         got, outcomes = done["120"]
         body = self.label_body(comments)
         self.assertEqual((got["post"]["withdrew"], self.successes(checks)), (HEAD, []), self.logs[-8:])
         self.assertEqual([outcomes[n] for n in (HoldTest.SKIP, Holding.STEP, *self.RELABEL_STEPS)],
                          ["success", "skipped", "success", "success", "success"], self.logs[-8:])
         self.assertEqual(len([c for c in comments if c["body"].startswith("<!-- review-held -->")]), 0)
-        _label, step, _text = rules.STATES["decide"]
-        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step}\n\n{rules.SCREEN_HELD_AFTER}"), body)
+        self.assertTrue(body.startswith(refused), body)
         self.assertEqual((rules.says_recorded(body), labels), (False, [THEOREM_LABEL]), body)
         self.assertEqual(self.relabel_at_the_end(comments, labels, checks), (True, "success", body), self.logs[-4:])
         self.tearDown()
         self.setUp()
         comments, labels, checks, done = self.changed_step("hold", self.HOLD_RELABEL, *self.GIVE_WAY_972A0EBB,
-                                                           lambda: self.give_way_a3c06eec(
-                                                               lambda: self.reviewers_order(screen="held")))
+                                                           lambda: self.refused_after_a_withdrawal(screen="held"))
         self.assertEqual(([done["120"][1][n] for n in self.RELABEL_STEPS], self.successes(checks),
                           rules.says_recorded(self.label_body(comments))),
                          (["skipped"] * 3, [], True), self.logs[-8:])
 
-    def withdrawal_unanswered(self, end, **kwargs):
+    def refused_after_a_withdrawal(self, **kwargs):
         """Runs of mallory's #7 at HEAD, each read minutes before now, whose jobs run in the order post 100, comment
         100, post 120, post 130, comment 120 (ordered, alone). Run 100, a screened CI review, read 60 and passed HEAD:
         it records 901, and its label comment says that the workflow recorded the check. Rescreen run 120, a screened
-        review, read 40 and gave a blocking finding, with kwargs: with screen="held", its screen held HEAD, and its hold
-        job runs in the place of its comment job. GitHub takes the PATCH of its post job that withdraws 901 (its
-        conclusion neutral), and the job then ends with no output withdrew (the reviewer's read-ahead finding of
-        2026-11-28 06:12Z): with end lost, GitHub answers that PATCH with HTTP 502 (Runner.lose), so the step
-        WITHDRAW_STEP and the job fail; with end cancelled, a cancel of the job ends that step after the PATCH and
-        before GitHub takes its outputs (run_job's cancelled_after). Rescreen run 130, a screened review that read 20,
-        is refused by the fresh reader: its post job finds no success and records the check run of not-approved for
-        refused (902). Its word is newer than the word of run 120, and no pass. Its comment job has not run yet.
-        ordered's result."""
-        if end == "lost":
-            self.lose(f"repos/{REPO}/check-runs/901", 502)
-        else:
-            kwargs = dict(kwargs, cancelled_after=self.WITHDRAW_STEP)
+        review, read 40 and gave a blocking finding, with kwargs: with screen="held", its screen held HEAD, and its
+        hold job runs in the place of its comment job. Its post job withdraws 901. Rescreen run 130, a screened review
+        that read 20, is refused by the fresh reader: its post job finds no success and records the check run of
+        not-approved for refused (902). Its word is newer than the word of run 120, and no pass. Its comment job has
+        not run yet. ordered's result."""
         rescreen = dict(self.REVIEWED, task="rescreen", started=ago(40))
         given = {"event": "workflow_dispatch", "named": HEAD, **kwargs}
         refused = ("130", dict(self.REVIEWED, task="rescreen", started=ago(20)), "refused",
@@ -24550,6 +24539,18 @@ class ImportCheckTest(ReaderRunner):
         return self.ordered([("100", dict(self.REVIEWED, started=ago(60)), "pass", {}),
                              ("120", rescreen, "blocking", dict(given, alone="post")), refused,
                              ("120", rescreen, "blocking", dict(given, alone="comment"))])
+
+    def withdrawal_unanswered(self, end, **kwargs):
+        """refused_after_a_withdrawal in which GitHub takes the PATCH of the post job of run 120 that withdraws 901
+        (its conclusion neutral), and the job then ends with no output withdrew (the reviewer's read-ahead finding of
+        2026-11-28 06:12Z): with end lost, GitHub answers that PATCH with HTTP 502 (Runner.lose), so the step
+        WITHDRAW_STEP and the job fail; with end cancelled, a cancel of the job ends that step after the PATCH and
+        before GitHub takes its outputs (run_job's cancelled_after). kwargs go to run 120. ordered's result."""
+        if end == "lost":
+            self.lose(f"repos/{REPO}/check-runs/901", 502)
+        else:
+            kwargs = dict(kwargs, cancelled_after=self.WITHDRAW_STEP)
+        return self.refused_after_a_withdrawal(**kwargs)
 
     # The two lines that the step SKIP or HOLD_RELABEL writes to its log when it starts the three steps of a relabel for
     # a label comment that says that the workflow recorded the check on HEAD while no such check run stands.
@@ -24804,36 +24805,58 @@ class ImportCheckTest(ReaderRunner):
                 self.assertEqual(always[0][2], ["success"] * 3, self.logs[-6:])
                 self.assertNotEqual(always[1], before[1])
 
+    def refusal_owed(self, comments, labels, checks):
+        """The jobs of rescreen run 130 of mallory's #7 at HEAD, whole (ordered), after jobs that left #7 with comments
+        and labels and HEAD with the check runs checks. Run 130, a screened review that read 20 minutes ago, is refused
+        by the fresh reader, and GitHub refuses the PATCH of its post job that withdraws 901 (HTTP 502; the word
+        refusedline of test_orders.py): the post job fails with the output owed, and no write of it lands, so the
+        check runs of HEAD stay as they are (ordered would apply that PATCH). Its comment job posts no review. It
+        writes the line <!-- withdraw-owed HEAD refused 130 <read> --> to the label comment, which carries the refusal
+        as the newest word on HEAD, no pass, and gives #7 the state refused-review. ordered's result, with checks."""
+        endpoint = f"repos/{REPO}/check-runs/901"
+        refused = ("130", dict(self.REVIEWED, task="rescreen", started=ago(20)), "refused",
+                   {"event": "workflow_dispatch", "named": HEAD, "refused": "review"})
+        self.refuse(endpoint, 502, "Bad Gateway")
+        try:
+            comments, labels, _applied, done = self.ordered([refused], comments, labels, checks)
+        finally:
+            os.remove(os.path.join(self.api, endpoint.replace("/", "_") + ".fail"))
+        return comments, labels, checks, done
+
     def answers_order(self):
         """The reviewer's order of round 3, finding 1 (reviewers_order), with an answer in the place of rescreen run
-        120, by OSSV-613's architect's ruling of 2026-11-27 17:21Z: the jobs of runs of mallory's #7 at HEAD run in the
-        order post 100, comment 100, post 130, comment 130, hold 120 (ordered). Run 100, a screened CI review, read 60
-        and passed HEAD. Run 130, alice's review by hand with no screen (BY_HAND), read 20 and passed HEAD. The screen
-        of answer run 120, which read 40, held the author's comment: an answer has no post job. ordered's result."""
-        return self.ordered([("100", dict(self.REVIEWED, started=ago(60)), "pass", {}),
-                             ("130", dict(self.BY_HAND, started=ago(20)), "pass",
-                              {"event": "workflow_dispatch", "screened": False}),
-                             ("120", dict(self.REVIEWED, task="answer", started=ago(40), comment="77"), "", {})])
+        120, and a refusal in the place of the pass by hand of run 130 (OSSV-613's architect's rulings of 2026-11-27
+        17:21Z and 2026-11-29 05:33Z): the jobs of runs of mallory's #7 at HEAD run in the order post 100, comment 100,
+        run 130 (refusal_owed), hold 120 (ordered). Run 100, a screened CI review, read 60 and passed HEAD: it records
+        901. The refusal of run 130, which read 20, is the newer word on HEAD, no pass, and 901 still stands. The
+        screen of answer run 120, which read 40, held the author's comment: an answer has no post job. ordered's
+        result."""
+        comments, labels, checks, _done = self.ordered([("100", dict(self.REVIEWED, started=ago(60)), "pass", {})])
+        comments, labels, checks, _done = self.refusal_owed(comments, labels, checks)
+        return self.ordered([("120", dict(self.REVIEWED, task="answer", started=ago(40), comment="77"), "", {})],
+                            comments, labels, checks)
 
     def test_an_answer_that_gives_way_after_its_withdrawal_withdrew_a_success_writes_the_labels_of_a_relabel(self):
         """As for the post job (OSSV-613's architect, 2026-11-27 17:21Z): an answer has no post job, and the withdrawal
         of its hold job runs after the step that skips its posts. In the answers' order (answers_order), run 100
-        records 901 and run 130's decision is hand, and the label comment of each says that the workflow recorded the
-        check. The hold job of answer run 120 gives way to the newer pass of run 130: it posts no hold comment, and its
-        step "Label it and say that it was held" does not run. Then its withdrawal withdraws 901 for the screen of run
-        120, from its read: the pass of run 130 has no screen, so it lifts nothing. So the step HOLD_RELABEL writes the
-        output relabel, and the three steps of a relabel of HEAD run after that withdrawal. They write what a relabel of
-        HEAD gives now: the state decide, with waits-on-theorem and Sami's steps of the import, and the text that a
-        screen held HEAD and no screen passed it after that in a run that also reviewed it (rules.py SCREEN_HELD_AFTER:
-        the decision held, as the line of run 120 for its screen is newer than each screened review comment of HEAD,
-        and the review of run 130 replaced the one of run 100). At the end no success stands, no label comment says
-        that the workflow recorded the check, and a relabel of HEAD at the end (relabel_at_the_end) changes nothing on
-        #7. Since OSSV-613's architect's ruling of 2026-11-29 00:39Z (the reviewer's round 6, H2), the newer pass of run
-        130 starts the three steps by itself too. The control, the step HOLD_RELABEL that reads the output withdrew of
-        the post job alone (POST_ONLY), no label comment (UNREAD_CLAIM) and no cause (give_way_a3c06eec), as the hold
-        job of 484b8851 did, skips the three steps, and the label comment of run 130 that says that the workflow
-        recorded the check stands with no success."""
+        records 901, and its label comment says that the workflow recorded the check. Rescreen run 130 is refused by
+        the fresh reader, and GitHub refuses the PATCH of its post job that withdraws 901 (refusal_owed): 901 keeps its
+        conclusion success, and the line that the comment job of run 130 writes carries its refusal, the newer word on
+        HEAD, no pass. The hold job of answer run 120 gives way to that refusal: it posts no hold comment, and its step
+        "Label it and say that it was held" does not run. Then its withdrawal withdraws 901 for the screen of run 120,
+        from its read. So the step HOLD_RELABEL writes the output relabel, and the three steps of a relabel of HEAD run
+        after that withdrawal. They write what a relabel of HEAD gives now: the state refused-review, as the refusal is
+        the newest word on HEAD, with Sami's review by hand as the next step. At the end no success stands, no label
+        comment says that the workflow recorded the check, and a relabel of HEAD at the end (relabel_at_the_end)
+        changes nothing on #7. The control, the step HOLD_RELABEL that reads the output withdrew of the post job alone
+        (POST_ONLY) and no label comment (UNREAD_CLAIM), as the hold job of 484b8851 did, skips the three steps. (A
+        newer word that is no pass withdraws each older success in its own post job, so the withdrawal of an answer
+        finds one only when that PATCH failed. Since OSSV-613's architect's ruling of 2026-11-29 00:39Z, on the
+        reviewer's round 6, H2, the newer word of the former order, the pass by hand of run 130, starts the three steps
+        by itself, so no assertion of that order depended on the withdrawal: round 38 (2026-11-29 05:33Z) gave this
+        test its claim back.)"""
         withdrawn = "Withdraw the import check runs of the head"
+        refused = f"{rules.FIRST}\n**Next step:** {rules.STATES['refused-review'][1]}"
         comments, labels, checks, done = self.answers_order()
         outcomes = done["120"][1]
         body = self.label_body(comments)
@@ -24843,8 +24866,7 @@ class ImportCheckTest(ReaderRunner):
                          ["success", "skipped", "success", "success", "success", "success", "success", "skipped"],
                          self.logs[-8:])
         self.assertEqual(len([c for c in comments if c["body"].startswith("<!-- review-held -->")]), 0)
-        _label, step_, _text = rules.STATES["decide"]
-        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.SCREEN_HELD_AFTER}"), body)
+        self.assertTrue(body.startswith(refused), body)
         self.assertEqual((rules.says_recorded(body), labels), (False, [THEOREM_LABEL]), body)
         self.assertEqual(self.relabel_at_the_end(comments, labels, checks), (True, "success", body), self.logs[-4:])
         self.tearDown()
@@ -24855,12 +24877,11 @@ class ImportCheckTest(ReaderRunner):
         relabel["env"]["WITHDREW"] = self.POST_ONLY
         try:
             comments, labels, checks, done = self.changed_step("hold", self.HOLD_RELABEL, *self.UNREAD_CLAIM,
-                                                               lambda: self.give_way_a3c06eec(self.answers_order))
+                                                               self.answers_order)
         finally:
             relabel["env"]["WITHDREW"] = kept
-        self.assertEqual(([done["120"][1][n] for n in (withdrawn, *self.RELABEL_STEPS)], self.successes(checks),
-                          rules.says_recorded(self.label_body(comments))),
-                         (["success"] + ["skipped"] * 3, [], True), self.logs[-8:])
+        self.assertEqual(([done["120"][1][n] for n in (withdrawn, *self.RELABEL_STEPS)], self.successes(checks)),
+                         (["success"] + ["skipped"] * 3, []), self.logs[-8:])
 
     def test_an_answer_that_gives_way_after_its_withdrawal_withdrew_nothing_writes_as_before(self):
         """OSSV-613's architect, 2026-11-27 17:21Z: when the withdrawal of an answer whose hold job gives way withdrew
@@ -24915,18 +24936,23 @@ class ImportCheckTest(ReaderRunner):
                 self.assertEqual(always[0][1], ["success"] * 3, self.logs[-6:])
                 self.assertNotEqual(always[1], before[1])
 
-    def answer_tried_twice(self, runs=("100", "130"), cancel=None, between=(), verdict="pass"):
-        """The answers' order (answers_order) in which the first attempt of the hold job of answer run 120 ends at the
-        step cancel, by default in the steps of a relabel: a cancel of the job ends the second of them, the decision
-        (RELABEL_STEPS), as a read of GitHub that fails there does. runs are the runs of that order before the answer,
-        by default 100 and 130, and verdict is the verdict of the review by hand of run 130, by default pass. Then the
+    def answer_tried_twice(self, runs=("100", "130"), cancel=None, between=(), verdict="pass", refused=False):
+        """The jobs of the runs before answer run 120 of mallory's #7 at HEAD (ordered), and then the first attempt of
+        the hold job of answer run 120, which read 40 minutes ago, ends at the step cancel, by default in the steps of
+        a relabel: a cancel of the job ends the second of them, the decision (RELABEL_STEPS), as a read of GitHub that
+        fails there does. runs are the runs before the answer, by default 100, a screened CI review that read 60 and
+        passed HEAD, and 130, alice's review by hand with no screen that read 20: verdict is its verdict, by default
+        pass. With refused, run 130 is instead the rescreen of refusal_owed, whose refusal is the newer word. Then the
         jobs of between run (ordered), and the rescreen pass runs the failed job again (held.sh due_rerun), at attempt
         2, while #7 and HEAD are as the jobs before it left them. (#7's comments, its labels and the check runs of HEAD
         at the end, and for each attempt its outcomes and the newest label comment after it.)"""
         before = {"100": ("100", dict(self.REVIEWED, started=ago(60)), "pass", {}),
                   "130": ("130", dict(self.BY_HAND, started=ago(20)), verdict,
                           {"event": "workflow_dispatch", "screened": False})}
-        comments, labels, checks, _done = self.ordered([before[run] for run in runs])
+        shown = [run for run in runs if not (refused and run == "130")]
+        comments, labels, checks, _done = self.ordered([before[run] for run in shown])
+        if refused:
+            comments, labels, checks, _done = self.refusal_owed(comments, labels, checks)
         answer = dict(self.REVIEWED, task="answer", started=ago(40), comment="77")
         attempts = []
         for attempt, ends in ((1, cancel or self.RELABEL_STEPS[1]), (2, None)):
@@ -24946,46 +24972,48 @@ class ImportCheckTest(ReaderRunner):
     def test_the_re_run_of_an_answer_whose_relabel_steps_failed_writes_the_labels_of_a_relabel(self):
         """OSSV-613's architect, 2026-11-28 00:14Z (C4; I3 of test_orders.py's
         OrderTest.test_1438_3_runs_opass0_oanswer1_ohand2 and test_1505_3_runs_oanswer0_opass0_ohand1 under
-        ORDERS_HAND=1 ORDERS_FAILURES=1: the label working, where a relabel gives decide). In answer_tried_twice, run
-        100 records 901 and run 130's decision is hand, and the label comment of each says that the workflow recorded
-        the check. The first attempt of the hold job of answer run 120 gives way to the newer pass of run 130, withdraws
-        901 for the screen of run 120, and starts the steps of a relabel (HOLD_RELABEL), which end at the decision: the
-        last step (UNCLAIM) writes the label comment of the state working. At attempt 2 the step ANSWER_FIND reads 901
-        with the conclusion neutral, so the step "Withdraw the import check runs of the head" does not run, and its
-        output head is empty. 901 names run 120 as the run that withdrew it (rules.py withdrawing_run), so the step
-        HOLD_RELABEL starts the three steps again, and they write what a relabel of HEAD gives now: the state decide,
-        with waits-on-theorem and the text SCREEN_HELD_AFTER, as in
+        ORDERS_HAND=1 ORDERS_FAILURES=1: the label working, where a relabel gives decide). In answer_tried_twice with
+        refused, run 100 records 901, and its label comment says that the workflow recorded the check. Rescreen run
+        130 is refused by the fresh reader, and GitHub refuses the PATCH of its post job that withdraws 901
+        (refusal_owed): the line that its comment job writes carries its refusal, the newer word on HEAD, no pass. The
+        first attempt of the hold job of answer run 120 gives way to that refusal, withdraws 901 for the screen of run
+        120, and starts the steps of a relabel (HOLD_RELABEL), which end at the decision: the last step (UNCLAIM) finds
+        no label comment that says that the workflow recorded the check, and leaves the one of the refusal. At attempt
+        2 the step ANSWER_FIND reads 901 with the conclusion neutral, so the step "Withdraw the import check runs of
+        the head" does not run, and its output head is empty. 901 names run 120 as the run that withdrew it (rules.py
+        withdrawing_run), so the step HOLD_RELABEL starts the three steps again, and they write what a relabel of HEAD
+        gives now: the state refused-review, as the refusal is the newest word on HEAD, as in
         test_an_answer_that_gives_way_after_its_withdrawal_withdrew_a_success_writes_the_labels_of_a_relabel. No
-        success stands, and a relabel of HEAD at the end (relabel_at_the_end) changes nothing on #7. Since OSSV-613's
-        architect's ruling of 2026-11-29 00:39Z (the reviewer's round 6, H2), the newer pass of run 130 starts the three
-        steps by itself too. The control, the step HOLD_RELABEL of 6aac835e (STEP_6AAC835E), which reads WITHDREW alone,
-        and no cause (give_way_a3c06eec), skips the three steps at attempt 2, and the label comment stays the state
-        working."""
+        success stands, and a relabel of HEAD at the end (relabel_at_the_end) changes nothing on #7. The control, the
+        step HOLD_RELABEL of 6aac835e (STEP_6AAC835E), which reads WITHDREW alone, skips the three steps at attempt 2.
+        (Since OSSV-613's architect's ruling of 2026-11-29 00:39Z, on the reviewer's round 6, H2, the newer word of the
+        former order, the pass by hand of run 130, starts the three steps by itself, at attempt 1 and at attempt 2, so
+        no assertion of that order depended on the withdrawal of either attempt: round 38 (2026-11-29 05:33Z) gave
+        this test its claim back.)"""
         withdrawn = "Withdraw the import check runs of the head"
-        working = f"{rules.FIRST}\n**Next step:** {rules.STATES['working'][1]}"
-        comments, labels, checks, ((first, after_first), (second, _body)) = self.answer_tried_twice()
+        refused = f"{rules.FIRST}\n**Next step:** {rules.STATES['refused-review'][1]}"
+        comments, labels, checks, ((first, after_first), (second, _body)) = self.answer_tried_twice(refused=True)
         self.assertEqual([first[n] for n in (HoldTest.SKIP, withdrawn, self.HOLD_RELABEL, *self.RELABEL_STEPS,
                                              UNCLAIM)],
                          ["success", "success", "success", "success", "cancelled", "skipped", "success"],
                          self.logs[-8:])
-        self.assertTrue(after_first.startswith(working), after_first)
+        self.assertTrue(after_first.startswith(refused), after_first)
         self.assertEqual([second[n] for n in (HoldTest.SKIP, self.ANSWER_FIND, withdrawn, self.HOLD_RELABEL,
                                               *self.RELABEL_STEPS, UNCLAIM)],
                          ["success", "success", "skipped", "success", "success", "success", "success", "skipped"],
                          self.logs[-8:])
         self.assertEqual(self.successes(checks), [])
         body = self.label_body(comments)
-        _label, step_, _text = rules.STATES["decide"]
-        self.assertTrue(body.startswith(f"{rules.FIRST}\n**Next step:** {step_}\n\n{rules.SCREEN_HELD_AFTER}"), body)
+        self.assertTrue(body.startswith(refused), body)
         self.assertEqual((rules.says_recorded(body), labels), (False, [THEOREM_LABEL]), body)
         self.assertEqual(self.relabel_at_the_end(comments, labels, checks), (True, "success", body), self.logs[-4:])
         self.tearDown()
         self.setUp()
         comments, _labels, checks, (_first, (second, _body)) = self.changed_step(
-            "hold", self.HOLD_RELABEL, *self.STEP_6AAC835E, lambda: self.give_way_a3c06eec(self.answer_tried_twice))
+            "hold", self.HOLD_RELABEL, *self.STEP_6AAC835E, lambda: self.answer_tried_twice(refused=True))
         self.assertEqual(([second[n] for n in self.RELABEL_STEPS], self.successes(checks)), (["skipped"] * 3, []),
                          self.logs[-8:])
-        self.assertTrue(self.label_body(comments).startswith(working), self.label_body(comments))
+        self.assertTrue(self.label_body(comments).startswith(refused), self.label_body(comments))
 
     def test_the_re_run_of_an_answer_whose_first_attempt_recorded_not_approved_does_not_relabel(self):
         """b7's third fresh reader at cbef405f, item 1 (a), on C4 (OSSV-613's architect, 2026-11-28 00:14Z: a
