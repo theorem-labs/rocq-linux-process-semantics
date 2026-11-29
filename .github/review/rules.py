@@ -347,9 +347,9 @@ or a hold counts from the time when its run read the item (its marker <!-- revie
 <!-- review-held-read <time> -->), a hold with no such marker from when GitHub last changed it, and a pass with none
 at no time. The line counts from its <read>, and the check run from the time that its summary names. <other> is the
 run of that word, or - when it names none. "-" alone when no such word stands. A run whose own word such a word
-outranks posts nothing on the item: the comment job and the hold job read this. Only when that run withdrew a success
-of <head>, its post job recorded one and the newer word is a pass (in the comment job), or the label comment claims a
-success of <head> that no check run shows (untrue-claim), do they give the item the state label and the label comment
+outranks posts nothing on the item: the comment job and the hold job read this. Only when that word is a pass, that
+run withdrew a success of <head>, or the label comment claims a success of <head> that no check run shows
+(untrue-claim), do they give the item the state label and the label comment
 that a relabel of <head> gives now (relabel). It reads the comments and the import check runs of <head> of the OSS
 Verify App (OSS_VERIFY_APP_ID) for <number>. The status is 1 when GitHub could not give the comments or the check runs,
 and 2 when <kind> is no kind of word or OSS_VERIFY_APP_ID is not a whole number greater than 0 (NUMBER).
@@ -525,9 +525,9 @@ label comment, the item gets no state label and the line goes. When it wrote not
 relabel gives no word of its own, so no word of its run (GITHUB_RUN_ID) counts, such as its own withdrawal for a word
 whose run is not known, which counts from when it withdrew. RELABEL_RUN, when the step sets it, takes the place of
 GITHUB_RUN_ID, and an empty one names no run, so that each word counts: the comment job and the hold job set it empty
-in the steps of a relabel that they run (after a run whose posts were skipped withdrew a success of <head>, its post
-job recorded one and the newer word is a pass, or the label comment claims a success of <head> that no check run shows,
-and after the label step of a pass by hand of an outside author), as they set the labels that a relabel of <head> gives
+in the steps of a relabel that they run (after a run whose posts were skipped gave way to a newer pass, withdrew a
+success of <head>, or found that the label comment claims a success of <head> that no check run shows, and after the
+label step of a pass by hand of an outside author), as they set the labels that a relabel of <head> gives
 now, and the words of their own run are words of another run for that relabel.
 
 answers: the answers of the author-kind table (TABLE) for <task>, one of TASKS, as <answer>=<value> lines for
@@ -876,14 +876,14 @@ LOG_DECISIONS = {
     # The decide step of the post job: the decisions of DECISIONS. Where a decision says that this run records no
     # import check run with the conclusion success, the job can still record a check run with the conclusion neutral
     # (not-approved). The comment job and the hold job run the same decide step in the steps of a relabel. After the
-    # decision skip, they run them when GitHub accepted the withdrawal of each check run that the withdraw line of this
-    # run names (the post job's output withdrew, or in the hold job the output head of the withdrawal of an answer), or
-    # when the label comment claims a success of the head that no check run shows (untrue-claim).
+    # decision skip, they run them when the cause is pass (OSSV-613's architect, 2026-11-29 00:39Z, H2), when GitHub
+    # accepted the withdrawal of each check run that the withdraw line of this run names (the post job's output
+    # withdrew, or in the hold job the output head of the withdrawal of an answer), or when the label comment claims a
+    # success of the head that no check run shows (untrue-claim).
     # The hold job also runs them when the import check runs of the head that its withdrawal of an answer read first
     # show that an earlier attempt of this run withdrew one with the conclusion success (withdrew-success: the run that
     # withdrew it, not the run of its reason, and never a check run of not-approved; OSSV-613's architect, 2026-11-28
-    # 00:14Z, C4). The comment job alone also runs them when its post job recorded the import check run and the cause
-    # is pass, and after the label step of a pass by hand of an outside author.
+    # 00:14Z, C4). The comment job alone also runs them after the label step of a pass by hand of an outside author.
     # A line that the comment job derives for its own review whose post job did not finish starts none of them: that
     # post job did not succeed, so the comment job reads no record of it, and it gave no output withdrew (OSSV-613's
     # architect, 2026-11-28 00:08Z, C3). The decisions of the decide step there are these words too. No step of that
@@ -953,9 +953,9 @@ LOG_DECISIONS = {
              "label comment of the state working. A withdraw-owed line that an earlier step wrote stays. This run "
              "relabels the head in three steps when GitHub accepted each withdrawal of its withdraw line, or the label "
              "comment claims a missing success. The hold job of an answer also relabels it when the head's check runs "
-             "show that an earlier attempt of this run withdrew a success. In the comment job, it also relabels the "
-             "head when its post job recorded the import check run and the cause is pass. None of the three writes a "
-             "check run, and the last writes the state label and the label comment that a relabel gives now."),
+             "show that an earlier attempt of this run withdrew a success. This run also relabels the head when the "
+             "cause is pass. None of the three writes a check run, and the last writes the state label and the label "
+             "comment that a relabel gives now."),
 }
 LOG_CAUSES = {
     "blocking": ("A review of the head, the withdraw-owed line of the label comment, or an import check run of the "
@@ -2900,7 +2900,7 @@ def newer_word(comments, head, started, run, kind="read", checks=()):
     """(run, kind, at) of the newest word on head of another run that outranks the own word of this run, (started,
     kind), or None (OSSV-221's architect, 2026-11-24 01:20Z and 01:26Z, (a), and 14:29Z, F1): a run whose own word is
     outranked by such a word posts nothing on the item, as the newer run owns its comment and its label (but the labels
-    of a relabel, after that run withdrew a success, or its post job recorded one under a newer pass: relabel).
+    of a relabel, when such a word is a pass, that run withdrew a success, or the label claims an untrue one: relabel).
     comments are the item's comments as the API lists them, and checks the import check runs of head (import_checks).
     started is the
     time when the trust job of this run read the item, and run is the id of this run. kind is the kind of its own word:

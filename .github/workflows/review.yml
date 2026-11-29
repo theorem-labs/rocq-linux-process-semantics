@@ -3064,8 +3064,9 @@ jobs:
       # The comment job counts such a check run as recorded, unless a later step of this job withdraws it: so the state
       # is import when one stands while the variable is set, and decide when none does. The state of the decision
       # screened follows this run's verdict, and for a pass the label comment says that the screen and the review passed
-      # the pull request. But a pass by hand of an outside author, whatever this job decides, gets the labels that a
-      # relabel of the head gives after its review comment posts (the comment job's label step).
+      # the pull request. But a pass by hand of an outside author, whatever this job decides, and also when this job
+      # fails or is cancelled, gets the labels that a relabel of the head gives after its review comment posts (the
+      # comment job's label step).
       # A review that the fresh reader refused has the verdict refused, whatever verdict the model gave (OSSV-221's
       # architect, 2026-11-25 10:21Z). It records no import check run with the conclusion success. When no decision
       # above comes first, the decision is verdict, with the cause refused. The step that finds the import check runs
@@ -4057,12 +4058,12 @@ jobs:
   # waits-on-theorem and a label comment with Sami's next step. A review, a rescreen, a relabel or an approval of a pull
   # request posts nothing at all when a review or a hold of its head is newer than the read of this run, or when a
   # withdrawal is newer than the screened pass of this run (the step "Skip the posts when the head has a review or hold
-  # newer than this run's read, or a withdrawal newer than this run's screened pass"). When the post job of such a run
-  # withdrew an import check run of the head with the conclusion success, or recorded one and the newer word is a pass,
-  # or the label comment claims a success of the head that no check run shows (rules.py untrue-claim), it posts only
-  # the state label and the label comment that a relabel of the head gives now. A pass of a review by hand of an outside
+  # newer than this run's read, or a withdrawal newer than this run's screened pass"). When that newer word is a pass,
+  # or the post job of such a run withdrew an import check run of the head with the conclusion success, or the label
+  # comment claims a success of the head that no check run shows (rules.py untrue-claim), it posts only the state label
+  # and the label comment that a relabel of the head gives now. A pass of a review by hand of an outside
   # author posts its review comment, and then the state label and the label comment that a relabel of the head gives
-  # now, unless its post job failed or was cancelled (the label step's comment).
+  # now, whatever the result of its post job (the label step's comment).
   # No App token posts here, so none of these comments, reviews and labels starts a run of a workflow. It never commits
   # or pushes: its token can write no file of the repository. It runs whatever the post job's result, and reads that
   # job's recorded as false when it did not succeed. Whatever that result, it records in the label comment the
@@ -4352,19 +4353,22 @@ jobs:
       # for a hold, with the run that gave it and its time. For the post job's output gave_way, the cause is screen,
       # neutral or verdict, with no run and no time. It writes the output gave_way too. Each later step that writes on
       # the item reads that output in its if. A read that fails fails this step.
-      # The post job of such a run can have withdrawn an import check run of the head with the conclusion success (its
-      # output withdrew names the head), or recorded one (its output recorded is true). Then a label comment that says
-      # that the workflow recorded the check can stand with no such check run, or a label comment that does not say it
-      # can stand while one stands, as the run of the newer word need not write the label again (the reviewer's round 3,
-      # finding 1; OSSV-613's architect, 2026-11-27 15:50Z and 20:53Z). So when this step skips the posts and withdrew
-      # names the head, or recorded is true and the newer word is a pass (the cause pass), it also writes the output
-      # relabel: the time now. A record counts only under a newer pass (OSSV-613's architect, 2026-11-27 21:00Z,
-      # architect-rulings v21): a newer verdict, refusal or hold withdraws that success or owes its withdrawal, and the
-      # label of its run is right, but a newer pass, as of a review by hand, can leave a label that read the item before
-      # the record. Those outputs miss a withdrawal that GitHub took when the post job then failed or was cancelled
-      # before it wrote them (OSSV-613's architect, 2026-11-28 06:13Z, item B). So in each other case this step reads
-      # the item (rules.py untrue-claim), and it writes the output relabel too when the newest label comment says that
-      # the workflow recorded the check on the head and no such check run with the marker line of that comment stands.
+      # When the newer word is a pass (the cause pass), this step also writes the output relabel: the time now. The run
+      # of that pass need not write the label again after words of this run land: the record of this run's post job,
+      # its withdrawal, or the check run of not-approved that it records for a review that never posts, which a pass
+      # with no screen does not lift. After a screened pass, the relabel gives the label that the pass wrote (OSSV-613's
+      # architect, 2026-11-29 00:39Z, on the reviewer's round 6, H2; before that ruling, only a record of this run's
+      # post job counted under a newer pass: 2026-11-27 20:53Z and 21:00Z, architect-rulings v21).
+      # For any other cause, the post job of such a run can have withdrawn an import check run of the head with the
+      # conclusion success (its output withdrew names the head). Then a label comment that says that the workflow
+      # recorded the check can stand with no such check run, as the run of the newer word need not write the label
+      # again (the reviewer's round 3, finding 1; OSSV-613's architect, 2026-11-27 15:50Z). So when withdrew names the
+      # head, this step writes the output relabel too. A record of this run counts under no such cause: a newer verdict,
+      # refusal or hold withdraws that success or owes its withdrawal, and the label of its run is right. The output
+      # withdrew misses a withdrawal that GitHub took when the post job then failed or was cancelled before it wrote it
+      # (OSSV-613's architect, 2026-11-28 06:13Z, item B). So in each other case this step reads the item (rules.py
+      # untrue-claim), and it writes the output relabel too when the newest label comment says that the workflow
+      # recorded the check on the head and no such check run with the marker line of that comment stands.
       # With the output relabel, three steps after the label step run as a relabel of the head that reads the item at
       # that time, each with the script of that step of a relabel (a YAML anchor): "Read the author-kind table for a
       # relabel of the head", "Decide the import check of the head as a relabel decides it now" and "Set the state label
@@ -4395,6 +4399,7 @@ jobs:
           WITHDREW: ${{ needs.post.outputs.withdrew }}
           # true when the post job of this run recorded the import check run of the head with the conclusion success,
           # whatever the result of that job: its output recorded (the job's RECORDED is false for a job that failed).
+          # Under a newer pass, the log line of the relabel names that record.
           POST_RECORDED: ${{ needs.post.outputs.recorded }}
         run: |
           set -euo pipefail
@@ -4438,11 +4443,15 @@ jobs:
           echo "$line"
           printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
           echo "gave_way=true" >> "$GITHUB_OUTPUT"
-          # The post job of this run withdrew a success of the head, or recorded one and the newer word is a pass, or
-          # the label comment claims a success of the head that no check run shows: the steps after this one run as a
-          # relabel of the head that reads the item now (the comment above this step).
-          did=recorded
-          if [ "${POST_RECORDED:-}" != true ] || [ "$cause" != pass ]; then
+          # The newer word is a pass, or the post job of this run withdrew a success of the head, or the label comment
+          # claims a success of the head that no check run shows: the steps after this one run as a relabel of the head
+          # that reads the item now (the comment above this step). Under a newer pass, did names the record or the
+          # withdrawal of this run's post job, for the log, and the label comment is not read.
+          if [ "$cause" = pass ]; then
+            did=passed
+            [ "${WITHDREW:-}" != "$HEAD" ] || did=withdrew
+            [ "${POST_RECORDED:-}" != true ] || did=recorded
+          else
             did=withdrew
             if [ "${WITHDREW:-}" != "$HEAD" ]; then
               rc=0
@@ -4455,6 +4464,9 @@ jobs:
           now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           if [ "$did" = claimed ]; then
             echo "#$NUMBER: so the steps after this one run as a relabel of $HEAD that reads #$NUMBER at $now."
+          elif [ "$did" = passed ]; then
+            echo "#$NUMBER: this run gives way to a newer pass of $HEAD. So the steps after this one run as a relabel" \
+              "of $HEAD that reads #$NUMBER at $now."
           else
             echo "#$NUMBER: the post job of this run $did an import check run of $HEAD with the conclusion" \
               "success. So the steps after this one run as a relabel of $HEAD that reads #$NUMBER at $now."
@@ -4731,10 +4743,11 @@ jobs:
       # after the screen and the review passed (rules.py GONE), with Sami's step for a review by hand. A read that
       # fails fails this step before it writes anything.
       # A pass of a review by hand (a review or a rescreen with no screen in its run) of an outside author's pull
-      # request whose post job did not fail or get cancelled gets the labels of a relabel, whatever that job decided
-      # (OSSV-613's architect, 2026-11-27 19:02Z, 2026-11-28 16:05Z and 18:22Z): its post job decided before words of
-      # other runs that landed after it (a success that a screened pass recorded, or a withdrawal), and before its own
-      # review comment posted, which can replace the only comment that gives a reason. So this step reads no check run
+      # request gets the labels of a relabel, whatever its post job decided, and also when that job failed or was
+      # cancelled (OSSV-613's architect, 2026-11-27 19:02Z, 2026-11-28 16:05Z and 18:22Z, and 2026-11-29 00:39Z): its
+      # post job decided before words of other runs that landed after it (a success that a screened pass recorded, or a
+      # withdrawal), or decided nothing, and it ran before its own review comment posted, which can replace the only
+      # comment that gives a reason. So this step reads no check run
       # for it, and takes review-held off as for any review, but writes no state label and no label comment. It writes
       # the output relabel, the time now, and one line to its log. With it, the three steps after this one run as a
       # relabel of the head that reads the item at that time, as after a run that gave way (the step "Set the state
@@ -4752,9 +4765,9 @@ jobs:
       # off. A run whose posts were skipped
       # (the step "Skip the posts when the head has a review or hold newer than this run's read, or a withdrawal newer
       # than this run's screened pass") writes no label and no label comment: the run of that newer word owns them.
-      # When the post job of such a run withdrew an import check run of the head with the conclusion success, or
-      # recorded one and the newer word is a pass, or the label comment claims a success of the head that no check run
-      # shows (rules.py untrue-claim), the step "Set the state label as a relabel of the head sets it now" runs the
+      # When that newer word is a pass, or the post job of such a run withdrew an import check run of the head with the
+      # conclusion success, or the label comment claims a success of the head that no check run shows (rules.py
+      # untrue-claim), the step "Set the state label as a relabel of the head sets it now" runs the
       # script of this step, as a relabel of the head.
       - name: Take the label review-held off and set the state label
         id: label
@@ -4935,7 +4948,8 @@ jobs:
           # gave no decision and recorded nothing, but the record of another run of the head can stand all the same (a
           # run of the same read, or an earlier one). The label comment says that the workflow recorded the check
           # exactly when such a check run stands (I2 of .github/test_orders.py; OSSV-613's architect, 2026-11-26 02:25Z,
-          # the failure sweep). So for such a run, this step looks for one as for the decision hand. So just before it
+          # the failure sweep). So for such a run, this step looks for one as for the decision hand, but not for a pass
+          # by hand of an outside author, whose labels are a relabel's (relabel, below). So just before it
           # writes, this reads the import check runs of the head again: with no check run of the OSS Verify App for this
           # pull request (external_id <number>:<head>) with conclusion success and the marker line of the value
           # (rules.py import-marker), approved is false, and the decision is gone (rules.py GONE), but for a post job
@@ -4943,19 +4957,19 @@ jobs:
           # GitHub does not give the check runs, the labels stay, but for a post job that failed: then approved is
           # false, as for no such check run, so this step counts no such check run as recorded, and writes no label
           # comment that says that the workflow recorded the check: for an author whose kind GitHub did not give, the
-          # label rule writes no label comment at all (rules.py set_state), and for an outside author's pass the label
-          # comment names Sami's step, as it did before this read.
+          # label rule writes no label comment at all (rules.py set_state), and for an outside author's screened pass
+          # the label comment names Sami's step, as it did before this read.
           approved=$RECORDED decision=${DECISION:-} unposted=false
           [ "$decision" != hand ] || [ "${STANDING:-}" != true ] || approved=true
           if { [ "${POSTED:-}" = failure ] || [ "${POSTED:-}" = cancelled ]; } \
             && { [ "${TASK:-}" = review ] || [ "${TASK:-}" = rescreen ]; }; then
             approved=true unposted=true
           fi
-          # relabel: true for the pass of a review by hand of an outside author's pull request whose post job did not
-          # fail or get cancelled, whatever its decision. Its labels are a relabel's (the comment above this step), so
+          # relabel: true for the pass of a review by hand of an outside author's pull request, whatever its decision,
+          # also when its post job failed or was cancelled. Its labels are a relabel's (the comment above this step), so
           # this step reads no check run for it.
           relabel=false
-          if [ "$unposted" = false ] && [ "${KIND:-}" = pr ] && [ "${VERDICT:-}" = pass ] && [ "${OUTSIDE:-}" = true ] \
+          if [ "${KIND:-}" = pr ] && [ "${VERDICT:-}" = pass ] && [ "${OUTSIDE:-}" = true ] \
             && [ "${ROUTE:-}" != screen ] && { [ "${TASK:-}" = review ] || [ "${TASK:-}" = rescreen ]; }; then
             relabel=true
           fi
@@ -5337,9 +5351,10 @@ jobs:
   # 14:29Z, F2). Its last step takes the line of a withdrawal that the post job or this job finished out, once the hold
   # comment of this run for the head stands. A review, a rescreen, an approval or an answer of a pull request on the
   # route screen holds nothing when a word of another run on its head outranks the own word of this run (the step "Skip
-  # the posts of this run when a review or hold of the head is newer than this run's read"). When the post job of such
-  # a run, or the withdrawal of such an answer, withdrew an import check run of the head with the conclusion success,
-  # it writes only the state label and the label comment that a relabel of the head gives now.
+  # the posts of this run when a review or hold of the head is newer than this run's read"). When that newer word is a
+  # pass, or the post job of such a run, or the withdrawal of such an answer, withdrew an import check run of the head
+  # with the conclusion success, or the label comment claims a success of the head that no check run shows (rules.py
+  # untrue-claim), it writes only the state label and the label comment that a relabel of the head gives now.
   hold:
     needs: [trust, gather, screen, review, post]
     if: >-
@@ -5531,16 +5546,18 @@ jobs:
       # run of that newer word owns them. The step "Record a withdrawal that this run owes" runs before this one, and
       # its line stays. The withdrawal of an answer still runs: it withdraws only a success of a read at or before
       # STARTED. This step writes one line to its log and the run's summary, in the form of rules.py log: the decision
-      # skip, the cause (the kind of the word), and the run and the time of that word. It writes the output gave_way,
-      # which the steps after it read. A draft and an answer of an issue
+      # skip, the cause (the kind of the word), and the run and the time of that word. It writes the outputs gave_way
+      # and cause, which the steps after it read. A draft and an answer of an issue
       # read no head, and a hold at the limit ran no screen: this step does not run for them. A read that fails fails
       # this step, and nothing is held.
-      # The post job of such a run can have withdrawn an import check run of the head with the conclusion success, for
-      # a screen of this run that held the head (its output withdrew names the head). The withdrawal of an answer below
-      # can withdraw one too, after this step. Then a label comment that says that the workflow recorded the check can
-      # stand with no such check run. So the step "When this run gave way, run the steps of a relabel if it withdrew a
-      # success or the label claim is untrue", after the withdrawal of an answer, reads the output gave_way of this
-      # step. The comment of that step says what it does then.
+      # The label that the run of a newer pass wrote can have read the item before words of this run landed, such as its
+      # line or its check run of not-approved for the screen, and that run need not write the label again. The post job
+      # of such a run can also have withdrawn an import check run of the head with the conclusion success, for a screen
+      # of this run that held the head (its output withdrew names the head). The withdrawal of an answer below can
+      # withdraw one too, after this step. Then a label comment that says that the workflow recorded the check can stand
+      # with no such check run. So the step "When this run gave way, run the steps of a relabel if the newer word is a
+      # pass, it withdrew a success or the label claim is untrue", after the withdrawal of an answer, reads the outputs
+      # gave_way and cause of this step. The comment of that step says what it does then.
       - name: Skip the posts of this run when a review or hold of the head is newer than this run's read
         id: way
         if: >-
@@ -5574,6 +5591,7 @@ jobs:
           echo "$line"
           printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
           echo "gave_way=true" >> "$GITHUB_OUTPUT"
+          echo "cause=$cause" >> "$GITHUB_OUTPUT"
       # The hold comment, the label review-held, the state label and the label comment, unless the step before skipped
       # the posts of this run.
       - name: Label it and say that it was held
@@ -5953,9 +5971,9 @@ jobs:
       # run gave way to a newer word: a failed read or write of the App fails this job, but the hold stands, and the
       # line of the step "Record a withdrawal that this run owes" stays. When this run gave way and they withdrew an
       # import check run of the head with the conclusion success, the steps after them run as a relabel of the head (the
-      # step "When this run gave way, run the steps of a relabel if it withdrew a success or the label claim is
-      # untrue"). The rescreen pass tries no App write of an answer again (held.sh due_retry), so RETRY is false, and
-      # each error says to re-run this run. Only while the environment post holds the App's key.
+      # step "When this run gave way, run the steps of a relabel if the newer word is a pass, it withdrew a success or
+      # the label claim is untrue"). The rescreen pass tries no App write of an answer again (held.sh due_retry), so
+      # RETRY is false, and each error says to re-run this run. Only while the environment post holds the App's key.
       - name: Find the import check runs that the screen of this answer withdraws
         id: withdraw
         if: env.APP_KEY_SET == 'true' && steps.answered.outputs.held == 'true'
@@ -5995,16 +6013,20 @@ jobs:
           WHY: ${{ steps.withdraw.outputs.why }}
           STARTED: ${{ needs.trust.outputs.started }}
         run: *not-approved
-      # The post job of a run whose posts this job skipped can have withdrawn an import check run of the head with the
-      # conclusion success, for a screen of this run that held the head: its output withdrew names the head. An answer
-      # has no post job, but the withdrawal of an answer above can have withdrawn one, for the screen of the answer:
-      # the output head of the step "Withdraw the import check runs of the head" names the head. Each of the two names
-      # the head only after GitHub took the change of each such check run to the conclusion neutral. Then a label
-      # comment that says that the workflow recorded the check can stand with no such check run, as the run of the
-      # newer word need not write the label again (OSSV-613's architect, 2026-11-27 15:50Z and 17:21Z). So when the
-      # step "Skip the posts of this run when a review or hold of the head is newer than this run's read" gave the
-      # output gave_way, and one of the two names the head, this step writes the output relabel, the time now, and one
-      # line to its log. This step runs after the withdrawal of an answer, so that time is after the withdrawal.
+      # When the newer word that this run gave way to is a pass (the output cause of the step "Skip the posts of this
+      # run when a review or hold of the head is newer than this run's read"), this step writes the output relabel, the
+      # time now, and one line to its log, whatever this run withdrew, and reads no label comment: the label that the
+      # run of that pass wrote can have read the item before words of this run landed, and that run need not write the
+      # label again (OSSV-613's architect, 2026-11-29 00:39Z, on the reviewer's round 6, H2).
+      # For any other cause, the post job of a run whose posts this job skipped can have withdrawn an import check run
+      # of the head with the conclusion success, for a screen of this run that held the head: its output withdrew names
+      # the head. An answer has no post job, but the withdrawal of an answer above can have withdrawn one, for the
+      # screen of the answer: the output head of the step "Withdraw the import check runs of the head" names the head.
+      # Each of the two names the head only after GitHub took the change of each such check run to the conclusion
+      # neutral. Then a label comment that says that the workflow recorded the check can stand with no such check run,
+      # as the run of the newer word need not write the label again (OSSV-613's architect, 2026-11-27 15:50Z and
+      # 17:21Z). So when one of the two names the head, this step writes the output relabel, the time now, and one line
+      # to its log too. This step runs after the withdrawal of an answer, so that time is after the withdrawal.
       # With it, the three steps after this one run as the three steps of the comment job with the same names run: as
       # a relabel of the head that reads the item at that time. They give the item the state label and the label
       # comment that a relabel of the head gives now. That label comment says that the workflow recorded the check only
@@ -6028,7 +6050,9 @@ jobs:
       # writes no output relabel, and those three steps do not run. A read here or a step of the three that fails fails
       # the job, and its last step leaves no label comment that says that the workflow recorded the check while no
       # such check run stands (rules.py unclaim).
-      - name: When this run gave way, run the steps of a relabel if it withdrew a success or the label claim is untrue
+      - name: >-
+          When this run gave way, run the steps of a relabel if the newer word is a pass, it withdrew a success or the
+          label claim is untrue
         id: withdrew
         if: steps.way.outputs.gave_way == 'true'
         env:
@@ -6039,6 +6063,8 @@ jobs:
           # The outcome of the step "Find the import check runs that the screen of this answer withdraws": success when
           # it read the import check runs of the head into $RUNNER_TEMP/import-checks.jsonl.
           FOUND: ${{ steps.withdraw.outcome }}
+          # The kind of the newer word that this run gave way to (rules.py LOG_CAUSES): pass for a pass.
+          CAUSE: ${{ steps.way.outputs.cause }}
         run: |
           set -euo pipefail
           [[ $NUMBER =~ ^[1-9][0-9]*$ ]] || { echo "::error::not a number: $NUMBER"; exit 1; }
@@ -6050,25 +6076,31 @@ jobs:
             (( rc == 0 || rc == 3 )) || exit "$rc"
             (( rc != 0 )) || WITHDREW=$HEAD
           fi
+          # passed: the newer word that this run gave way to is a pass. Then the label comment is not read.
+          passed=
+          [ "${CAUSE:-}" != pass ] || passed=true
           # A label comment that claims a success of the head that no check run shows (the comment above this step).
           claimed=
-          if [ "${WITHDREW:-}" != "$HEAD" ]; then
+          if [ -z "$passed" ] && [ "${WITHDREW:-}" != "$HEAD" ]; then
             rc=0
             python3 .github/review/rules.py untrue-claim "$NUMBER" "$HEAD" || rc=$?
             (( rc == 0 || rc == 3 )) || exit "$rc"
             (( rc != 0 )) || claimed=true
           fi
-          # This run withdrew a success of the head, in its post job or in the withdrawal of an answer, or the label
-          # comment claims one that no check run shows: the steps after this one run as a relabel of the head that
-          # reads the item now (the comment above this step).
-          [ -n "$claimed" ] || [ "${WITHDREW:-}" = "$HEAD" ] || exit 0
+          # The newer word is a pass, or this run withdrew a success of the head, in its post job or in the withdrawal
+          # of an answer, or the label comment claims one that no check run shows: the steps after this one run as a
+          # relabel of the head that reads the item now (the comment above this step).
+          [ -n "$passed" ] || [ -n "$claimed" ] || [ "${WITHDREW:-}" = "$HEAD" ] || exit 0
           now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           if [ -n "$claimed" ]; then
             echo "#$NUMBER: so the steps after this one run as a relabel of $HEAD that reads #$NUMBER at $now."
-          else
+          elif [ "${WITHDREW:-}" = "$HEAD" ]; then
             echo "#$NUMBER: this run withdrew an import check run of $HEAD with the conclusion success, and this job" \
               "skipped the posts of this run. So the steps after this one run as a relabel of $HEAD that reads" \
               "#$NUMBER at $now."
+          else
+            echo "#$NUMBER: this run gives way to a newer pass of $HEAD. So the steps after this one run as a relabel" \
+              "of $HEAD that reads #$NUMBER at $now."
           fi
           echo "relabel=$now" >> "$GITHUB_OUTPUT"
       # The three steps of a relabel of the head, as in the comment job (the comment of each there): the author-kind
