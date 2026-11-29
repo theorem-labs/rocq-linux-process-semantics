@@ -243,6 +243,7 @@ jobs:
             startGroup "Check the generated Checker.v files"
               python3 tools/gen_checker.py --check
               python3 tools/gen_checker.py --verify
+              python3 tools/test_gen_checker.py
             endGroup
             startGroup "Kernel-check and audit assumptions of the example proofs"
               opam exec -- python3 .github/check_assumptions.py

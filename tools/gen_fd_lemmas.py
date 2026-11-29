@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """gen_fd_lemmas.py — generate an example's Rocq fetch/decode lemma file.
 
-For every instruction word in an example's two memory images, emit
+For every instruction word in an example's memory images (source and
+target, or with --single the source alone), emit
 
     Lemma <P>F_<pc> : fetch_word <segs> 0x<pc> = Some <word>.
     Lemma <P>D_<pc> : decode_any (Z_to_bv 32 <word>) = Some (<AST>, <isz>%Z).
@@ -15,8 +16,9 @@ WHERE THE WORDS COME FROM.  Not from the ELF binaries: those are build
 products of the zig/musl toolchains and are .gitignore'd, so a clean
 checkout has no disassembly to read.  What IS checked in — and what the
 lemmas are actually about — are the memory images
-(theories/Examples/<name>/{Source,Target}MemImage.v plus their .hex segment
-bytes), so this script reads the instruction words straight out of those.
+(theories/Examples/<name>/{Source,Target}MemImage.v, or the one image
+--single reads, plus their .hex segment bytes), so this script reads the
+instruction words straight out of those.
 So the build needs no objdump: python3 and rocq are enough.
 
 The .text of a snapshot is located as THE MAXIMAL RUN OF NONZERO BYTES
@@ -56,6 +58,7 @@ Usage:
   gen_fd_lemmas.py <name> [--examples-dir DIR] [--loadpath DIR] [--out FILE]
                    [--steptac-module MOD] [--single]
                    [--source-image NAME] [--target-image NAME]
+                   [--source-text 0xLO:0xHI] [--target-text 0xLO:0xHI]
       Emit theories/Examples/<name>/<name>_code.v to stdout (or FILE).
 
   --steptac-module names the module whose [vm_refl_bv] the generated
@@ -63,8 +66,12 @@ Usage:
   --source-image/--target-image name the memory-image modules to read,
   without the .v extension (defaults: SourceMemImage, TargetMemImage);
   the segment .hex files named by each image are found next to it.
+  --source-text/--target-text give an image's .text range (see above).
+  Without --single both images are read and the lemmas of both emitted.
   --single says the example is ONE binary, not an equivalence pair: only
-  the source image is read and only its lemmas are emitted.
+  the source image is read and only its lemmas are emitted.  It refuses
+  any --target-image, even one naming the default, and any --target-text,
+  which would name what the run does not read.
 
 Needs `rocq` on PATH, with the LinuxProcessSemantics library visible:
 either installed (opam install .), or located by --loadpath, or discovered
@@ -82,17 +89,16 @@ import tempfile
 
 # Definition <prefix>_segment_<nnn> : Segment := {| seg_base := 0x..%N;
 # seg_size := 0x..%N; seg_perms := "r-x"; seg_bytes := [...];
-# seg_kind := SegLoader |}, as elf-snapshot writes it.  A snapshot written
-# before the record had a seg_kind field ends at seg_bytes; every record
-# elf-snapshot writes is the loader's either way, and a record of any other
-# kind is not read.
+# seg_kind := SegLoader |}, as elf-snapshot writes it: every record it
+# writes is the loader's.  read_text_words refuses an image holding a
+# record of any other form, so no record goes unread.
 SEGMENT_RE = re.compile(
     r"Definition\s+\w+_segment_(?P<idx>\d+)\s*:\s*Segment\s*:=\s*\{\|"
     r"\s*seg_base\s*:=\s*0x(?P<base>[0-9a-f]+)%N;"
     r"\s*seg_size\s*:=\s*0x(?P<size>[0-9a-f]+)%N;"
     r'\s*seg_perms\s*:=\s*"(?P<perms>[^"]*)";'
     r"\s*seg_bytes\s*:=\s*(?P<bytes>\[[^\]]*\])"
-    r"(?:\s*;\s*seg_kind\s*:=\s*SegLoader)?\s*\|\}\.", re.DOTALL)
+    r"\s*;\s*seg_kind\s*:=\s*SegLoader\s*\|\}\.", re.DOTALL)
 
 DEPENDENCY_RE = re.compile(
     r'Extra Dependency\s+"(?P<file>[^"]+)"\s+as\s+(?P<dep>\w+)\.\s*'
@@ -116,6 +122,7 @@ PHDRS_RE = re.compile(
 # bounded hex payloads named by each image).
 DEFAULT_IMAGES = [("SourceMemImage", "source", "S"),
                   ("TargetMemImage", "target", "T")]
+DEFAULT_STEPTAC_MODULE = "LinuxProcessSemantics.Common.StepTac"
 
 HEADER = '''\
 (** * {title}: fetch/decode facts for {subject}.
@@ -252,6 +259,14 @@ def read_text_words(example_dir, module, text_range=None):
         return seg_data
 
     segments = list(SEGMENT_RE.finditer(source))
+    # A record SEGMENT_RE does not match would drop out of every scan below
+    # without a word, so each record holding a seg_base must be one it reads.
+    records = len(re.findall(r"\bseg_base\s*:=", source))
+    if len(segments) != records:
+        sys.exit("gen_fd_lemmas.py: %s: unrecognized segment record: it "
+                 "holds %d records with a seg_base, %d of them in the form "
+                 "elf-snapshot writes (ending seg_kind := SegLoader)"
+                 % (image, records, len(segments)))
     execs = [m for m in segments if "x" in m.group("perms")]
     if len(execs) != 1:
         sys.exit("gen_fd_lemmas.py: %s has %d executable segments, expected "
@@ -431,7 +446,9 @@ def emit_lemmas(base, words, segs, prefix, dec, writable=False):
     return out
 
 
-def main():
+def parse_args(argv=None):
+    """The command line's arguments, with the target flags --single would
+    ignore refused (exit 2) before any image is read."""
     ap = argparse.ArgumentParser()
     ap.add_argument("name", help="example name, e.g. alloc_join_ns")
     ap.add_argument("--examples-dir", default="theories/Examples",
@@ -441,16 +458,17 @@ def main():
                          "theory (default: autodetect)")
     ap.add_argument("--out", default=None,
                     help="write to FILE instead of stdout")
-    ap.add_argument("--steptac-module",
-                    default="LinuxProcessSemantics.Common.StepTac",
+    ap.add_argument("--steptac-module", default=DEFAULT_STEPTAC_MODULE,
                     help="module providing [vm_refl_bv], imported by the "
                          "generated header (default: %(default)s)")
     ap.add_argument("--source-image", default=DEFAULT_IMAGES[0][0],
                     help="source memory-image module name, without .v "
                          "(default: %(default)s)")
-    ap.add_argument("--target-image", default=DEFAULT_IMAGES[1][0],
+    # default=None so that the --single check below sees the flag even when
+    # it names the default; the default is filled in after that check.
+    ap.add_argument("--target-image", default=None,
                     help="target memory-image module name, without .v "
-                         "(default: %(default)s)")
+                         "(default: %s)" % DEFAULT_IMAGES[1][0])
     ap.add_argument("--source-text", default=None, metavar="0xLO:0xHI",
                     help="explicit .text address range of the source image "
                          "(REQUIRED when its executable segment is w+x, "
@@ -459,8 +477,25 @@ def main():
                     help="explicit .text address range of the target image")
     ap.add_argument("--single", action="store_true",
                     help="the example is ONE binary, not an equivalence "
-                         "pair: read the source image only")
-    args = ap.parse_args()
+                         "pair: read the source image only (refused with "
+                         "--target-image or --target-text)")
+    args = ap.parse_args(argv)
+    # A target flag beside --single names an image or a range the run does
+    # not read, and the generated header's regeneration line would still
+    # print it.
+    given = [flag for flag, value in
+             [("--target-image", args.target_image),
+              ("--target-text", args.target_text)] if value is not None]
+    if args.single and given:
+        ap.error("--single reads only the source image, so it takes no %s"
+                 % " or ".join(given))
+    if args.target_image is None:
+        args.target_image = DEFAULT_IMAGES[1][0]
+    return args
+
+
+def main():
+    args = parse_args()
 
     def parse_range(flag, value):
         if value is None:
@@ -485,8 +520,7 @@ def main():
     regen_flags = [
         "%s %s" % (flag, value) if value is not True else flag
         for flag, value, default in
-        [("--steptac-module", args.steptac_module,
-          ap.get_default("steptac_module")),
+        [("--steptac-module", args.steptac_module, DEFAULT_STEPTAC_MODULE),
          ("--single", args.single, False),
          ("--source-image", args.source_image, DEFAULT_IMAGES[0][0]),
          ("--target-image", args.target_image, DEFAULT_IMAGES[1][0]),

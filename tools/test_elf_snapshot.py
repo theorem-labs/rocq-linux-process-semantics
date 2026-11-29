@@ -28,14 +28,32 @@ ELF with no mapped PT_LOAD segment at all is refused, and so are an e_phentsize
 other than 56 and a program header table over 64 KiB (see the group comments
 below for why each one matters).
 
+It also holds rows on emit_snapshot, the Lean image module and
+tools/gen_fd_lemmas.py.  E1-E3 and F1-F6 each run on their own, so that one
+run names every failing row:
+
+  E1-E3. emit_snapshot, the one function that writes a snapshot's .v, .hex
+     and .lean files: it returns the paths it wrote, the command line,
+     snapshot_binary and it write the same bytes, and a refused Lean
+     rendering writes nothing.
+  E4. The --lean-namespace group: the Lean image module beside the .v.
+  F1-F6. tools/gen_fd_lemmas.py: every committed rule that runs it parses
+     to the --single and the images the rule says, --single with any
+     --target-image (the default too) or any --target-text is refused
+     before any image is read, and a snapshot with a record that
+     lacks seg_kind := SegLoader is refused, naming the image, whether that
+     record is the executable one or not.
+
 No toolchain or pytest needed:
     python3 tools/test_elf_snapshot.py
 Exits non-zero on any failure.
 """
 
+import glob
 import hashlib
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -44,11 +62,13 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import elf_snapshot  # noqa: E402
 from elf_snapshot import _parse_elf, snapshot_binary  # noqa: E402
+import gen_fd_lemmas  # noqa: E402
 from gen_fd_lemmas import read_text_words  # noqa: E402
 
 EHDR_SIZE = 64
 PHENTSIZE = 56
 ENTRY = 0x10000
+PAGE = 4096
 
 # (p_flags, expected perms, vaddr, file contents, memsz)
 # Segment 1 exercises p_memsz > p_filesz zero-padding: 4 file bytes, 10 memsz.
@@ -230,9 +250,6 @@ def build_elf_padded_table(phnum):
     return (bytes(ehdr) + phdrs + b"\x00" * (text_off - data_off) + text)
 
 
-PAGE = 4096
-
-
 def load_phdrs(data):
     """The PT_LOAD headers of a built ELF, parsed independently of
     _parse_elf, so expected bytes can be computed from the phdr table a
@@ -324,6 +341,442 @@ def test_et_exec_accepted(tmp):
         "entry mismatch: got 0x%x, want 0x%x" % (parsed["entry"], ENTRY)
     )
     assert elf_snapshot.verify_paths([path]) == 0
+
+
+# The namespace rows E1-E4 give the fixture's image, its Lean namespace
+# and, in E2, its Rocq namespace too, as an example's would be.
+FIXTURE_NS = "LinuxProcessSemantics.Examples.fixture_ns"
+
+# The path of the tool under test, for the rows that run its command line.
+ELF_SNAPSHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "elf_snapshot.py")
+
+# The gen_fd_lemmas rows: the tool's path, the examples tree whose dune
+# files hold the tool's committed rules, and the committed example they
+# read, one binary whose snapshot holds an r-- record (the ELF header and
+# the program header table) and an r-x record.
+FD_LEMMAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_fd_lemmas.py")
+EXAMPLES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "theories", "Examples")
+FORKWAIT_DIR = os.path.join(EXAMPLES_DIR, "forkwait")
+FORKWAIT_IMAGE = "ForkwaitMemImage"
+
+
+def write_fixture_elf(tmp):
+    """The fixture ELF, build_elf(SEG_SPECS), written under ``tmp``: its
+    path and its _parse_elf."""
+    path = os.path.join(tmp, "emit_fixture.elf")
+    with open(path, "wb") as f:
+        f.write(build_elf(SEG_SPECS))
+    return path, _parse_elf(path)
+
+
+def emit_fixture(elf, out_path, **kw):
+    """elf_snapshot.emit_snapshot of a _parse_elf result as the image
+    SourceMemImage, module Source."""
+    return elf_snapshot.emit_snapshot(elf["segments"], elf["entry"], elf["phdrs"], out_path,
+                                      prefix="SourceMemImage", module_name="Source", **kw)
+
+
+def test_emit_snapshot_paths(tmp):
+    """Row E1: emit_snapshot returns the paths it wrote, and only
+    those: the .v as given, each .hex in chunk order, the .lean last.  They
+    are, by name and in order, the files snapshot_binary reports for the
+    same ELF; a multi-chunk layout returns the chunk files the .v reads, in
+    the order it reads them; and without a Lean namespace no .lean is
+    written or returned."""
+    elf_path, elf = write_fixture_elf(tmp)
+
+    def emit_into(name, **kw):
+        out_dir = os.path.join(tmp, name)
+        os.makedirs(out_dir)
+        out_path = os.path.join(out_dir, "SourceMemImage.v")
+        paths = emit_fixture(elf, out_path, **kw)
+        for p in paths:
+            assert os.path.isfile(p), "emit_snapshot returned %s, which does not exist" % p
+        written = sorted(os.listdir(out_dir))
+        assert written == sorted(os.path.basename(p) for p in paths), (
+            "emit_snapshot wrote %r but returned %r" % (written, paths)
+        )
+        with open(out_path) as f:
+            v_deps = re.findall(r'Extra Dependency "([^"]+)"', f.read())
+        return out_dir, out_path, paths, v_deps
+
+    # One chunk per segment.
+    out_dir, out_path, paths, v_deps = emit_into("emit_lean", lean_namespace=FIXTURE_NS)
+    hex_names = ["SourceMemImage_seg_%03d.hex" % i for i in range(len(elf["segments"]))]
+    want = ([out_path] + [os.path.join(out_dir, n) for n in hex_names]
+            + [os.path.join(out_dir, "SourceMemImage.lean")])
+    assert paths == want, "emit_snapshot returned %r, want %r" % (paths, want)
+    assert v_deps == hex_names, (
+        "the .v reads %r, not the .hex files emit_snapshot returned %r" % (v_deps, hex_names)
+    )
+
+    # The same list snapshot_binary reports, by name and in order.
+    sb_out = os.path.join(tmp, "snapshot_binary")
+    os.makedirs(sb_out)
+    sb_files = snapshot_binary(elf_path, sb_out, prefix="SourceMemImage", module_name="Source",
+                               lean_namespace=FIXTURE_NS)["files"]
+    assert [os.path.basename(p) for p in paths] == [os.path.basename(p) for p in sb_files], (
+        "emit_snapshot returned %r, snapshot_binary reported %r" % (paths, sb_files)
+    )
+
+    # Several chunks per segment: the chunk files the .v reads, in its order.
+    split_bytes = 0x400
+    cap = elf_snapshot.MAX_CHUNK_BYTES
+    elf_snapshot.MAX_CHUNK_BYTES = split_bytes
+    try:
+        _, _, split_paths, split_deps = emit_into("emit_split", lean_namespace=FIXTURE_NS)
+    finally:
+        elf_snapshot.MAX_CHUNK_BYTES = cap
+    split_hex = ["SourceMemImage_seg_%03d_chunk_%03d.hex" % (i, j)
+                 for i, seg in enumerate(elf["segments"])
+                 for j in range(-(-seg["size"] // split_bytes))]
+    assert len(split_hex) > len(elf["segments"]), "the fixture's segments do not split at 0x400"
+    split_names = [os.path.basename(p) for p in split_paths]
+    assert split_names == ["SourceMemImage.v"] + split_hex + ["SourceMemImage.lean"], (
+        "emit_snapshot returned %r for a multi-chunk layout" % (split_names,)
+    )
+    assert split_deps == split_hex, (
+        "the .v reads %r, not the chunk files emit_snapshot returned %r" % (split_deps, split_hex)
+    )
+
+    # No Lean namespace: no .lean, written or returned.
+    _, _, bare_paths, _ = emit_into("emit_bare")
+    bare_names = [os.path.basename(p) for p in bare_paths]
+    assert bare_names == ["SourceMemImage.v"] + hex_names, (
+        "emit_snapshot without a Lean namespace returned %r" % (bare_names,)
+    )
+
+
+def test_emit_snapshot_same_bytes(tmp):
+    """Row E2: the command line, snapshot_binary and emit_snapshot,
+    given the same ELF, prefix, module name, Rocq namespace and Lean
+    namespace, each in its own directory, write the same files with the same
+    bytes: the .v, every .hex and the .lean."""
+    elf_path, elf = write_fixture_elf(tmp)
+    dirs = {}
+    for name in ("command line", "snapshot_binary", "emit_snapshot"):
+        dirs[name] = os.path.join(tmp, name.replace(" ", "_"))
+        os.makedirs(dirs[name])
+    run = subprocess.run([sys.executable, ELF_SNAPSHOT, elf_path,
+                          os.path.join(dirs["command line"], "SourceMemImage.v"),
+                          "--prefix", "SourceMemImage", "--module-name", "Source",
+                          "--namespace", FIXTURE_NS, "--lean-namespace", FIXTURE_NS],
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    snapshot_binary(elf_path, dirs["snapshot_binary"], prefix="SourceMemImage",
+                    namespace=FIXTURE_NS, module_name="Source",
+                    lean_namespace=FIXTURE_NS)
+    emit_fixture(elf, os.path.join(dirs["emit_snapshot"], "SourceMemImage.v"),
+                 namespace=FIXTURE_NS, lean_namespace=FIXTURE_NS)
+
+    listings = {name: sorted(os.listdir(d)) for name, d in dirs.items()}
+    names = listings["command line"]
+    assert all(listing == names for listing in listings.values()), listings
+    assert {os.path.splitext(n)[1] for n in names} == {".v", ".hex", ".lean"}, names
+    for n in names:
+        contents = {}
+        for name, d in dirs.items():
+            with open(os.path.join(d, n), "rb") as f:
+                contents[name] = f.read()
+        assert len(set(contents.values())) == 1, (
+            "%s differs between %s" % (n, " and ".join(
+                "%s (%d bytes)" % (name, len(c)) for name, c in contents.items()))
+        )
+    # The options reached every writer, so the files agree on them and not
+    # on three defaults.
+    with open(os.path.join(dirs["emit_snapshot"], "SourceMemImage.v")) as f:
+        v_text = f.read()
+    with open(os.path.join(dirs["emit_snapshot"], "SourceMemImage.lean")) as f:
+        lean_text = f.read()
+    assert 'From %s Extra Dependency "' % FIXTURE_NS in v_text, "the .v ignores --namespace"
+    assert "Module Source <: MemImage." in v_text, "the .v ignores --module-name"
+    assert "namespace %s.SourceMemImage\n" % FIXTURE_NS in lean_text, (
+        "the .lean ignores --lean-namespace"
+    )
+
+
+def test_emit_snapshot_refusal_writes_nothing(tmp):
+    """Row E3 (the negative of E1 and E2): a refusal of the Lean
+    renderer comes before anything is written.  With render_lean_image
+    replaced by one that refuses, snapshot_binary and emit_snapshot each
+    raise its error and leave their output directory empty: no .v, no
+    .hex, no .lean."""
+    elf_path, elf = write_fixture_elf(tmp)
+    sb_out = os.path.join(tmp, "refused_snapshot_binary")
+    emit_out = os.path.join(tmp, "refused_emit_snapshot")
+    for d in (sb_out, emit_out):
+        os.makedirs(d)
+    real_render = elf_snapshot.render_lean_image
+
+    def refusing_render(*args, **kwargs):
+        raise ValueError("refused for the test")
+    elf_snapshot.render_lean_image = refusing_render
+    try:
+        try:
+            snapshot_binary(elf_path, sb_out, prefix="SourceMemImage",
+                            module_name="Source", lean_namespace=FIXTURE_NS)
+            raise AssertionError("snapshot_binary wrote a refused rendering")
+        except ValueError as e:
+            assert str(e) == "refused for the test", e
+        assert os.listdir(sb_out) == [], (
+            "snapshot_binary left %r after a refused rendering" % os.listdir(sb_out)
+        )
+        try:
+            emit_fixture(elf, os.path.join(emit_out, "SourceMemImage.v"),
+                         lean_namespace=FIXTURE_NS)
+            raise AssertionError("emit_snapshot wrote a refused rendering")
+        except ValueError as e:
+            assert str(e) == "refused for the test", e
+        assert os.listdir(emit_out) == [], (
+            "emit_snapshot left %r after a refused rendering" % os.listdir(emit_out)
+        )
+    finally:
+        elf_snapshot.render_lean_image = real_render
+
+
+def test_lean_namespace_module(tmp):
+    """Row E4: --lean-namespace writes the Lean image module beside
+    the .v, from the same parse.  Its chunks must be include_hex of exactly
+    the .hex files the .v reads, by file name, each with that file's
+    SHA-256, and its records the .v's; the .v itself must not change.  A
+    bad namespace and a chunk path Lean would read differently are refused.
+    That a refusal of the renderer writes nothing is row E3's."""
+    elf_path, _ = write_fixture_elf(tmp)
+    plain_out = os.path.join(tmp, "lean_plain")
+    lean_out = os.path.join(tmp, "lean_out")
+    for d in (plain_out, lean_out):
+        os.makedirs(d)
+    plain = snapshot_binary(elf_path, plain_out, prefix="SourceMemImage",
+                            module_name="Source")
+    with_lean = snapshot_binary(elf_path, lean_out, prefix="SourceMemImage",
+                                module_name="Source", lean_namespace=FIXTURE_NS)
+    lean_path = os.path.join(lean_out, "SourceMemImage.lean")
+    assert with_lean["files"][-1] == lean_path, with_lean["files"]
+    assert not any(f.endswith(".lean") for f in plain["files"]), plain["files"]
+    assert not os.path.exists(os.path.join(plain_out, "SourceMemImage.lean"))
+    with open(os.path.join(plain_out, "SourceMemImage.v")) as f:
+        plain_v = f.read()
+    with open(os.path.join(lean_out, "SourceMemImage.v")) as f:
+        lean_v = f.read()
+    assert plain_v == lean_v, "--lean-namespace changed the Rocq module"
+
+    def lean_reading(directory, prefix="SourceMemImage"):
+        with open(os.path.join(directory, prefix + ".lean")) as f:
+            text = f.read()
+        assert text.startswith(elf_snapshot.LEAN_HEADER), text[:200]
+        assert "namespace %s.%s\n" % (FIXTURE_NS, prefix) in text
+        assert "theorem" not in text and "String" not in text
+        chunks = re.findall(r'^-- sha256: ([0-9a-f]{64})\nnoncomputable def (\w+) : Chunk := '
+                            r'include_hex "([^"]+)"$', text, re.M)
+        assert len(chunks) == text.count("include_hex \""), text
+        for sha, _name, hex_name in chunks:
+            with open(os.path.join(directory, hex_name), "rb") as f:
+                assert hashlib.sha256(f.read()).hexdigest() == sha, hex_name
+        records = re.findall(r'^def (\w+) : Segment := \{\n  seg_base  := 0x([0-9a-f]+)\n'
+                             r'  seg_size  := 0x([0-9a-f]+)\n  seg_perms := "([^"]*)"\n'
+                             r'  seg_bytes := \[([\w, ]*)\]\n\}$', text, re.M)
+        assert len(records) == text.count(" : Segment :="), text
+        return text, [(n, f) for _, n, f in chunks], records
+
+    snap = elf_snapshot.read_snapshot(os.path.join(lean_out, "SourceMemImage.v"))
+    text, chunks, records = lean_reading(lean_out)
+    rocq_chunks = [(m.group("name"), dict((d.group("dep"), d.group("hex"))
+                    for d in elf_snapshot._DEP_RE.finditer(lean_v))[m.group("dep")])
+                   for m in elf_snapshot._READ_RE.finditer(lean_v)]
+    assert chunks == rocq_chunks, (chunks, rocq_chunks)
+    assert [(int(b, 16), int(z, 16), p) for _, b, z, p, _ in records] == \
+        [(sg["base"], sg["size"], sg["perms"]) for sg in snap["segments"]], records
+    assert "def SourceMemImage_init_pc : Nat := 0x%x\n" % snap["entry"] in text
+    assert ("  ph_addr := 0x%x\n  ph_ent  := %d\n  ph_num  := %d\n"
+            % (snap["phdrs"]["addr"], snap["phdrs"]["ent"], snap["phdrs"]["num"])) in text
+    assert ("namespace Source\nabbrev loaded_segments := SourceMemImage_loaded_segments\n"
+            "abbrev init_pc := SourceMemImage_init_pc\nabbrev phdrs := SourceMemImage_phdrs\n"
+            "def image : Image := Image.mkImage loaded_segments init_pc phdrs\nend Source\n") in text
+
+    # Multi-chunk segments: the Lean module names the same chunk files.
+    cap = elf_snapshot.MAX_CHUNK_BYTES
+    elf_snapshot.MAX_CHUNK_BYTES = 0x400
+    try:
+        split_out = os.path.join(tmp, "lean_split")
+        os.makedirs(split_out)
+        snapshot_binary(elf_path, split_out, prefix="SourceMemImage",
+                        module_name="Source", lean_namespace=FIXTURE_NS)
+    finally:
+        elf_snapshot.MAX_CHUNK_BYTES = cap
+    with open(os.path.join(split_out, "SourceMemImage.v")) as f:
+        split_v = f.read()
+    _, split_chunks, _ = lean_reading(split_out)
+    assert any("_chunk_" in f for _, f in split_chunks), split_chunks
+    assert [f for _, f in split_chunks] == re.findall(r'Extra Dependency "([^"]+)"', split_v)
+
+    # The command line: the option writes the module beside the .v (named
+    # after the .v), a bad namespace is refused before anything is
+    # written, and without the option no .lean appears.
+    cli_out = os.path.join(tmp, "lean_cli")
+    os.makedirs(cli_out)
+    run = subprocess.run([sys.executable, ELF_SNAPSHOT, elf_path,
+                          os.path.join(cli_out, "Img.v"),
+                          "--prefix", "SourceMemImage", "--module-name", "Source",
+                          "--lean-namespace", FIXTURE_NS], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    # Named after the Lean module's last component, the prefix, as
+    # snapshot_binary names it, not after the .v.
+    assert sorted(f for f in os.listdir(cli_out) if f.endswith(".lean")) == ["SourceMemImage.lean"], \
+        os.listdir(cli_out)
+    with open(os.path.join(cli_out, "SourceMemImage.lean")) as f:
+        assert f.read() == text
+    for bad in ("1bad", "a..b", "a b", ""):
+        bad_out = os.path.join(tmp, "lean_bad")
+        run = subprocess.run([sys.executable, ELF_SNAPSHOT, elf_path, bad_out,
+                              "--prefix", "SourceMemImage", "--lean-namespace", bad],
+                             capture_output=True, text=True)
+        assert run.returncode == 2 and "not a Lean namespace" in run.stderr, (bad, run)
+        assert not os.path.exists(bad_out), bad
+    try:
+        elf_snapshot.render_lean_image("SourceMemImage", FIXTURE_NS, [{
+            "base": 0, "size": 1, "perms": "r--",
+            "chunks": [("SourceMemImage_seg_bytes_000", 'x".hex', "0" * 64)]}], 0,
+            {"addr": 0, "ent": 56, "num": 0})
+        raise AssertionError("a chunk path Lean would read differently was rendered")
+    except ValueError as e:
+        assert "unsupported chunk path" in str(e), e
+
+
+def test_fd_lemmas_rule_flags(tmp):
+    """Row F1: gen_fd_lemmas.parse_args reads every committed rule that
+    runs gen_fd_lemmas.py, in theories/Examples/dune and in each
+    theories/Examples/*/dune, as the rule says: --single or not, and the
+    source and target image the rule names or leaves to the default.  The
+    rules are found the way tools/gen_lean_example_image.py's
+    dune_text_ranges finds one, and there must be one per
+    `(target <name>_code.v)` stanza, so a rule the pattern misses fails the
+    row instead of going unread.  A rule parse_args refuses fails it too."""
+    paths = [os.path.join(EXAMPLES_DIR, "dune")] + sorted(
+        glob.glob(os.path.join(EXAMPLES_DIR, "*", "dune")))
+    rules, targets = [], 0
+    for path in paths:
+        with open(path) as f:
+            text = f.read()
+        # A block or datum comment can hide or split a rule, and this strips
+        # line comments only.
+        assert "#|" not in text and "#;" not in text, (
+            "%s has a #| or #; comment, which F1 does not strip" % path)
+        text = re.sub(r";[^\n]*", "", text)
+        rules += [(path, name, flags.split()) for name, flags in re.findall(
+            r"\(run\s+python3\s+%\{project_root\}/tools/gen_fd_lemmas\.py\s+"
+            r"([^\s()]+)([^()]*)\)", text)]
+        targets += len(re.findall(r"\(target\s+[^\s()]+_code\.v\)", text))
+    assert rules and len(rules) == targets, (
+        "%d gen_fd_lemmas rule(s) for %d (target <name>_code.v) stanza(s) in %s"
+        % (len(rules), targets, ", ".join(paths)))
+    for path, name, flags in rules:
+        try:
+            args = gen_fd_lemmas.parse_args([name] + flags)
+        except SystemExit as e:
+            raise AssertionError("parse_args refused %s's rule in %s, %r (exit %s)"
+                                 % (name, path, flags, e.code))
+        want = {"single": "--single" in flags,
+                "source_image": "SourceMemImage", "target_image": "TargetMemImage"}
+        for flag, attr in (("--source-image", "source_image"),
+                           ("--target-image", "target_image")):
+            if flag in flags:
+                want[attr] = flags[flags.index(flag) + 1]
+        got = {attr: getattr(args, attr) for attr in want}
+        assert got == want, "%s's rule in %s, %r, parsed as %r, want %r" % (
+            name, path, flags, got, want)
+
+
+def fd_lemmas_single_refused(tmp, flag, value):
+    """gen_fd_lemmas.py with --single and the target flag ``flag`` exits 2,
+    its error line names --single and ``flag``, and its --out file is not
+    written.  The name X has no example under the default examples
+    directory (the run's directory is ``tmp``), so a tool that read the
+    images before it looked at the flags would fail on the missing image
+    instead."""
+    out = os.path.join(tmp, "Z")
+    run = subprocess.run([sys.executable, FD_LEMMAS, "X", "--single", flag, value,
+                          "--out", out], capture_output=True, text=True, cwd=tmp)
+    # argparse's usage line names every flag, so read its error line alone.
+    errors = [line for line in run.stderr.splitlines() if ": error: " in line]
+    assert run.returncode == 2 and len(errors) == 1, (
+        "--single %s %s: exit %d, stderr %r" % (flag, value, run.returncode, run.stderr)
+    )
+    assert "--single" in errors[0] and flag in errors[0], errors[0]
+    assert not os.path.exists(out), "--single %s %s wrote %s" % (flag, value, out)
+
+
+def test_fd_lemmas_single_target_image(tmp):
+    """Row F2: --single with --target-image is refused, whatever image it
+    names: Y, which no example has, and TargetMemImage, the default given
+    explicitly, which a check comparing the value with the default lets
+    through."""
+    fd_lemmas_single_refused(tmp, "--target-image", "Y")
+    fd_lemmas_single_refused(tmp, "--target-image", "TargetMemImage")
+
+
+def test_fd_lemmas_single_target_text(tmp):
+    """Row F3: --single with --target-text is refused."""
+    fd_lemmas_single_refused(tmp, "--target-text", "0x10000:0x10010")
+
+
+def forkwait_copy(tmp, cut_from=None):
+    """A copy of the committed forkwait example under ``tmp``: its directory
+    and its image's path.  With ``cut_from``, a seg_perms value, that one
+    record loses its seg_kind field.  The snapshot writes the field's `;`
+    and `seg_kind  := SegLoader` on two lines, so the cut is a regex."""
+    example_dir = os.path.join(tmp, "forkwait")
+    shutil.copytree(FORKWAIT_DIR, example_dir)
+    v_path = os.path.join(example_dir, FORKWAIT_IMAGE + ".v")
+    if cut_from is not None:
+        with open(v_path) as f:
+            text = f.read()
+        records = [m for m in re.finditer(r"\{\|.*?\|\}\.", text, re.S)
+                   if re.search(r'seg_perms\s*:=\s*"%s"' % re.escape(cut_from), m.group(0))]
+        assert len(records) == 1, "%s has %d %s records" % (v_path, len(records), cut_from)
+        record = records[0]
+        cut, n = re.subn(r";\s*seg_kind\s*:=\s*SegLoader", "", record.group(0))
+        assert n == 1, "no seg_kind field to cut in %r" % record.group(0)
+        with open(v_path, "w") as f:
+            f.write(text[:record.start()] + cut + text[record.end():])
+    return example_dir, v_path
+
+
+def test_fd_lemmas_reads_records(tmp):
+    """Row F4: read_text_words reads the copy as committed, every
+    record with its seg_kind field, and returns the .text words of its
+    read-only code."""
+    example_dir, _ = forkwait_copy(tmp)
+    base, words, writable = read_text_words(example_dir, FORKWAIT_IMAGE)
+    assert words and not writable and base % 4 == 0, (base, words, writable)
+
+
+def fd_lemmas_cut_record_refused(tmp, perms):
+    """read_text_words refuses the forkwait copy whose ``perms`` record lost
+    its seg_kind field, with the refusal of a record it does not read,
+    naming the image.  It refuses by sys.exit."""
+    example_dir, v_path = forkwait_copy(tmp, cut_from=perms)
+    try:
+        read_text_words(example_dir, FORKWAIT_IMAGE)
+    except SystemExit as e:
+        message = str(e.code)
+    else:
+        raise AssertionError("read_text_words read %s with its %s record's seg_kind cut"
+                             % (v_path, perms))
+    assert v_path in message and "unrecognized segment record" in message, message
+
+
+def test_fd_lemmas_exec_record_kind(tmp):
+    """Row F5: the executable record without seg_kind is refused."""
+    fd_lemmas_cut_record_refused(tmp, "r-x")
+
+
+def test_fd_lemmas_other_record_kind(tmp):
+    """Row F6: a record without seg_kind is refused when it is not the
+    executable one too.  Without the record count, a reader that skips the
+    record would fail here only by the chance that forkwait's program
+    header table is in it."""
+    fd_lemmas_cut_record_refused(tmp, "r--")
 
 
 def main():
@@ -961,8 +1414,6 @@ def main():
         # End to end through the CLI: --verify is the build gate, so it has
         # to check binaries against the SAME cap the snapshot will run
         # under.  Before this it read only the constant.
-        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "elf_snapshot.py")
         verify_dir = os.path.join(tmp, "verify_cap")
         os.makedirs(verify_dir)
         with open(os.path.join(verify_dir, "capped.elf"), "wb") as f:
@@ -980,7 +1431,7 @@ def main():
             if env_value is not None:
                 env[env_name] = env_value
             return subprocess.run(
-                [sys.executable, tool, "--verify", target or verify_dir]
+                [sys.executable, ELF_SNAPSHOT, "--verify", target or verify_dir]
                 + list(extra_args),
                 capture_output=True, text=True, env=env,
             )
@@ -1579,7 +2030,6 @@ def main():
         # The rebuilt binary is the snapshot's, not the original's: edit one
         # byte of the text chunk and the rebuilt image carries the edit.
         edited_dir = os.path.join(tmp, "edited")
-        import shutil
         shutil.copytree(os.path.dirname(v_path), edited_dir)
         hex_path = os.path.join(edited_dir, "MemImage_seg_000.hex")
         with open(hex_path) as f:
@@ -1696,130 +2146,11 @@ def main():
         assert not os.path.exists(os.path.join(tmp, "never"))
         groups_passed.append("--rebuild round trip (fixtures, committed examples; edited/short/dropped/interp/flags/non-snapshot refusals)")
 
-        # -- Group: --lean-namespace writes the Lean image module beside the
-        # .v, from the same parse.  Its chunks must be include_hex of exactly
-        # the .hex files the .v reads, by file name, each with that file's
-        # SHA-256, and its records the .v's; the .v itself must not change.
-        lean_ns = "LinuxProcessSemantics.Examples.fixture_ns"
-        elf_path = os.path.join(tmp, "lean_fixture.elf")
-        with open(elf_path, "wb") as f:
-            f.write(build_elf(SEG_SPECS))
-        plain_out = os.path.join(tmp, "lean_plain")
-        lean_out = os.path.join(tmp, "lean_out")
-        for d in (plain_out, lean_out):
-            os.makedirs(d)
-        plain = snapshot_binary(elf_path, plain_out, prefix="SourceMemImage",
-                                module_name="Source")
-        with_lean = snapshot_binary(elf_path, lean_out, prefix="SourceMemImage",
-                                    module_name="Source", lean_namespace=lean_ns)
-        lean_path = os.path.join(lean_out, "SourceMemImage.lean")
-        assert with_lean["files"][-1] == lean_path, with_lean["files"]
-        assert not any(f.endswith(".lean") for f in plain["files"]), plain["files"]
-        assert not os.path.exists(os.path.join(plain_out, "SourceMemImage.lean"))
-        with open(os.path.join(plain_out, "SourceMemImage.v")) as f:
-            plain_v = f.read()
-        with open(os.path.join(lean_out, "SourceMemImage.v")) as f:
-            lean_v = f.read()
-        assert plain_v == lean_v, "--lean-namespace changed the Rocq module"
-
-        def lean_reading(directory, prefix="SourceMemImage"):
-            with open(os.path.join(directory, prefix + ".lean")) as f:
-                text = f.read()
-            assert text.startswith(elf_snapshot.LEAN_HEADER), text[:200]
-            assert "namespace %s.%s\n" % (lean_ns, prefix) in text
-            assert "theorem" not in text and "String" not in text
-            chunks = re.findall(r'^-- sha256: ([0-9a-f]{64})\nnoncomputable def (\w+) : Chunk := '
-                                r'include_hex "([^"]+)"$', text, re.M)
-            assert len(chunks) == text.count("include_hex \""), text
-            for sha, _name, hex_name in chunks:
-                with open(os.path.join(directory, hex_name), "rb") as f:
-                    assert hashlib.sha256(f.read()).hexdigest() == sha, hex_name
-            records = re.findall(r'^def (\w+) : Segment := \{\n  seg_base  := 0x([0-9a-f]+)\n'
-                                 r'  seg_size  := 0x([0-9a-f]+)\n  seg_perms := "([^"]*)"\n'
-                                 r'  seg_bytes := \[([\w, ]*)\]\n\}$', text, re.M)
-            assert len(records) == text.count(" : Segment :="), text
-            return text, [(n, f) for _, n, f in chunks], records
-
-        snap = elf_snapshot.read_snapshot(os.path.join(lean_out, "SourceMemImage.v"))
-        text, chunks, records = lean_reading(lean_out)
-        rocq_chunks = [(m.group("name"), dict((d.group("dep"), d.group("hex"))
-                        for d in elf_snapshot._DEP_RE.finditer(lean_v))[m.group("dep")])
-                       for m in elf_snapshot._READ_RE.finditer(lean_v)]
-        assert chunks == rocq_chunks, (chunks, rocq_chunks)
-        assert [(int(b, 16), int(z, 16), p) for _, b, z, p, _ in records] == \
-            [(sg["base"], sg["size"], sg["perms"]) for sg in snap["segments"]], records
-        assert "def SourceMemImage_init_pc : Nat := 0x%x\n" % snap["entry"] in text
-        assert ("  ph_addr := 0x%x\n  ph_ent  := %d\n  ph_num  := %d\n"
-                % (snap["phdrs"]["addr"], snap["phdrs"]["ent"], snap["phdrs"]["num"])) in text
-        assert ("namespace Source\nabbrev loaded_segments := SourceMemImage_loaded_segments\n"
-                "abbrev init_pc := SourceMemImage_init_pc\nabbrev phdrs := SourceMemImage_phdrs\n"
-                "def image : Image := Image.mkImage loaded_segments init_pc phdrs\nend Source\n") in text
-
-        # Multi-chunk segments: the Lean module names the same chunk files.
-        cap = elf_snapshot.MAX_CHUNK_BYTES
-        elf_snapshot.MAX_CHUNK_BYTES = 0x400
-        try:
-            split_out = os.path.join(tmp, "lean_split")
-            os.makedirs(split_out)
-            snapshot_binary(elf_path, split_out, prefix="SourceMemImage",
-                            module_name="Source", lean_namespace=lean_ns)
-        finally:
-            elf_snapshot.MAX_CHUNK_BYTES = cap
-        with open(os.path.join(split_out, "SourceMemImage.v")) as f:
-            split_v = f.read()
-        _, split_chunks, _ = lean_reading(split_out)
-        assert any("_chunk_" in f for _, f in split_chunks), split_chunks
-        assert [f for _, f in split_chunks] == re.findall(r'Extra Dependency "([^"]+)"', split_v)
-
-        # The command line: the option writes the module beside the .v (named
-        # after the .v), a bad namespace is refused before anything is
-        # written, and without the option no .lean appears.
-        cli_out = os.path.join(tmp, "lean_cli")
-        os.makedirs(cli_out)
-        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "elf_snapshot.py")
-        run = subprocess.run([sys.executable, tool, elf_path, os.path.join(cli_out, "Img.v"),
-                              "--prefix", "SourceMemImage", "--module-name", "Source",
-                              "--lean-namespace", lean_ns], capture_output=True, text=True)
-        assert run.returncode == 0, run.stderr
-        # Named after the Lean module's last component, the prefix, as
-        # snapshot_binary names it, not after the .v.
-        assert sorted(f for f in os.listdir(cli_out) if f.endswith(".lean")) == ["SourceMemImage.lean"], \
-            os.listdir(cli_out)
-        with open(os.path.join(cli_out, "SourceMemImage.lean")) as f:
-            assert f.read() == text
-        for bad in ("1bad", "a..b", "a b", ""):
-            bad_out = os.path.join(tmp, "lean_bad")
-            run = subprocess.run([sys.executable, tool, elf_path, bad_out, "--prefix", "SourceMemImage",
-                                  "--lean-namespace", bad], capture_output=True, text=True)
-            assert run.returncode == 2 and "not a Lean namespace" in run.stderr, (bad, run)
-            assert not os.path.exists(bad_out), bad
-        try:
-            elf_snapshot.render_lean_image("SourceMemImage", lean_ns, [{
-                "base": 0, "size": 1, "perms": "r--",
-                "chunks": [("SourceMemImage_seg_bytes_000", 'x".hex', "0" * 64)]}], 0,
-                {"addr": 0, "ent": 56, "num": 0})
-            raise AssertionError("a chunk path Lean would read differently was rendered")
-        except ValueError as e:
-            assert "unsupported chunk path" in str(e), e
-        # A refusal of the renderer comes before anything is written: no .v,
-        # no .hex, no .lean is left behind.
-        refused_out = os.path.join(tmp, "lean_refused")
-        os.makedirs(refused_out)
-        real_render = elf_snapshot.render_lean_image
-
-        def refusing_render(*args, **kwargs):
-            raise ValueError("refused for the test")
-        elf_snapshot.render_lean_image = refusing_render
-        try:
-            snapshot_binary(elf_path, refused_out, prefix="SourceMemImage",
-                            module_name="Source", lean_namespace=lean_ns)
-            raise AssertionError("a refused rendering was written")
-        except ValueError as e:
-            assert "refused for the test" in str(e), e
-        finally:
-            elf_snapshot.render_lean_image = real_render
-        assert os.listdir(refused_out) == [], os.listdir(refused_out)
-        groups_passed.append("--lean-namespace Lean image module (same parse, same files, hashes, CLI, refusals)")
+    # -- Group: --lean-namespace writes the Lean image module beside the
+    # .v, from the same parse (row E4; test_lean_namespace_module).
+    with tempfile.TemporaryDirectory() as tmp:
+        test_lean_namespace_module(tmp)
+    groups_passed.append("--lean-namespace Lean image module (same parse, same files, hashes, CLI, refusals)")
 
     # -- e_type: the model covers a static non-PIE executable only.
     with tempfile.TemporaryDirectory() as tmp:
@@ -1827,8 +2158,50 @@ def main():
         test_et_exec_accepted(tmp)
     groups_passed.append("e_type gate (ET_DYN refused, ET_EXEC accepted)")
 
+    # -- Rows E1-E3 and F1-F6.  Each row runs on its own: a row that fails
+    # is reported and counted and the next one still runs, so one run names
+    # every failing row.  E1-E3: emit_snapshot, the one emit function behind
+    # snapshot_binary and the command line.  F1-F6: gen_fd_lemmas.py's flags
+    # and the snapshot records it reads; a row ends in SystemExit where
+    # gen_fd_lemmas refuses what it should accept, except F1, which fails
+    # with an AssertionError naming the rule parse_args refused.
+    failed_rows = []
+    for row, test in (
+        ("E1 emit_snapshot returns the paths it wrote (.v, each .hex in chunk "
+         "order, .lean last), as snapshot_binary's files", test_emit_snapshot_paths),
+        ("E2 the command line, snapshot_binary and emit_snapshot write "
+         "byte-identical .v, .hex and .lean", test_emit_snapshot_same_bytes),
+        ("E3 a refused Lean rendering leaves no output (snapshot_binary, "
+         "emit_snapshot)", test_emit_snapshot_refusal_writes_nothing),
+        ("F1 gen_fd_lemmas.parse_args reads every committed gen_fd_lemmas "
+         "rule's --single and images as the rule says, one rule per "
+         "<name>_code.v target", test_fd_lemmas_rule_flags),
+        ("F2 gen_fd_lemmas.py refuses --single with --target-image, the "
+         "default too, before it reads an image", test_fd_lemmas_single_target_image),
+        ("F3 gen_fd_lemmas.py refuses --single with --target-text before "
+         "it reads an image", test_fd_lemmas_single_target_text),
+        ("F4 read_text_words reads forkwait's snapshot, every record with "
+         "seg_kind", test_fd_lemmas_reads_records),
+        ("F5 read_text_words refuses forkwait's snapshot with seg_kind cut "
+         "from the r-x record, naming the image", test_fd_lemmas_exec_record_kind),
+        ("F6 read_text_words refuses forkwait's snapshot with seg_kind cut "
+         "from the r-- record, naming the image", test_fd_lemmas_other_record_kind),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                test(tmp)
+            except (AssertionError, AttributeError, NameError, SystemExit) as e:
+                print("FAIL: %s: %s: %s" % (row, type(e).__name__, e))
+                failed_rows.append(row)
+            else:
+                groups_passed.append(row)
+
     for g in groups_passed:
         print("PASS: %s" % g)
+    if failed_rows:
+        print("NOT OK: %d row(s) failed; %d assertion groups passed"
+              % (len(failed_rows), len(groups_passed)))
+        sys.exit(1)
     print("OK: %d assertion groups passed" % len(groups_passed))
 
 
@@ -1843,7 +2216,7 @@ def emit_large_rocq_check(out_path):
     boundary = elf_snapshot.MAX_CHUNK_BYTES
     data = bytearray(size)
     data[boundary - 2 : boundary + 3] = b"\x11\x22\x33\x44\x55"
-    elf_snapshot._emit_coq(
+    elf_snapshot.emit_snapshot(
         [
             {
                 "base": 0x10000,

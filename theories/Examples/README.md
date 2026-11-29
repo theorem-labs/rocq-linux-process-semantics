@@ -82,13 +82,23 @@ The top-level README explains what `strong_universal_T` means.
 
 `Checker.v` does these checks:
 
-1. It ascribes `strong_universal` to `Equivalence.SPEC` and
-   `omni_strong_universal` to `OmniEquivalence.OMNI_SPEC`. Thus the
-   theorems must have exactly the expected types.
+1. It ascribes the theorems to module types of the model. Thus the
+   theorems must have exactly the expected types. `tools/gen_checker.py`
+   writes the Checker in one of two forms:
+   - The SPEC form ascribes `strong_universal` to `Equivalence.SPEC` and
+     `omni_strong_universal` to `OmniEquivalence.OMNI_SPEC`.
+   - The SPEC_ON form is for the examples in `gen_checker.SPEC_ON`. Their
+     `Proof.v` proves the theorem under an input hypothesis. This form
+     ascribes the theorem to `Equivalence.SPEC_ON`, and the hypothesis with
+     its witness to `Equivalence.INPUT_HYP`. It also binds the hypothesis:
+     it restates it and proves the `Proof.v` definition equal to the
+     restatement. So a `Proof.v` that defines the hypothesis as another
+     predicate fails the build.
 2. It ascribes each image to `Equivalence.IMAGE_WF`. This makes sure that
    the image can start, so the theorem is not true only because no valid
    launch exists.
-3. It runs `Print Assumptions` on both theorems. The only permitted
+3. It runs `Print Assumptions` on both theorems, or in the SPEC_ON form on
+   the theorem and the witness. The only permitted
    assumptions are `functional_extensionality_dep` and the `PrimInt63`,
    `PrimString` and `PrimArray` primitives. Any other assumption (for
    example, from `Admitted`) means that the proof is not complete.

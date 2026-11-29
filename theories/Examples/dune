@@ -21,13 +21,15 @@
  (action (with-stdout-to HexDeps.v (echo "(* Generated: see the dune file. *)\n"))))
 
 ; ---------------------------------------------------------------------------
-; Generated members of the theory, two per example.  dune makes them in
+; Generated members of the theory: every example has <name>_code.v, and
+; every example that is an equivalence pair also has Checker.v (forkwait
+; is one binary and has none).  dune makes them in
 ; _build; they are not in the repository.  Both generators read only files
 ; of the repository or of installed packages, and both write only
 ; VM-checked or type-checked content.  Thus a generator bug cannot make a
 ; proof pass: it makes the build fail.
 ;
-;   <name>/<name>_code.v  fetch/decode lemmas, from the two memory images
+;   <name>/<name>_code.v  fetch/decode lemmas, from each image of <name>
 ;                         (gen-fd-lemmas).  The generator runs `rocq` on
 ;                         the decoder in Riscv/.  In a full build, the rule
 ;                         depends on the Riscv/*.vo files of the core theory
@@ -45,8 +47,10 @@
 ;                         never takes its output from the dune cache that
 ;                         CI keeps (.github/workflows/ci.yml).
 ;
-;   <name>/Checker.v      the top-level check (tools/gen_checker.py), a
-;                         fixed template with the example name in it.
+;   <name>/Checker.v      the top-level check (tools/gen_checker.py), in
+;                         one of two fixed forms: the SPEC_ON form for the
+;                         names in gen_checker.SPEC_ON, and the SPEC form
+;                         for every other example.
 ;
 ; To add an example, copy the pair of stanzas of an example below and change
 ; the name.  If you forget, the build fails with "<name>_code.v not found".

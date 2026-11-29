@@ -68,8 +68,9 @@ skeleton makes sense.
 combinator now produces — followed by the one-line corollary
 `Theorem strong_universal : strong_universal_T … .` through
 `OmniEquivalence.strong_universal_iff`. `Checker.v` pins the latter into
-`Module Checked <: Equivalence.SPEC Source Target` (and the former into
-`OmniChecked <: OmniEquivalence.OMNI_SPEC Source Target`) and runs
+`Module Checked <: LinuxProcessSemantics.EquivalenceDefinition.Equivalence.SPEC …`
+(and the former into `Module OmniChecked <:
+LinuxProcessSemantics.EquivalenceDefinition.OmniEquivalence.OMNI_SPEC …`) and runs
 `Print Assumptions` on both; only `functional_extensionality_dep` and the
 `PrimInt63`/`PrimString`/`PrimArray` primitives may appear.
 
@@ -82,11 +83,14 @@ device entry is answered at any key), a witness
 hypothesis holds exactly when the model answers the open of each operand), and
 `Theorem strong_universal_operands_inside :
 Equivalence.strong_universal_T_on operands_inside_model … .`. Their
-`Checker.v` ascribes `Equivalence.SPEC_ON` under `Module Hyp <:
-Equivalence.INPUT_HYP`, prints the hypothesis's text, and runs
-`Print Assumptions` on the theorem and on the witness. No comment in such a
-`Proof.v` may hold a double quote: `gen_checker.py --check` reads the file
-with its comments removed and refuses one whose comments it cannot remove.
+`Checker.v` ascribes the theorem to `Equivalence.SPEC_ON` under `Module Hyp <:
+LinuxProcessSemantics.EquivalenceDefinition.Equivalence.INPUT_HYP`, prints the
+hypothesis's text, and runs `Print Assumptions` on the theorem and on the
+witness. It also proves the `Proof.v` definition of the hypothesis equal to
+its own restatement, so a `Proof.v` that defines it as another predicate fails
+the build (§6). No comment in such a `Proof.v` may hold a double quote:
+`gen_checker.py --check` reads the file with its comments removed and refuses
+one whose comments it cannot remove.
 
 ## 2. File plan
 
@@ -100,7 +104,7 @@ the two files dune generates into `_build` rather than the tree —
 | `foo_source.v` | Symbolic execution of the source binary: one result lemma per input branch. |
 | `foo_target.v` | Same for the target binary. |
 | `Proof.v` | Glue: case-split the input, apply one `Common` `*_omni_strong_equiv*` lemma per branch, feeding both sides the *same* spec value; derive the legacy `strong_universal` through `OmniEquivalence.strong_universal_iff`. |
-| `Checker.v` | Generated — one template stamped with the problem name (`tools/gen_checker.py`). |
+| `Checker.v` | Generated in one of two fixed forms, with the problem name in it (`tools/gen_checker.py`, §6). |
 
 Large examples split further to keep recompiles cheap — `oob_read_bug_ns`
 splits the target outcomes into `_target_outcomes.v`. Split when a single
@@ -338,15 +342,18 @@ the branch hypotheses.
 
 ## 6. Checker.v and auditing
 
-`Checker.v` is generated from the single template in
-`tools/gen_checker.py`, so this shape is written in exactly one place and
-example 12 cannot copy-paste it wrong. It:
+`Checker.v` is generated in one of two fixed forms by `tools/gen_checker.py`,
+so each form is written in exactly one place and example 12 cannot copy-paste
+it wrong. In the SPEC form, for every example outside the generator's
+`SPEC_ON` list, it has:
 
-1. `Module Checked <: Equivalence.SPEC SourceMemImage.Source TargetMemImage.Target`
-   with `Definition strong_universal := Proof.strong_universal.`, and
-   `Module OmniChecked <: OmniEquivalence.OMNI_SPEC …` with
-   `Definition omni_strong_universal := Proof.omni_strong_universal.`
-2. `Module SourceWf <: Equivalence.IMAGE_WF SourceMemImage.Source` and the
+1. `Module Checked <: LinuxProcessSemantics.EquivalenceDefinition.Equivalence.SPEC …`,
+   whose `strong_universal` is the `Proof.v`'s theorem of that name, and
+   `Module OmniChecked <:
+   LinuxProcessSemantics.EquivalenceDefinition.OmniEquivalence.OMNI_SPEC …`,
+   whose `omni_strong_universal` is the `Proof.v`'s.
+2. `Module SourceWf <: LinuxProcessSemantics.EquivalenceDefinition.Equivalence.IMAGE_WF …`
+   of the source image and the
    `TargetWf` counterpart — the per-image anti-vacuity checks, each a
    `vm_compute` proof of a statement the module type pins.
 3. `Print Assumptions` on the checked theorem. The build output is the
@@ -355,14 +362,29 @@ example 12 cannot copy-paste it wrong. It:
    `Admitted`/`Axiom` leaked in.
 
 For the examples in its `SPEC_ON` list (`cp_ns`, `headcp_ns`) the generator
-stamps a second template instead of item 1: `Module Hyp <:
-Equivalence.INPUT_HYP` with the `Proof.v`'s hypothesis and its witness, the
-hypothesis's text in a comment, `Module Checked <: Equivalence.SPEC_ON Hyp
-SourceMemImage.Source TargetMemImage.Target` of
-`Proof.strong_universal_operands_inside`, and `Print Assumptions` on both the
-theorem and the witness. `gen_checker.py --check` also reads each such
-`Proof.v` and refuses one that does not define the pinned hypothesis text, its
-witness or the theorem.
+writes the SPEC_ON form, which replaces item 1. It prints the `Proof.v`'s
+hypothesis text in a comment. In `Module Hyp <:
+LinuxProcessSemantics.EquivalenceDefinition.Equivalence.INPUT_HYP`, `hyp` and
+`hyp_witness` are the `Proof.v`'s hypothesis and its witness. There the
+Checker also restates the hypothesis with every model name absolute and
+proves the lemma `hyp_restated : hyp = operands_inside_model` by
+`reflexivity`. So a `Proof.v` that binds the hypothesis's name to another
+predicate makes the Checker fail to build. In `Module Checked <:
+LinuxProcessSemantics.EquivalenceDefinition.Equivalence.SPEC_ON Hyp …`,
+`strong_universal` is the `Proof.v`'s `strong_universal_operands_inside`, and
+`Print Assumptions` runs on both the theorem and the witness.
+`gen_checker.py --check` still reads each such `Proof.v` and refuses one that
+does not define the pinned hypothesis text, its witness or the theorem.
+
+Both forms write each name the Checker takes from the model or from the
+example's images as its absolute name, for example
+`Module Checked <: LinuxProcessSemantics.EquivalenceDefinition.Equivalence.SPEC …`
+rather than the partly qualified `Equivalence.SPEC`. Rocq resolves a partly
+qualified name to the library it loaded last, and the Checker requires
+`Proof` last. So a library that `Proof.v` requires, named `Equivalence`,
+could take `Equivalence.SPEC`. It
+cannot take an absolute name. `gen_checker.py --check` refuses a `Checker.v`
+that writes such a name in any other form.
 
 ## 7. Performance notes
 
