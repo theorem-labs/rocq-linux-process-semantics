@@ -85,12 +85,13 @@ def cold():
     base = min(e["ts"] for e in xs)
     say("MEASURE cold trace events=%d sum_dur=%.1fs" % (len(xs), sum(e["dur"] for e in xs) / 1e6))
     for e in sorted(xs, key=lambda e: e["ts"]):
-        if e["dur"] < 2e6:
+        if e["dur"] < 0.5e6:
             continue
         args = e.get("args") or {}
-        tgt = json.dumps(args, sort_keys=True)[:300]
-        say("TRACE start=%.1f dur=%.1f cat=%s name=%s args=%s"
-            % ((e["ts"] - base) / 1e6, e["dur"] / 1e6, e.get("cat"), e.get("name"), tgt))
+        pa = args.get("process_args") or []
+        tail = " ".join(str(x) for x in pa[-3:])
+        say("TRACE start=%.1f dur=%.1f name=%s tail=%s"
+            % ((e["ts"] - base) / 1e6, e["dur"] / 1e6, e.get("name"), tail[-240:]))
 
 
 def main():
@@ -103,9 +104,10 @@ def main():
                     break
     except OSError:
         pass
-    t = time.monotonic()
-    norec()
-    say("MEASURE norec part=%.1fs" % (time.monotonic() - t))
+    if os.environ.get("INFRA5568_NOREC"):
+        t = time.monotonic()
+        norec()
+        say("MEASURE norec part=%.1fs" % (time.monotonic() - t))
     t = time.monotonic()
     cold()
     say("MEASURE cold part=%.1fs" % (time.monotonic() - t))

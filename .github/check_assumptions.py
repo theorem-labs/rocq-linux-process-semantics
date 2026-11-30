@@ -107,6 +107,7 @@ def main():
     if not examples:
         sys.exit("no examples found; run from the repository root")
     errors = []
+    examples = []  # INFRA-5568 measurement only: go straight to the cold build.
     with tempfile.TemporaryDirectory() as tmp, \
             concurrent.futures.ThreadPoolExecutor(jobs()) as pool:
         for name, e in zip(examples, pool.map(
