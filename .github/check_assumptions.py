@@ -70,15 +70,21 @@ def check(name, tmp):
     outdir = os.path.join(tmp, name)
     os.makedirs(outdir)
     vo = os.path.join(outdir, "Checker.vo")
+    import time
+    t0 = time.monotonic()
     out = subprocess.run(
         ["rocq", "c", "-Q", BUILD, "LinuxProcessSemantics",
          "-o", vo, checker],
         capture_output=True, text=True)
     if out.returncode != 0:
         return ["rocq failed on %s:\n%s" % (checker, out.stderr)]
+    t1 = time.monotonic()
     checked = subprocess.run(
         ["rocqchk", "-silent", "-Q", BUILD, "LinuxProcessSemantics", vo],
         capture_output=True, text=True)
+    t2 = time.monotonic()
+    print("MEASURE %s rocq_c=%.1fs rocqchk=%.1fs" % (name, t1 - t0, t2 - t1),
+          file=sys.stderr, flush=True)
     if checked.returncode != 0:
         detail = checked.stdout + checked.stderr
         return ["rocqchk failed on %s:\n%s" % (vo, detail)]
