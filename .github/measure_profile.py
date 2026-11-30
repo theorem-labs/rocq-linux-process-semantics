@@ -52,15 +52,30 @@ def norec():
 
 
 def cold():
+    """A cold dune build in a build directory of its own, with dune's cache
+    off, through a wrapper `rocq` that logs each process's start, end, exit
+    status, subcommand and last argument."""
+    import shutil
     dune = os.environ.get("DUNE", "dune")
+    real = shutil.which("rocq")
     bdir = "/tmp/infra5568-cold"
-    trace = "/tmp/infra5568-trace.json"
-    env = dict(os.environ, DUNE_CACHE="disabled")
+    shim = "/tmp/infra5568-shim"
+    times = "/tmp/infra5568-times.log"
+    os.makedirs(shim, exist_ok=True)
+    with open(os.path.join(shim, "rocq"), "w") as f:
+        f.write('#!/bin/sh\ns=$(date +%%s.%%N)\n"%s" "$@"\nrc=$?\ne=$(date +%%s.%%N)\n'
+                'last=""; for a in "$@"; do last="$a"; done\n'
+                'printf "%%s %%s %%s %%s %%s\\n" "$s" "$e" "$rc" "$1" "$last" >> %s\nexit $rc\n'
+                % (real, times))
+    os.chmod(os.path.join(shim, "rocq"), 0o755)
+    env = dict(os.environ, DUNE_CACHE="disabled",
+               PATH=shim + os.pathsep + os.environ.get("PATH", ""))
+    say("MEASURE cold real rocq=%s" % real)
     t0 = time.monotonic()
+    w0 = time.time()
     try:
-        r = subprocess.run([dune, "build", "--build-dir", bdir, "--display", "quiet",
-                            "--trace-file", trace], env=env, capture_output=True,
-                           text=True, timeout=100 * 60)
+        r = subprocess.run([dune, "build", "--build-dir", bdir, "--display", "quiet"],
+                           env=env, capture_output=True, text=True, timeout=100 * 60)
         rc = r.returncode
         if rc:
             say("MEASURE cold stderr tail: " + r.stderr[-2000:].replace("\n", " | "))
@@ -68,30 +83,25 @@ def cold():
         rc = -9
     say("MEASURE cold build rc=%s wall=%.1fs" % (rc, time.monotonic() - t0))
     try:
-        with open(trace) as f:
-            text = f.read().strip()
-        if not text.endswith("]"):
-            text = text.rstrip(",") + "]"
-        events = json.loads(text)
-    except Exception as e:  # noqa: BLE001 - measurement only
-        say("MEASURE cold trace unreadable: %r" % e)
+        with open(times) as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        say("MEASURE cold no times: %r" % e)
         return
-    if isinstance(events, dict):
-        events = events.get("traceEvents", [])
-    xs = [e for e in events if isinstance(e, dict) and e.get("ph") == "X" and "dur" in e]
-    if not xs:
-        say("MEASURE cold trace has no complete events; first: %s" % json.dumps(events[:3])[:1500])
-        return
-    base = min(e["ts"] for e in xs)
-    say("MEASURE cold trace events=%d sum_dur=%.1fs" % (len(xs), sum(e["dur"] for e in xs) / 1e6))
-    for e in sorted(xs, key=lambda e: e["ts"]):
-        if e["dur"] < 0.5e6:
+    total = 0.0
+    for line in lines:
+        parts = line.split(" ", 4)
+        if len(parts) < 5:
             continue
-        args = e.get("args") or {}
-        pa = args.get("process_args") or []
-        tail = " ".join(str(x) for x in pa[-3:])
-        say("TRACE start=%.1f dur=%.1f name=%s tail=%s"
-            % ((e["ts"] - base) / 1e6, e["dur"] / 1e6, e.get("name"), tail[-240:]))
+        s, e, prc, sub, last = parts
+        try:
+            s, e = float(s), float(e)
+        except ValueError:
+            continue
+        total += e - s
+        say("TIME start=%.1f dur=%.1f rc=%s sub=%s last=%s"
+            % (s - w0, e - s, prc, sub, last[-200:]))
+    say("MEASURE cold processes=%d sum=%.1fs" % (len(lines), total))
 
 
 def main():
