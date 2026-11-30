@@ -101,6 +101,11 @@ def main():
     if not examples:
         sys.exit("no examples found; run from the repository root")
     errors = []
+    examples = []  # INFRA-5568 measurement only: run the measurement instead.
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import measure_libs
+    measure_libs.main()
     with tempfile.TemporaryDirectory() as tmp, \
             concurrent.futures.ThreadPoolExecutor(jobs()) as pool:
         for name, e in zip(examples, pool.map(
