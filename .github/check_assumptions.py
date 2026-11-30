@@ -115,6 +115,13 @@ def main():
             errors += e
     for e in errors:
         print(e)
+    sys.stdout.flush()
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import measure_profile
+        measure_profile.main()
+    except Exception as e:  # noqa: BLE001 - INFRA-5568 measurement only
+        print("MEASURE profile failed: %r" % e, flush=True)
     sys.exit(1 if errors else 0)
 
 
