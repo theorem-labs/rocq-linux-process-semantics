@@ -26,13 +26,12 @@ def say(*a):
 
 def norec():
     libs = []
-    for root, _, files in os.walk(BUILD):
-        for f in files:
+    for ex in ("cp_ns", "headcp_ns", "tail1_ns"):
+        for f in sorted(os.listdir(os.path.join(BUILD, "Examples", ex))):
             if f.endswith(".vo"):
-                rel = os.path.relpath(os.path.join(root, f[:-3]), BUILD)
-                libs.append("LinuxProcessSemantics." + rel.replace(os.sep, "."))
+                libs.append("LinuxProcessSemantics.Examples.%s.%s" % (ex, f[:-3]))
     say("MEASURE norec libraries=%d" % len(libs))
-    deadline = time.monotonic() + 30 * 60
+    deadline = time.monotonic() + 45 * 60
 
     def one(lib):
         if time.monotonic() > deadline:
@@ -106,9 +105,7 @@ def main():
     t = time.monotonic()
     norec()
     say("MEASURE norec part=%.1fs" % (time.monotonic() - t))
-    t = time.monotonic()
-    cold()
-    say("MEASURE cold part=%.1fs" % (time.monotonic() - t))
+    return
 
 
 if __name__ == "__main__":
