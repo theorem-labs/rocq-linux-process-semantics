@@ -904,3 +904,6 @@ Proof.
                   (proj1 (bv_unsigned_in_range _ fd)) Hu) as (lo & hi & Hin).
       exists cs, lo, hi. split; [exact Hs | exact Hin].
 Qed.
+
+(* INFRA-5568 measurement only: a change to a file no other file imports. *)
+Definition infra5568_measure_leaf : nat := 0.
