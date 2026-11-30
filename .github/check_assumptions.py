@@ -101,6 +101,19 @@ def main():
     if not examples:
         sys.exit("no examples found; run from the repository root")
     errors = []
+    # INFRA-5568 measurement only: print the raw output of Print Libraries.
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in examples:
+            src = os.path.join(tmp, "L_%s.v" % name)
+            with open(src, "w") as f:
+                f.write("From LinuxProcessSemantics.Examples.%s Require Checker.\nPrint Libraries.\n" % name)
+            out = subprocess.run(["rocq", "c", "-Q", BUILD, "LinuxProcessSemantics",
+                                  "-o", os.path.join(tmp, "L_%s.vo" % name), src],
+                                 capture_output=True, text=True)
+            print("BEGIN PRINT-LIBRARIES %s rc=%d" % (name, out.returncode))
+            print(out.stdout, end="")
+            print("END PRINT-LIBRARIES %s" % name, flush=True)
+    examples = []
     with tempfile.TemporaryDirectory() as tmp, \
             concurrent.futures.ThreadPoolExecutor(jobs()) as pool:
         for name, e in zip(examples, pool.map(
