@@ -556,7 +556,7 @@ from collections import namedtuple
 
 AUTHOR = "waits-on-author"
 THEOREM = "waits-on-theorem"
-# Who takes a step at Theorem: one person here, as the workflow reads no CODEOWNERS and names no code owner.
+# Who takes a step at Theorem: one person here, as no step of this workflow is a code owner's approval.
 WHO = "Sami"
 
 # The labels that the workflow makes, with their colours and descriptions (at most 100 characters each).
