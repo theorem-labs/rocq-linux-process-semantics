@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: write
+      actions: write # the deletion of the closed pull request's caches
     steps:
       - name: Delete the caches on refs/pull/<n>/merge (up to 100)
         env:

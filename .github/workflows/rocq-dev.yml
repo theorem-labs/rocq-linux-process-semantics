@@ -29,8 +29,13 @@ on:
   schedule:
     - cron: '17 3 * * *'
 
+# One run at a time: a run that outlasts a day waits rather than overlaps.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 permissions:
-  contents: read
+  contents: read # the checkout
 
 jobs:
   # The lane of .github/actions/rocq-lane, as ci.yml's `build` runs it: the
@@ -41,6 +46,8 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/rocq-lane
         with:
@@ -65,8 +72,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
-      actions: write
+      contents: read # the checkout of .github/cache-prune.sh
+      actions: write # the deletion of older caches
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (sha-pinned: this job holds a write token)
         with:

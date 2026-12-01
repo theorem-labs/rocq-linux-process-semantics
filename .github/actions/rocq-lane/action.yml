@@ -138,7 +138,7 @@ runs:
         key: ${{ steps.keys.outputs.pr-key }}
         restore-keys: ${{ steps.keys.outputs.pr-prefix }}
 
-    - uses: rocq-prover/docker-opam-action@master
+    - uses: rocq-prover/docker-opam-action@126d4ac196f8133729a1cb0d2aa1ee7106efec58 # master on 2026-12-01
       with:
         # The action keeps its historical input name.
         coq_version: ${{ inputs.rocq }}
