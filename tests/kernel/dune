@@ -60,8 +60,11 @@
 ; --installed` finds them when it runs, from `Print Libraries.` after
 ; `Require` of each Checker, and runs `rocqchk -norec` on each.  dune
 ; cannot see those files, so the rule depends on (universe) and runs on
-; every build.  It depends on each example's Checker.vo too, so that it
-; runs after the closures are built.
+; every build.  Its command names the examples of this file, and it
+; depends on each one's Checker.vo, so that it runs after their closures
+; are built.  It reads only the Checkers it names: those are the ones its
+; deps make dune build first, so it never reads an example that dune has
+; not built, such as one added since this file was written.
 ;
 ; ONE ASSUMPTIONS RULE PER EXAMPLE with a Proof.v.  The rule's
 ; tools/check_assumptions.py compiles the example's Checker.v into a scratch
@@ -3387,7 +3390,9 @@
  (action
   (progn
    (run python3 %{workspace_root}/tools/gen_kernel_checks.py --installed
-    --theories %{workspace_root}/theories)
+    --theories %{workspace_root}/theories alloc_join_ns arena_tee_ns brk_rev_ns
+    cat1024_ns conditional_bug_ns cp_ns grep_args_ns headcp_ns mmap_upper_ns
+    modprint_ns oob_read_bug_ns rwx_flag_ns tail1_ns)
    (write-file %{target} ""))))
 
 (rule

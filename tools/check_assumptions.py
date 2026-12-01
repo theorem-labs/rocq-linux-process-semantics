@@ -4,7 +4,7 @@
     python3 tools/check_assumptions.py --theories DIR NAME
 
 DIR is the build directory of the theories: _build/default/theories from
-the repository root after `dune build`, or %{project_root}/theories in the
+the repository root after `dune build`, or %{workspace_root}/theories in the
 rule NAME.assumptions of tests/kernel/dune, which runs this script for each
 theories/Examples/<name>/ that has a Proof.v, on every build.  Compile the
 Checker.v that dune generated for NAME, DIR/Examples/NAME/Checker.v, into a

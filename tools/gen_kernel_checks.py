@@ -68,12 +68,12 @@ Usage:
       and the output of each that fails.  Exit 1 naming each check that
       failed.
 
-  gen_kernel_checks.py --installed --theories DIR
+  gen_kernel_checks.py --installed --theories DIR NAME...
       The installed-libraries check alone, what its rule in
       tests/kernel/dune runs: `rocqchk -norec` of each installed library
-      of the union, as many at once as there are CPUs.  Print one line per
-      library, and the output of each that fails.  Exit 1 naming each
-      library that failed.
+      that the Checkers of the examples NAME load, as many at once as
+      there are CPUs.  Print one line per library, and the output of each
+      that fails.  Exit 1 naming each library that failed.
 """
 
 import argparse
@@ -171,8 +171,11 @@ HEADER = """\
 ; --installed` finds them when it runs, from `Print Libraries.` after
 ; `Require` of each Checker, and runs `rocqchk -norec` on each.  dune
 ; cannot see those files, so the rule depends on (universe) and runs on
-; every build.  It depends on each example's Checker.vo too, so that it
-; runs after the closures are built.
+; every build.  Its command names the examples of this file, and it
+; depends on each one's Checker.vo, so that it runs after their closures
+; are built.  It reads only the Checkers it names: those are the ones its
+; deps make dune build first, so it never reads an example that dune has
+; not built, such as one added since this file was written.
 ;
 ; ONE ASSUMPTIONS RULE PER EXAMPLE with a Proof.v.  The rule's
 ; tools/check_assumptions.py compiles the example's Checker.v into a scratch
@@ -214,25 +217,13 @@ def loaded_libraries(text):
     end = END.search(text)
     if end:
         text = text[:end.start()]
-    names = []
-    seen = set()
-    for name in NAME.findall(text):
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
-    return names
+    return union([NAME.findall(text)])
 
 
 def union(lists):
     """The names of LISTS, in order and without duplicates."""
-    names = []
-    seen = set()
-    for names_of_one in lists:
-        for name in names_of_one:
-            if name not in seen:
-                seen.add(name)
-                names.append(name)
-    return names
+    return list(dict.fromkeys(
+        name for names_of_one in lists for name in names_of_one))
 
 
 def repository(libraries):
@@ -262,14 +253,15 @@ def library_argv(theories, library):
 def checks(theories, tools, libraries, examples):
     """Every check of the list, as (target, argv), in the order that
     tests/kernel/dune holds them: one per library of this repository
-    (LIBRARIES, sorted), the installed-libraries check, then one per example
-    (EXAMPLES, sorted).  THEORIES and TOOLS are the directories the commands
-    name: RULE_THEORIES and RULE_TOOLS in the rules, the real directories
-    for --run."""
+    (LIBRARIES, sorted), the installed-libraries check of the EXAMPLES,
+    then one per example (EXAMPLES, sorted).  THEORIES and TOOLS are the
+    directories the commands name: RULE_THEORIES and RULE_TOOLS in the
+    rules, the real directories for --run."""
     out = [(lib + CHECKED, library_argv(theories, lib))
            for lib in sorted(set(libraries))]
     out.append((INSTALLED, ["python3", tools + "/gen_kernel_checks.py",
-                            "--installed", "--theories", theories]))
+                            "--installed", "--theories", theories]
+                + sorted(examples)))
     out += [(name + ASSUMPTIONS,
              ["python3", tools + "/check_assumptions.py",
               "--theories", theories, name])
@@ -607,7 +599,8 @@ def main():
                       help="run every check outside dune (needs --theories)")
     mode.add_argument("--installed", action="store_true",
                       help="check the installed libraries that the "
-                           "Checkers load (needs --theories)")
+                           "Checkers of the examples NAME load (needs "
+                           "--theories)")
     source = ap.add_mutually_exclusive_group(required=True)
     source.add_argument("--theories", metavar="DIR",
                         help="the build directory of the theories, such as "
@@ -621,10 +614,16 @@ def main():
     ap.add_argument("--dune", metavar="FILE",
                     help="--check: the file to check (default: %s)"
                          % DUNE_FILE_SHOWN)
+    ap.add_argument("names", nargs="*", metavar="NAME",
+                    help="--installed: the examples whose Checkers it reads")
     args = ap.parse_args()
 
     if (args.run or args.installed) and not args.theories:
         ap.error("--run and --installed need --theories")
+    if args.installed and not args.names:
+        ap.error("--installed needs the examples whose Checkers it reads")
+    if args.names and not args.installed:
+        ap.error("only --installed takes example names")
     if args.out and args.check:
         ap.error("--check takes --dune, not --out")
     if args.out and (args.run or args.installed):
@@ -633,15 +632,15 @@ def main():
         ap.error("--dune goes with --check")
 
     try:
+        if args.installed:
+            run_installed(args.theories, args.names)
+            return
         names = examples(ROOT)
         if not names:
             raise Failure("no example with a Proof.v under %s"
                           % os.path.join(ROOT, "theories", "Examples"))
         if args.run:
             run(args.theories, names)
-            return
-        if args.installed:
-            run_installed(args.theories, names)
             return
         if args.theories:
             libraries = repository(libraries_from_build(args.theories, names))

@@ -12,10 +12,7 @@
 ; compiles the Extraction.v there against the built theory, builds the
 ; test against the extracted model with ocamlfind, and runs it.  The push
 ; job of ci.yml runs the same script, so a pull request's dune build and
-; the push path run one text.  The script links the input check with
-; rocq-runtime.kernel because that is where extraction's realisation of a
-; primitive string lives (module Pstring): the model's measured vDSO
-; images are PrimString literals, and the checker reaches them.
+; the push path run one text.
 ;
 ; The directory is its own, apart from tests/dune's (rocq.theory), which
 ; takes every .v beside it.  No .v lands here either: the script compiles

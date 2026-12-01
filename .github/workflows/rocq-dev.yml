@@ -11,9 +11,12 @@
 # a scheduled run to no bar.
 #
 # It gates nothing: no check that a change waits on reads it. It saves its own
-# lane's `-main-` entries, dune-v2-build-Linux-rocqdev-dune3.24.2-main-<tree>,
-# so a day on which the image did not move reuses the day before. Those
-# entries serve no pull request: no lane of ci.yml names `rocqdev`.
+# lane's `-main-` entries, dune-v2-build-Linux-rocqdev-dune3.24.2-main-<tree>.
+# A day on which neither the image nor main's tree moved reuses the day before.
+# A day on which the image moved and the tree did not builds cold and cannot
+# save (the key exists), so later runs build cold too, up to and including the
+# first run on a new tree. Those entries serve no pull request: no lane of
+# ci.yml names `rocqdev`.
 #
 # A failed run reaches its owner through the `completed` event of this
 # workflow, to which OSS Verify's controller subscribes (rule 4 of

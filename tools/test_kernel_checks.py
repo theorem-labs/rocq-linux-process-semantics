@@ -29,15 +29,18 @@ Cases (row K0):
   <repo libraries>, examples(root))` equals `read_dune('tests/kernel/dune')`
   target for target and argv for argv (and matches an independent s-expression
   parse of tests/kernel/dune).
-- `--run` parity: `checks(<dir>, <tools>, ...)` produces the same targets and
-  argvs as the dune rules, differing only by the substituted theories/tools
-  directories (for each library rule, differing only by the `-Q` directory).
+- `--run` parity: `run()`, with the build's `Print Libraries.` and the running of
+  the checks stubbed to record, runs the same targets and argvs as the dune rules,
+  differing only by the substituted theories/tools directories (for each library
+  rule, differing only by the `-Q` directory).
 
 Runnable from any directory:
     python3 tools/test_kernel_checks.py
 """
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -250,7 +253,6 @@ def main():
         img_dir = os.path.join(FIXTURES_DIR, image)
         union = []
         seen = set()
-        ref_union = set()
         parse_ok = True
         parse_err = None
         for ex in want_examples:
@@ -274,7 +276,6 @@ def main():
                     ex, len(libs), len(set(libs)), len(ref_libs)
                 )
                 break
-            ref_union.update(ref_libs)
             for lib in libs:
                 if lib not in seen:
                     seen.add(lib)
@@ -325,6 +326,17 @@ def main():
     try:
         fixtures_92 = os.path.join(FIXTURES_DIR, "9.2")
 
+        def check_copy(name, text):
+            """--check of TEXT, written to tmp/NAME, against the 9.2 fixtures: (exit status, stdout and stderr)."""
+            path = os.path.join(tmp, name)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            r = subprocess.run(
+                [sys.executable, SCRIPT, "--check", "--print-libraries", fixtures_92, "--dune", path],
+                capture_output=True, text=True,
+            )
+            return r.returncode, r.stdout + "\n" + r.stderr
+
         # 1. Missing one library rule of the union.
         dropped_lib = (
             "LinuxProcessSemantics.Examples.tail1_ns.Proof"
@@ -335,18 +347,11 @@ def main():
         if missing_lib_text is None:
             expect(False, "K0: could not locate rule for %s.checked in tests/kernel/dune" % dropped_lib)
         else:
-            copy_path = os.path.join(tmp, "dune.missing_lib")
-            with open(copy_path, "w", encoding="utf-8") as f:
-                f.write(missing_lib_text)
-            r = subprocess.run(
-                [sys.executable, SCRIPT, "--check", "--print-libraries", fixtures_92, "--dune", copy_path],
-                capture_output=True, text=True,
-            )
-            combined = r.stdout + "\n" + r.stderr
+            rc, combined = check_copy("dune.missing_lib", missing_lib_text)
             expect(
-                r.returncode == 1 and dropped_lib in combined,
+                rc == 1 and dropped_lib in combined,
                 "K0: --check exits 1 naming missing library %s (rc=%d, msg=%r)"
-                % (dropped_lib, r.returncode, combined.strip()),
+                % (dropped_lib, rc, combined.strip()),
             )
 
         # 2. Extra rule for a library not in any closure.
@@ -360,18 +365,11 @@ def main():
             "   (write-file %%{target} \"\"))))\n"
             % (EXTRA_LIB, EXTRA_VO, EXTRA_LIB)
         )
-        extra_path = os.path.join(tmp, "dune.extra_lib")
-        with open(extra_path, "w", encoding="utf-8") as f:
-            f.write(dune_text + extra_rule)
-        r = subprocess.run(
-            [sys.executable, SCRIPT, "--check", "--print-libraries", fixtures_92, "--dune", extra_path],
-            capture_output=True, text=True,
-        )
-        combined = r.stdout + "\n" + r.stderr
+        rc, combined = check_copy("dune.extra_lib", dune_text + extra_rule)
         expect(
-            r.returncode == 1 and EXTRA_LIB in combined,
+            rc == 1 and EXTRA_LIB in combined,
             "K0: --check exits 1 naming extra library %s (rc=%d, msg=%r)"
-            % (EXTRA_LIB, r.returncode, combined.strip()),
+            % (EXTRA_LIB, rc, combined.strip()),
         )
 
         # 3. Missing assumptions rule for one example.
@@ -380,37 +378,24 @@ def main():
         if missing_ex_text is None:
             expect(False, "K0: could not locate rule for %s.assumptions in tests/kernel/dune" % dropped_ex)
         else:
-            copy_path = os.path.join(tmp, "dune.missing_assumptions")
-            with open(copy_path, "w", encoding="utf-8") as f:
-                f.write(missing_ex_text)
-            r = subprocess.run(
-                [sys.executable, SCRIPT, "--check", "--print-libraries", fixtures_92, "--dune", copy_path],
-                capture_output=True, text=True,
-            )
-            combined = r.stdout + "\n" + r.stderr
+            rc, combined = check_copy("dune.missing_assumptions", missing_ex_text)
             expect(
-                r.returncode == 1 and dropped_ex in combined,
+                rc == 1 and dropped_ex in combined,
                 "K0: --check exits 1 naming missing assumptions example %s (rc=%d, msg=%r)"
-                % (dropped_ex, r.returncode, combined.strip()),
+                % (dropped_ex, rc, combined.strip()),
             )
 
-        # 4. Missing installed-libraries rule.
+        # 4. Missing installed-libraries rule.  The copy's path, which --check prints on every line, names
+        #    "installed" too, so only the problem line that differences() prints shows the rule was noticed.
         missing_inst_text = drop_rule(dune_text, "installed.checked")
         if missing_inst_text is None:
             expect(False, "K0: could not locate rule for installed.checked in tests/kernel/dune")
         else:
-            copy_path = os.path.join(tmp, "dune.missing_installed")
-            with open(copy_path, "w", encoding="utf-8") as f:
-                f.write(missing_inst_text)
-            r = subprocess.run(
-                [sys.executable, SCRIPT, "--check", "--print-libraries", fixtures_92, "--dune", copy_path],
-                capture_output=True, text=True,
-            )
-            combined = r.stdout + "\n" + r.stderr
+            rc, combined = check_copy("dune.missing_installed", missing_inst_text)
             expect(
-                r.returncode == 1 and "installed" in combined.lower(),
+                rc == 1 and "no rule checks the installed libraries" in combined,
                 "K0: --check exits 1 naming missing installed.checked rule (rc=%d, msg=%r)"
-                % (r.returncode, combined.strip()),
+                % (rc, combined.strip()),
             )
     finally:
         shutil.rmtree(tmp)
@@ -433,10 +418,23 @@ def main():
             "K0: read_dune(tests/kernel/dune) agrees with independent s-exp parse (%d rules)" % len(indep_checks),
         )
 
-        # --run uses checks(<dir>, <tools>, ...): argvs must differ only by substituted directories.
+        # --run: run() itself, with the build's Print Libraries and the running of the checks stubbed to
+        # record, so that the row reads the commands run() would run.  They must differ from the rules
+        # only by the substituted directories: run() names the real tools directory, its own.
         sub_theories = "/run/theories"
-        sub_tools = "/run/tools"
-        run_checks = mod.checks(sub_theories, sub_tools, repo_libs, got_examples)
+        sub_tools = mod.HERE
+        recorded = []
+        real = mod.libraries_from_build, mod.run_checks
+        mod.libraries_from_build = lambda theories, names: list(repo_libs)
+        mod.run_checks = lambda pairs: recorded.extend(pairs) or []
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mod.run(sub_theories, got_examples)
+        finally:
+            mod.libraries_from_build, mod.run_checks = real
+        # run() runs the installed-libraries check before the others; compare in the rules' order.
+        order = {t: i for i, (t, _) in enumerate(rule_checks)}
+        run_checks = sorted(recorded, key=lambda p: order.get(p[0], len(order)))
         sub_mismatches = []
         lib_mismatches = []
         if len(run_checks) != len(rule_checks):
@@ -460,7 +458,7 @@ def main():
                         lib_mismatches.append((t_rule, diffs))
         expect(
             not sub_mismatches and not lib_mismatches,
-            "K0: --run checks(<dir>, <tools>, ...) differs from dune rules only by substituted directories "
+            "K0: --run (run() with its checks recorded) differs from dune rules only by substituted directories "
             "(mismatches=%r, lib_mismatches=%r)" % (sub_mismatches[:3], lib_mismatches[:3]),
         )
     except Exception as exc:

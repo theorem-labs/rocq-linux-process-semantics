@@ -72,6 +72,7 @@ ROOT = os.path.dirname(HERE)
 WORKFLOWS_DIR = os.path.join(HERE, "workflows")
 ACTION_PATH = os.path.join(HERE, "actions", "rocq-lane", "action.yml")
 EXTRACTION_DUNE = os.path.join(ROOT, "tests", "extraction", "dune")
+GEN_KERNEL_CHECKS = os.path.join(ROOT, "tools", "gen_kernel_checks.py")
 
 # A test file of the tests test_a to test_d: each test whose letter the variable FAILING names fails.
 SAMPLE = '''import os
@@ -117,6 +118,8 @@ REPO = "theorem-labs/rocq-linux-process-semantics"
 FORK = "alice/rocq-linux-process-semantics"
 BOT = "github-actions[bot]"
 COMPOSITE_USES = "./.github/actions/rocq-lane"
+# The (rocq, dune) lanes that ci.yml's `build` and dune-cache.yml each list in their matrix, which C2 holds equal.
+LANE_PAIRS = [("9.2", "3.23.1"), ("9.3", "3.24.2")]
 
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
@@ -255,19 +258,18 @@ exit 9
 """
 
 
-def load(name):
-    r = subprocess.run(["yq", "-o=json", ".", os.path.join(WORKFLOWS_DIR, name)],
-                       capture_output=True, text=True, check=True)
+def load_yaml(path):
+    r = subprocess.run(["yq", "-o=json", ".", path], capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
+
+
+def load(name):
+    return load_yaml(os.path.join(WORKFLOWS_DIR, name))
 
 
 def load_yaml_optional(path):
     """Load a YAML file with yq, returning None if the file does not exist."""
-    if not os.path.isfile(path):
-        return None
-    r = subprocess.run(["yq", "-o=json", ".", path],
-                       capture_output=True, text=True, check=True)
-    return json.loads(r.stdout)
+    return load_yaml(path) if os.path.isfile(path) else None
 
 
 def load_action():
@@ -277,7 +279,7 @@ def load_action():
 
 def load_local_action(uses, default_action):
     """Load a local composite action referenced as `./path` from ROOT."""
-    if uses == COMPOSITE_USES or uses.startswith(COMPOSITE_USES + "@"):
+    if uses == COMPOSITE_USES:
         return default_action
     if uses.startswith("./"):
         rel = uses[2:].split("@", 1)[0]
@@ -298,44 +300,38 @@ def load_all_workflows():
     return out
 
 
-# Reuse test_review.py's GitHub Actions expression evaluator rather than maintaining a second one.
-def _load_evaluator():
+def _load_module(path, name):
+    """A sibling Python file as a module, with no bytecode written beside it."""
     sys.dont_write_bytecode = True
-    path = os.path.join(HERE, "test_review.py")
-    spec = importlib.util.spec_from_file_location("_test_review_eval", path)
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.evaluate, mod.interpolate
+    return mod
 
 
+# Reuse test_review.py's GitHub Actions expression evaluator and its reader of GITHUB_OUTPUT rather than maintaining
+# second copies.
 _EVAL_ERR = None
 try:
-    _RAW_EVALUATE, _RAW_INTERPOLATE = _load_evaluator()
+    _TEST_REVIEW = _load_module(os.path.join(HERE, "test_review.py"), "_test_review_eval")
 except Exception as exc:  # pragma: no cover - surfaced as a clean FAIL in expression rows
-    _RAW_EVALUATE = _RAW_INTERPOLATE = None
+    _TEST_REVIEW = None
     _EVAL_ERR = f"could not import evaluator from .github/test_review.py: {exc}"
 
 
-def _prepare_expr(expr, ctx):
-    """Rewrite success() for test_review.evaluate (which handles cancelled/failure/always)."""
-    val = "true" if ctx.get("success", True) else "false"
-    return re.sub(r"\bsuccess\(\)", val, expr)
+def _test_review():
+    """test_review.py as a module; a RuntimeError that says why when it could not be imported."""
+    if _TEST_REVIEW is None:
+        raise RuntimeError(_EVAL_ERR)
+    return _TEST_REVIEW
 
 
 def evaluate(expression, ctx):
-    if _RAW_EVALUATE is None:
-        raise RuntimeError(_EVAL_ERR)
-    return _RAW_EVALUATE(_prepare_expr(expression, ctx), ctx)
+    return _test_review().evaluate(expression, ctx)
 
 
 def interpolate(text, ctx):
-    if _RAW_INTERPOLATE is None:
-        raise RuntimeError(_EVAL_ERR)
-    return re.sub(
-        r"\$\{\{(.*?)\}\}",
-        lambda m: "" if (v := evaluate(m.group(1), ctx)) is None else str(v),
-        str(text),
-    )
+    return _test_review().interpolate(text, ctx)
 
 
 def truthy(v):
@@ -432,15 +428,8 @@ def matrix_entries(job):
     rows = []
     if base_keys:
         vals = [matrix[k] if isinstance(matrix[k], list) else [matrix[k]] for k in base_keys]
-        for combo in itertools.product(*vals):
-            rows.append(dict(zip(base_keys, combo)))
-        for inc in includes:
-            if isinstance(inc, dict):
-                rows.append(dict(inc))
-    else:
-        for inc in includes:
-            if isinstance(inc, dict):
-                rows.append(dict(inc))
+        rows = [dict(zip(base_keys, combo)) for combo in itertools.product(*vals)]
+    rows += [dict(inc) for inc in includes if isinstance(inc, dict)]
     return rows or [{}]
 
 
@@ -492,28 +481,6 @@ def make_scratch_repo():
     return tmp, t1, t2
 
 
-def parse_github_output(text):
-    """Parse GITHUB_OUTPUT lines (`key=value` and `key<<DELIM` heredocs)."""
-    out = {}
-    lines = text.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if "<<" in line and ("=" not in line or line.index("<<") < line.index("=")):
-            key, delim = line.split("<<", 1)
-            i += 1
-            buf = []
-            while i < len(lines) and lines[i] != delim:
-                buf.append(lines[i])
-                i += 1
-            out[key] = "\n".join(buf)
-        elif "=" in line:
-            key, val = line.split("=", 1)
-            out[key] = val
-        i += 1
-    return out
-
-
 def run_step_for_outputs(step, ctx, repo_dir, event_name):
     """Run a bash step in REPO_DIR with interpolated env and script; return its GITHUB_OUTPUT dict."""
     out_file = tempfile.NamedTemporaryFile(prefix="gh-out-", delete=False)
@@ -541,8 +508,7 @@ def run_step_for_outputs(step, ctx, repo_dir, event_name):
                 f"step {step.get('id') or step.get('name')!r} exited {r.returncode}: "
                 f"{(r.stderr or r.stdout).strip()}"
             )
-        with open(out_file.name, encoding="utf-8") as f:
-            return parse_github_output(f.read())
+        return _test_review().outputs(out_file.name)
     finally:
         if os.path.exists(out_file.name):
             os.unlink(out_file.name)
@@ -567,27 +533,27 @@ def _step_compiles_rocq(step, action):
 
 
 def _job_uses_composite(job):
-    for step in job.get("steps") or []:
-        uses = str(step.get("uses") or "")
-        if uses == COMPOSITE_USES or uses.startswith(COMPOSITE_USES + "@") or uses.startswith("./.github/actions/"):
-            return True
-    return False
+    return any(str(step.get("uses") or "").startswith("./.github/actions/") for step in job.get("steps") or [])
 
 
 def _job_has_save_step(job, action):
     for step in job.get("steps") or []:
         uses = str(step.get("uses") or "")
-        if uses.startswith("actions/cache/save@") or re.match(r"^actions/cache@", uses):
+        if _cache_step_kind(uses) in ("save", "both"):
             return True
         if uses.startswith("./"):
             local_act = load_local_action(uses, action)
             if local_act is None:
                 return True
             for astep in (local_act.get("runs") or {}).get("steps") or []:
-                auses = str(astep.get("uses") or "")
-                if auses.startswith("actions/cache/save@") or re.match(r"^actions/cache@", auses):
+                if _cache_step_kind(str(astep.get("uses") or "")) in ("save", "both"):
                     return True
     return False
+
+
+def _job_may_save(job, action):
+    """True if JOB calls a local composite action or holds a cache save step: a job whose saves C1 accounts for."""
+    return _job_uses_composite(job) or _job_has_save_step(job, action)
 
 
 def _cache_step_kind(uses):
@@ -604,57 +570,52 @@ def _referenced_step_ids(text):
     return set(re.findall(r"steps\.([A-Za-z0-9_-]+)\.outputs\.", str(text or "")))
 
 
-def evaluate_job_caches(job, action, event_ctx, repo_dir, run_all_keys=True):
-    """Evaluate cache restore/save steps of JOB (and any composite it calls) for each matrix entry.
+def _lane_ctx(event_ctx):
+    """EVENT_CTX with what each step of a lane sees as well: a Linux runner, and no step failed or cancelled so far."""
+    return dict(event_ctx, **{"runner.os": "Linux", "success": True, "cancelled": False, "failure": False})
+
+
+def _cache_feeder_ids(steps):
+    """The ids of the steps of STEPS whose outputs a cache step of STEPS reads in its key, restore-keys, path or if."""
+    ids = set()
+    for st in steps:
+        if _cache_step_kind(str(st.get("uses") or "")):
+            w = st.get("with") or {}
+            for text in (w.get("key"), w.get("restore-keys"), w.get("path"), st.get("if")):
+                ids |= _referenced_step_ids(text)
+    return ids
+
+
+def evaluate_job_caches(job, action, event_ctx, repo_dir):
+    """Evaluate the cache restore/save steps of JOB, and of each local composite action it calls, for each matrix
+    entry. One walk serves the job's steps and the composite's: it runs each step whose outputs a cache step of the
+    same steps reads, and evaluates each cache step.
 
     Returns a list of dicts:
         {"matrix": entry, "restores": [...], "saves": [...]}
-    where each restore/save dict holds id, scope ("job"|"composite"), active (bool),
-    key, restore_keys (list[str]), path, prefix (from outputs if available), raw_with.
+    where each restore/save dict holds the step's id, and its key, restore_keys (list[str]) and path as evaluated.
     """
-    results = []
     event_name = event_ctx["github.event_name"]
-    for entry in matrix_entries(job):
-        ctx = dict(event_ctx)
-        ctx["runner.os"] = "Linux"
-        ctx["success"] = True
-        ctx["cancelled"] = False
-        ctx["failure"] = False
-        for k, v in entry.items():
-            ctx[f"matrix.{k}"] = v
-        steps = job.get("steps") or []
 
-        # Collect step ids whose outputs are referenced by cache steps in this job.
-        needed_ids = set()
-        for st in steps:
-            if _cache_step_kind(str(st.get("uses") or "")):
-                w = st.get("with") or {}
-                needed_ids |= _referenced_step_ids(w.get("key"))
-                needed_ids |= _referenced_step_ids(w.get("restore-keys"))
-                needed_ids |= _referenced_step_ids(w.get("path"))
-                needed_ids |= _referenced_step_ids(st.get("if"))
-
-        restores = []
-        saves = []
+    def walk(steps, ctx, restores, saves):
+        needed_ids = _cache_feeder_ids(steps)
         for st in steps:
             if not eval_if(st.get("if"), ctx):
                 continue
             sid = st.get("id")
             uses = str(st.get("uses") or "")
-            if sid and (sid in needed_ids) and isinstance(st.get("run"), str) and run_all_keys:
-                outs = run_step_for_outputs(st, ctx, repo_dir, event_name)
-                for ok_k, ok_v in outs.items():
-                    ctx[f"steps.{sid}.outputs.{ok_k}"] = ok_v
+            if sid in needed_ids and isinstance(st.get("run"), str):
+                for k, v in run_step_for_outputs(st, ctx, repo_dir, event_name).items():
+                    ctx[f"steps.{sid}.outputs.{k}"] = v
             kind = _cache_step_kind(uses)
             if kind:
                 w = st.get("with") or {}
-                key = str(eval_value(w.get("key") or "", ctx))
                 rk_raw = str(eval_value(w.get("restore-keys") or "", ctx))
-                rks = [line.strip() for line in rk_raw.splitlines() if line.strip()]
-                path = str(eval_value(w.get("path") or "", ctx))
                 rec = {
-                    "id": sid, "scope": "job", "key": key, "restore_keys": rks,
-                    "path": path, "raw_with": w,
+                    "id": sid,
+                    "key": str(eval_value(w.get("key") or "", ctx)),
+                    "restore_keys": [line.strip() for line in rk_raw.splitlines() if line.strip()],
+                    "path": str(eval_value(w.get("path") or "", ctx)),
                 }
                 if kind in ("restore", "both"):
                     restores.append(rec)
@@ -666,132 +627,26 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir, run_all_keys=True):
                 local_act = load_local_action(uses, action)
                 if local_act is None:
                     raise FileNotFoundError(f"missing composite action for {uses}")
-                act_ctx = dict(event_ctx)
-                act_ctx["runner.os"] = "Linux"
-                act_ctx["success"] = True
-                act_ctx["cancelled"] = False
-                act_ctx["failure"] = False
-                # Fill defaults from action.yml inputs, then override with caller's `with:`.
+                # The composite sees its inputs, not the job's matrix: the defaults of its action.yml, then the
+                # caller's `with:`.
+                act_ctx = _lane_ctx(event_ctx)
                 for iname, idef in (local_act.get("inputs") or {}).items():
-                    if isinstance(idef, dict) and "default" in idef:
-                        act_ctx[f"inputs.{iname}"] = str(idef["default"])
-                    else:
-                        act_ctx[f"inputs.{iname}"] = ""
+                    has_default = isinstance(idef, dict) and "default" in idef
+                    act_ctx[f"inputs.{iname}"] = str(idef["default"]) if has_default else ""
                 for iname, ival in (st.get("with") or {}).items():
                     ev = eval_value(ival, ctx)
                     act_ctx[f"inputs.{iname}"] = "" if ev is None else str(ev)
+                walk((local_act.get("runs") or {}).get("steps") or [], act_ctx, restores, saves)
 
-                asteps = (local_act.get("runs") or {}).get("steps") or []
-                aneeded = set()
-                for ast in asteps:
-                    if _cache_step_kind(str(ast.get("uses") or "")):
-                        w = ast.get("with") or {}
-                        aneeded |= _referenced_step_ids(w.get("key"))
-                        aneeded |= _referenced_step_ids(w.get("restore-keys"))
-                        aneeded |= _referenced_step_ids(w.get("path"))
-                        aneeded |= _referenced_step_ids(ast.get("if"))
-                key_outputs = {}
-                for ast in asteps:
-                    if not eval_if(ast.get("if"), act_ctx):
-                        continue
-                    asid = ast.get("id")
-                    auses = str(ast.get("uses") or "")
-                    if asid and (asid in aneeded or asid == "keys") and isinstance(ast.get("run"), str) and run_all_keys:
-                        outs = run_step_for_outputs(ast, act_ctx, repo_dir, event_name)
-                        for ok_k, ok_v in outs.items():
-                            act_ctx[f"steps.{asid}.outputs.{ok_k}"] = ok_v
-                        if asid == "keys":
-                            key_outputs = outs
-                    akind = _cache_step_kind(auses)
-                    if akind:
-                        w = ast.get("with") or {}
-                        key = str(eval_value(w.get("key") or "", act_ctx))
-                        rk_raw = str(eval_value(w.get("restore-keys") or "", act_ctx))
-                        rks = [line.strip() for line in rk_raw.splitlines() if line.strip()]
-                        path = str(eval_value(w.get("path") or "", act_ctx))
-                        rec = {
-                            "id": asid, "scope": "composite", "key": key,
-                            "restore_keys": rks, "path": path, "raw_with": w,
-                            "inputs_save": act_ctx.get("inputs.save", ""),
-                            "key_outputs": dict(key_outputs),
-                        }
-                        if akind in ("restore", "both"):
-                            restores.append(rec)
-                        if akind in ("save", "both"):
-                            saves.append(rec)
-                        if asid:
-                            act_ctx[f"steps.{asid}.outputs.cache-hit"] = "false"
+    results = []
+    for entry in matrix_entries(job):
+        ctx = _lane_ctx(event_ctx)
+        for k, v in entry.items():
+            ctx[f"matrix.{k}"] = v
+        restores, saves = [], []
+        walk(job.get("steps") or [], ctx, restores, saves)
         results.append({"matrix": entry, "restores": restores, "saves": saves})
     return results
-
-
-def parse_sexps(text):
-    """Parse dune s-expressions: atoms, quoted strings with escapes, and `;` line comments."""
-    n = len(text)
-    i = 0
-
-    def skip():
-        nonlocal i
-        while i < n:
-            c = text[i]
-            if c in " \t\r\n":
-                i += 1
-            elif c == ";":
-                while i < n and text[i] != "\n":
-                    i += 1
-            else:
-                break
-
-    def read_one():
-        nonlocal i
-        skip()
-        if i >= n:
-            return None
-        c = text[i]
-        if c == "(":
-            i += 1
-            items = []
-            while True:
-                skip()
-                if i >= n:
-                    raise ValueError("unclosed '(' in s-expression")
-                if text[i] == ")":
-                    i += 1
-                    return items
-                items.append(read_one())
-        if c == ")":
-            raise ValueError(f"unexpected ')' at offset {i}")
-        if c == '"':
-            i += 1
-            buf = []
-            while i < n:
-                ch = text[i]
-                if ch == "\\":
-                    i += 1
-                    if i >= n:
-                        raise ValueError("unterminated escape in string")
-                    esc = text[i]
-                    buf.append({"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}.get(esc, esc))
-                    i += 1
-                elif ch == '"':
-                    i += 1
-                    return "".join(buf)
-                else:
-                    buf.append(ch)
-                    i += 1
-            raise ValueError("unterminated string in s-expression")
-        start = i
-        while i < n and text[i] not in " \t\r\n();\"":
-            i += 1
-        return text[start:i]
-
-    forms = []
-    while True:
-        skip()
-        if i >= n:
-            break
-        forms.append(read_one())
-    return forms
 
 
 def check_c0(report, workflows, action, repo_dir, trees):
@@ -824,7 +679,7 @@ def check_c0(report, workflows, action, repo_dir, trees):
                 ev_ctx = cand
                 break
         if ev_ctx is None:
-            ev_ctx = C1_EVENTS[2][1]  # pull_request fallback
+            ev_ctx = dict(C1_EVENTS)["pr-repo"]  # a pull request from this repository, when no event starts it
         try:
             lanes = evaluate_job_caches(job, action, ev_ctx, repo_dir)
         except Exception as exc:
@@ -867,13 +722,13 @@ def check_c1(report, workflows, action, repo_dir, trees):
     if "dune-cache.yml" in workflows:
         dune_cache_jobs = [
             jid for jid, job in (workflows["dune-cache.yml"].get("jobs") or {}).items()
-            if isinstance(job, dict) and (_job_uses_composite(job) or _job_has_save_step(job, action))
+            if isinstance(job, dict) and _job_may_save(job, action)
         ]
     rocq_dev_jobs = []
     if "rocq-dev.yml" in workflows:
         rocq_dev_jobs = [
             jid for jid, job in (workflows["rocq-dev.yml"].get("jobs") or {}).items()
-            if isinstance(job, dict) and (_job_uses_composite(job) or _job_has_save_step(job, action))
+            if isinstance(job, dict) and _job_may_save(job, action)
         ]
 
     expected = {
@@ -895,7 +750,7 @@ def check_c1(report, workflows, action, repo_dir, trees):
         for jid, job in (wf.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            if _job_uses_composite(job) or _job_has_save_step(job, action):
+            if _job_may_save(job, action):
                 savers.append((fname, jid))
 
     # Report missing expected workflows/jobs.
@@ -1036,11 +891,11 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
     ci_pairs = matrix_rocq_dune(ci_build) if ci_build else []
     dc_jobs = [
         job for job in ((dc_wf or {}).get("jobs") or {}).values()
-        if isinstance(job, dict) and (_job_uses_composite(job) or _job_has_save_step(job, action))
+        if isinstance(job, dict) and _job_may_save(job, action)
     ]
     dc_pairs = matrix_rocq_dune(dc_jobs[0]) if dc_jobs else []
 
-    test_pairs = list(dict.fromkeys(ci_pairs + dc_pairs)) or [("9.2", "3.23.1"), ("9.3", "3.24.2")]
+    test_pairs = list(dict.fromkeys(ci_pairs + dc_pairs)) or LANE_PAIRS
 
     # 2. Run `keys` step for each (rocq, dune), event in (pull_request, workflow_dispatch, schedule), save in (base, pr, none).
     for rocq, dune in test_pairs:
@@ -1133,10 +988,9 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
 
     # 3. Matrix equality between ci.yml `build` and dune-cache.yml, and identical base prefixes
     #    evaluated end-to-end through both workflows' actual composite calls.
-    want_pairs = [("9.2", "3.23.1"), ("9.3", "3.24.2")]
     report(
-        bool(ci_pairs) and bool(dc_pairs) and sorted(ci_pairs) == sorted(dc_pairs) == want_pairs,
-        f"C2     matrices equal: ci.yml build={ci_pairs}, dune-cache.yml={dc_pairs} (wanted {want_pairs})",
+        bool(ci_pairs) and bool(dc_pairs) and sorted(ci_pairs) == sorted(dc_pairs) == LANE_PAIRS,
+        f"C2     matrices equal: ci.yml build={ci_pairs}, dune-cache.yml={dc_pairs} (wanted {LANE_PAIRS})",
     )
 
     if ci_build and dc_jobs:
@@ -1342,11 +1196,7 @@ def _checkout_safe_for_prune(wf, job):
         return True, "no checkout"
     pr_ctx = dict(C1_EVENTS)["pr-repo"]
     for st in checkouts:
-        w = st.get("with") or {}
-        sparse = str(w.get("sparse-checkout") or "").strip()
-        sparse_lines = [line.strip() for line in sparse.splitlines() if line.strip()]
-        only_prune_script = sparse_lines == [".github/cache-prune.sh"]
-        ref_expr = w.get("ref")
+        ref_expr = (st.get("with") or {}).get("ref")
         if has_pr:
             if ref_expr is None:
                 return False, "checkout on pull_request workflow has no ref (checks out PR)"
@@ -1354,14 +1204,12 @@ def _checkout_safe_for_prune(wf, job):
             if ref_on_pr != "main":
                 return False, f"checkout ref on pull_request evaluates to {ref_on_pr!r} (wanted 'main')"
         else:
-            # Non-PR workflow (schedule / workflow_dispatch): checks out default branch or sparse prune script.
+            # Non-PR workflow (schedule / workflow_dispatch): checks out the default branch or the run's commit.
             if ref_expr is not None:
-                sched_ctx = dict(C1_EVENTS)["schedule"]
-                sched_ctx["github.sha"] = "a" * 40
+                sched_ctx = dict(dict(C1_EVENTS)["schedule"], **{"github.sha": "a" * 40})
                 ref_val = str(eval_value(ref_expr, sched_ctx))
                 if ref_val not in ("main", "a" * 40, "refs/heads/main"):
                     return False, f"unexpected checkout ref {ref_val!r}"
-        _ = only_prune_script
     return True, "ok"
 
 
@@ -1435,8 +1283,6 @@ def check_c4(report, workflows):
     for fname in targets:
         wf = workflows.get(fname)
         if wf is None:
-            # On today's main, dune-cache.yml and rocq-dev.yml do not exist yet:
-            # C4 reports ci.yml ok and reports missing files only when they exist or as separate rows.
             continue
         prune_jobs = [
             (jid, job) for jid, job in (wf.get("jobs") or {}).items()
@@ -1503,6 +1349,12 @@ def check_c6(report):
     """C6: tests/extraction/dune runs tools/extraction_smoke.sh for both smoke targets."""
     if not os.path.isfile(EXTRACTION_DUNE):
         report(False, f"C6     missing {EXTRACTION_DUNE}")
+        return
+    # Reuse tools/gen_kernel_checks.py's reader of dune files rather than maintaining a second one.
+    try:
+        parse_sexps = _load_module(GEN_KERNEL_CHECKS, "_gen_kernel_checks").parse_sexps
+    except Exception as exc:
+        report(False, f"C6     could not import parse_sexps from tools/gen_kernel_checks.py: {exc}")
         return
     try:
         with open(EXTRACTION_DUNE, encoding="utf-8") as f:
@@ -1607,26 +1459,28 @@ def main():
         need_list = [raw_needs] if isinstance(raw_needs, str) else list(raw_needs)
         jname = job.get("name", gate)
 
+        want_env = {"NEEDS": "${{ toJSON(needs) }}"}
         if name == "ci.yml":
-            want_env = {"NEEDS": "${{ toJSON(needs) }}", "EVENT": "${{ github.event_name }}"}
-            report(
-                set(need_list) == want and job.get("if") == "always()"
-                and step.get("env") == want_env,
-                f"gate   {jname:14} needs {sorted(need_list)} (wanted {sorted(want)}), if {job.get('if')},"
-                f" env {step.get('env')}",
-            )
+            want_env["EVENT"] = "${{ github.event_name }}"
+        report(
+            set(need_list) == want and job.get("if") == "always()"
+            and step.get("env") == want_env,
+            f"gate   {jname:14} needs {sorted(need_list)} (wanted {sorted(want)}), if {job.get('if')},"
+            f" env {step.get('env')}",
+        )
 
-            def judge_ci(results, event):
-                needs = {j: {"result": r, "outputs": {}} for j, r in results.items()}
-                return subprocess.run(
-                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
-                    env=dict(os.environ, NEEDS=json.dumps(needs), EVENT=event),
-                    capture_output=True, text=True,
-                ).returncode
+        def judge(results, **extra_env):
+            needs = {j: {"result": r, "outputs": {}} for j, r in results.items()}
+            return subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                env=dict(os.environ, NEEDS=json.dumps(needs), **extra_env),
+                capture_output=True, text=True,
+            ).returncode
 
-            jobs = sorted(need_list)
+        jobs = sorted(need_list)
+        if name == "ci.yml":
             pr_pass = {j: ("success" if j in ("checks", "build") else "skipped") for j in jobs}
-            rc = judge_ci(pr_pass, "pull_request")
+            rc = judge(pr_pass, EVENT="pull_request")
             report(
                 rc == 0,
                 f"G1     {jname:14} pull_request checks+build succeeded{'':10} exit {rc}, wanted 0",
@@ -1637,41 +1491,25 @@ def main():
                         continue
                     case = dict(pr_pass)
                     case[other] = result
-                    rc = judge_ci(case, "pull_request")
+                    rc = judge(case, EVENT="pull_request")
                     report(
                         rc != 0,
                         f"G3     {jname:14} pull_request {other + ' ' + result:31} exit {rc}, wanted non-zero",
                     )
             for ev in ("push", "workflow_dispatch", "schedule"):
-                rc = judge_ci(dict.fromkeys(jobs, "success"), ev)
+                rc = judge(dict.fromkeys(jobs, "success"), EVENT=ev)
                 report(
                     rc != 0,
                     f"G3     {jname:14} {ev + ' all succeeded':44} exit {rc}, wanted non-zero",
                 )
                 if "build" in jobs:
                     case = {j: ("skipped" if j == "build" else "success") for j in jobs}
-                    rc = judge_ci(case, ev)
+                    rc = judge(case, EVENT=ev)
                     report(
                         rc != 0,
                         f"G3     {jname:14} {ev + ' build skipped':44} exit {rc}, wanted non-zero",
                     )
         else:
-            report(
-                set(need_list) == want and job.get("if") == "always()"
-                and step.get("env") == {"NEEDS": "${{ toJSON(needs) }}"},
-                f"gate   {jname:14} needs {sorted(need_list)} (wanted {sorted(want)}), if {job.get('if')},"
-                f" env {step.get('env')}",
-            )
-
-            def judge(results):
-                needs = {j: {"result": r, "outputs": {}} for j, r in results.items()}
-                return subprocess.run(
-                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
-                    env=dict(os.environ, NEEDS=json.dumps(needs)),
-                    capture_output=True, text=True,
-                ).returncode
-
-            jobs = sorted(need_list)
             rc = judge(dict.fromkeys(jobs, "success"))
             report(rc == 0, f"{jname:14} every job succeeded{'':24} exit {rc}, wanted 0")
             for other in jobs:
