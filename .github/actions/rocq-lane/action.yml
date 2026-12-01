@@ -4,10 +4,10 @@ description: >-
   through dune's cache, then runs the checks that follow the build.
 
 # One text of the lane for each workflow that builds the tree: ci.yml's `build`
-# on each pull request, dune-cache.yml, which saves main's dune cache, and
-# rocq-dev.yml, the daily build on Rocq's development version. So the key that
-# dune-cache.yml saves and the key that a pull request's lane restores first
-# come from one step and the same inputs, and cannot differ.
+# on each pull request and each push to main, and rocq-dev.yml, the daily build
+# on Rocq's development version. So the key that main's push run saves and the
+# key that a pull request's lane restores first come from one step and the same
+# inputs, and cannot differ.
 inputs:
   rocq:
     description: The tag of the rocq/rocq-prover image, such as 9.2, 9.3 or dev.
@@ -43,22 +43,24 @@ runs:
     # cache is emptied if a plugin or a package changed.
     #
     # Each lane has two kinds of key, and neither prefix is a prefix of the
-    # other. `-main-<tree>` holds main's entries: dune-cache.yml saves them on
-    # main after each push and once a day, and rocq-dev.yml its own lane's once
-    # a day. `-pr-<tree>` holds a pull request's own entries, which its run
-    # saves when the pull request comes from a branch of this repository; a
-    # fork's pull request saves nothing. GitHub scopes a cache to the ref that
-    # saved it, so a pull request's entries serve only its own later runs: they
-    # can hold whatever its own code wrote, and its author already controls
-    # its workflow. main's entries come from runs on main, which read main's
-    # scope alone.
+    # other. `-main-<tree>` holds main's entries: ci.yml's lanes save them on
+    # each push to main, and rocq-dev.yml its own lane's once a day.
+    # `-pr-<tree>` holds a pull request's own entries, which its run saves
+    # when the pull request comes from a branch of this repository; a fork's
+    # pull request saves nothing. GitHub scopes a cache to the ref that saved
+    # it, so a pull request's entries serve only its own later runs: they can
+    # hold whatever its own code wrote, and its author already controls its
+    # workflow. main's entries come from runs on main, which read main's scope
+    # alone.
     #
     # This step writes every key, and no other step names one. On a pull
     # request, restore one's key ends in the tree of HEAD^1: GitHub checks out
     # the pull request's merge commit, whose first parent is the base commit
     # (the caller's checkout fetches it with `fetch-depth: 2`). On every other
     # event it ends in the tree of HEAD. Restore two's key and the save's end
-    # in the tree of HEAD, the tree this run builds.
+    # in the tree of HEAD, the tree this run builds. So a pull request whose
+    # base is main's tip restores exactly the entry that main's push run of
+    # that tip saved.
     - name: The dune cache keys
       id: keys
       shell: bash
@@ -114,8 +116,8 @@ runs:
     # with the other's.
     #
     # Restore one's last restore key is the prefix of the keys that main saved
-    # before it had `-main-` entries. It serves until dune-cache.yml saves the
-    # lane's first `-main-` entry on main, which the prefix before it then finds
+    # before it had `-main-` entries. It serves until a push run on main saves
+    # the lane's first `-main-` entry, which the prefix before it then finds
     # first.
     - name: Restore the dune cache (the base branch's entries)
       id: restore-base

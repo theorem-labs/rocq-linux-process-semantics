@@ -10,9 +10,9 @@
 ; Each rule runs tools/extraction_smoke.sh for one check: the script
 ; copies the check's Extraction.v and test into a scratch directory,
 ; compiles the Extraction.v there against the built theory, builds the
-; test against the extracted model with ocamlfind, and runs it.  The push
-; job of ci.yml runs the same script, so a pull request's dune build and
-; the push path run one text.
+; test against the extracted model with ocamlfind, and runs it.  The
+; script runs by hand outside dune too, over a built theory, so a check
+; run by hand is the check that dune runs.
 ;
 ; The directory is its own, apart from tests/dune's (rocq.theory), which
 ; takes every .v beside it.  No .v lands here either: the script compiles

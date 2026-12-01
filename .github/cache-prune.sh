@@ -4,16 +4,15 @@
 #
 #   .github/cache-prune.sh PREFIX NEW
 #
-# The prune jobs of ci.yml, dune-cache.yml and rocq-dev.yml call it after
-# their saves: ci.yml's on a push to main, and on a pull request from a branch
-# of this repository, whose caches GitHub keeps on the ref
-# refs/pull/<n>/merge; dune-cache.yml's and rocq-dev.yml's on the branch they
-# ran on. A save that failed logs only a warning, so the script deletes
-# nothing when NEW is not there. Two runs on one ref can restore the same
-# cache, so the script deletes every older entry, not only the one this run
-# restored. Then each ref keeps one cache per prefix. Needs GH_TOKEN with
-# `actions: write`. A failure here never fails the job: the worst case is an
-# old cache that GitHub evicts.
+# The prune jobs of ci.yml and rocq-dev.yml call it after their saves:
+# ci.yml's on a push to main, and on a pull request from a branch of this
+# repository, whose caches GitHub keeps on the ref refs/pull/<n>/merge;
+# rocq-dev.yml's on the branch it ran on. A save that failed logs only a
+# warning, so the script deletes nothing when NEW is not there. Two runs on
+# one ref can restore the same cache, so the script deletes every older
+# entry, not only the one this run restored. Then each ref keeps one cache
+# per prefix. Needs GH_TOKEN with `actions: write`. A failure here never
+# fails the job: the worst case is an old cache that GitHub evicts.
 set -uo pipefail
 
 prefix=$1

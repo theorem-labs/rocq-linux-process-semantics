@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Regression tests for tools/gen_kernel_checks.py and tests/kernel/dune (row K0).
 
-The kernel checks of the example proofs run as dune rules on pull requests
-(tests/kernel/dune) and outside dune via `gen_kernel_checks.py --run` on pushes.
+The kernel checks of the example proofs run as dune rules (tests/kernel/dune)
+in each `dune build`, and outside dune through `gen_kernel_checks.py --run`, for
+example by hand after a build.
 Because nothing Requires a `.checked` or `.assumptions` stamp, a library missing
 from tests/kernel/dune, an extra stale rule, a missing example assumptions rule,
 or a command that diverges between the dune rules and `--run` would silently

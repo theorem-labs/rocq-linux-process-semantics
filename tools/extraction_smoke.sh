@@ -19,10 +19,10 @@
 # here stays). The script finds its sources from its own location, so it runs
 # from any directory.
 #
-# One text runs these checks on both paths: each of the two rules of
-# tests/extraction/dune runs this script for its check, so a pull request's
-# dune build runs it, and the push job of ci.yml, which builds nothing with
-# dune, runs it too. So the two paths cannot check different things.
+# One text runs these checks however they run: each of the two rules of
+# tests/extraction/dune runs this script for its check, and the script runs
+# by hand outside dune too, over the .vo files of a tree that dune built. So
+# a check run by hand is the check that dune runs.
 #
 # Each check copies its Extraction.v into its own directory and compiles it
 # there, because rocq writes the extracted .ml and .mli into its working

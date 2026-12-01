@@ -3,13 +3,12 @@
 .github/actions/rocq-lane/action.yml, and tests/extraction/dune, run as committed.
 
 Gate jobs:
-- review-tests.yml (`Review tests`): runs always, needs every job of its workflow, reads
-  their results, passes when every job succeeded and fails when any failed, was cancelled
-  or was skipped.
-- ci.yml (`CI`), rows G1 and G3: runs always, needs every job except `prune` and `cache`,
-  reads `NEEDS` and `EVENT`. G1: with `EVENT=pull_request`, `checks` and `build` succeeded
-  passes. G3: with `EVENT=pull_request`, each other result (failure, cancelled, skipped) of
-  each needed job fails; with `EVENT` in {push, workflow_dispatch, schedule}, the gate fails.
+- review-tests.yml (`Review tests`) and ci.yml (`CI`): each runs always, needs every job of
+  its workflow but those set aside (ci.yml's `prune`), reads their results, passes when every
+  job it needs succeeded and fails when any failed, was cancelled or was skipped. The gate of
+  ci.yml reads no event, so a push to main and a pull request are judged alike; its cases
+  carry labels: G1, every needed job succeeded, passes; G3, each failure, cancellation or
+  skip of each needed job, fails.
 
 Shard runner of review-tests.yml:
 The job of test_review.py runs in 2 shards, each its tests in parallel processes
@@ -21,28 +20,31 @@ still run.
 
 Caching, scheduling and extraction rows (C0 to C4, C6):
 - C0 (R1 inventory): reads every workflow under .github/workflows/ and
-  .github/actions/rocq-lane/action.yml, lists every job that compiles Rocq, and checks that
-  every listed job other than opam-install.yml's restores a dune cache whose key ends in a
-  git tree from `git rev-parse`.
+  .github/actions/rocq-lane/action.yml, lists every job that compiles Rocq, checks that the
+  list is ci.yml `build`, rocq-dev.yml's job and opam-install.yml's job (named apart), and
+  that every listed job other than opam-install.yml's restores a dune cache whose key ends in
+  a git tree from `git rev-parse`.
 - C1 (R1 saves): evaluates each workflow's `on:`, job `if:`, caller `save:` input, and
   composite save `if:` across push (main and other branch), pull_request (this repo and
   fork), workflow_dispatch (person, bot, and person re-run of bot), and schedule. Checks
-  that ci.yml `build` saves only `-pr-` on a pull request from this repo, dune-cache.yml
-  saves only `-main-` on schedule and bot-only workflow_dispatch, rocq-dev.yml saves only
-  on schedule, nothing saves on a fork's pull request, and no unknown job saves a cache.
+  that ci.yml `build` saves `-main-` on a push to main and only then, and `-pr-` on a pull
+  request from this repo and only then; rocq-dev.yml saves only on schedule; nothing saves
+  on a fork's pull request; and no unknown job saves a cache.
 - C2 (R1 keys): runs the composite action's `keys` step in a two-commit scratch git repo
-  for each caller matrix pair and save/event combination; checks that only the `keys` step
-  holds literal `dune-` keys, that restore-base/restore-pr/save keys, prefixes and paths
-  match the contract, that ci.yml `build` and dune-cache.yml agree on their matrices and
-  base prefixes, and that `build` checks out with `fetch-depth: 2`.
+  for each pair of ci.yml `build`'s matrix and each save/event combination; checks that
+  only the `keys` step holds literal `dune-` keys, and that restore-base/restore-pr/save
+  keys, prefixes and paths match the contract. Then, from the files as committed, for each
+  pair of that matrix: `build`'s save key on a push of the repo's first commit A equals its
+  first restore's key on a pull request whose merge commit, the second, has A as HEAD^1.
+  Last, that `build` checks out with `fetch-depth: 2`.
 - C3 (R3 and R4 triggers and opam-install): checks ci.yml has no workflow_dispatch, dev
   lane or opam install job; rocq-dev.yml and opam-install.yml trigger only on one schedule;
-  dune-cache.yml triggers only on workflow_dispatch and one schedule; no workflow depends on
-  any of the three; and opam-install.yml matches the contract (OCaml 5.3, opam pin add,
-  `Use the installed packages` verbatim from 42659b1, `DUNE_CACHE: disabled`, no cache).
-- C4 (prune): checks each prune job holds `actions: write`, checks out no pull-request
-  file, and runs its prune script against a stand-in `gh` and `.github/cache-prune.sh` to
-  confirm the exact prefixes passed for keys ending in the tested tree.
+  no workflow depends on either; and opam-install.yml matches the contract (OCaml 5.3, opam
+  pin add, `Use the installed packages` verbatim from 42659b1, `DUNE_CACHE: disabled`, no
+  cache).
+- C4 (prune): checks that the prune jobs of ci.yml and rocq-dev.yml each hold
+  `actions: write`, check out no pull-request file, and, run against a stand-in `gh` and
+  `.github/cache-prune.sh`, pass the exact prefixes for keys ending in the tested tree.
 - C6 (extraction checks): parses tests/extraction/dune and checks that both
   `checked_input_smoke.passed` and `checked_isa_smoke.passed` run
   `tools/extraction_smoke.sh` with `--theories %{project_root}/theories` and their check
@@ -118,12 +120,10 @@ REPO = "theorem-labs/rocq-linux-process-semantics"
 FORK = "alice/rocq-linux-process-semantics"
 BOT = "github-actions[bot]"
 COMPOSITE_USES = "./.github/actions/rocq-lane"
-# The (rocq, dune) lanes that ci.yml's `build` and dune-cache.yml each list in their matrix, which C2 holds equal.
-LANE_PAIRS = [("9.2", "3.23.1"), ("9.3", "3.24.2")]
 
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
-    r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?|rocq-remote\s+build)\b"
+    r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?)\b"
 )
 COMPILE_USES_PREFIXES = (
     "rocq-prover/docker-opam-action",
@@ -450,33 +450,34 @@ def matrix_rocq_dune(job):
     return pairs
 
 
-def make_scratch_repo():
-    """Create a two-commit scratch git repo and return (tmpdir, head1_tree, head_tree)."""
-    tmp = tempfile.mkdtemp(prefix="test-ci-git-")
-    git_env = {
+def _git(cwd, *args):
+    """Run git in CWD with none of this machine's git configuration; return its stdout."""
+    env = {
         "PATH": os.environ.get("PATH", ""),
-        "HOME": tmp,
+        "HOME": cwd,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
     }
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd, env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()
 
-    def git(*args):
-        return subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-            cwd=tmp, env=git_env, capture_output=True, text=True, check=True,
-        ).stdout.strip()
 
-    git("init", "-q", "-b", "main")
+def make_scratch_repo():
+    """Create a two-commit scratch git repo and return (tmpdir, head1_tree, head_tree)."""
+    tmp = tempfile.mkdtemp(prefix="test-ci-git-")
+    _git(tmp, "init", "-q", "-b", "main")
     with open(os.path.join(tmp, "a.txt"), "w", encoding="utf-8") as f:
         f.write("commit 1\n")
-    git("add", "a.txt")
-    git("commit", "-q", "-m", "first")
-    t1 = git("rev-parse", "HEAD^{tree}")
+    _git(tmp, "add", "a.txt")
+    _git(tmp, "commit", "-q", "-m", "first")
+    t1 = _git(tmp, "rev-parse", "HEAD^{tree}")
     with open(os.path.join(tmp, "b.txt"), "w", encoding="utf-8") as f:
         f.write("commit 2\n")
-    git("add", "b.txt")
-    git("commit", "-q", "-m", "second")
-    t2 = git("rev-parse", "HEAD^{tree}")
+    _git(tmp, "add", "b.txt")
+    _git(tmp, "commit", "-q", "-m", "second")
+    t2 = _git(tmp, "rev-parse", "HEAD^{tree}")
     assert t1 != t2 and len(t1) == 40 and len(t2) == 40
     return tmp, t1, t2
 
@@ -628,14 +629,16 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir):
                 if local_act is None:
                     raise FileNotFoundError(f"missing composite action for {uses}")
                 # The composite sees its inputs, not the job's matrix: the defaults of its action.yml, then the
-                # caller's `with:`.
+                # caller's `with:`. An input is a string: GitHub writes a boolean as true or false, a null as empty.
                 act_ctx = _lane_ctx(event_ctx)
                 for iname, idef in (local_act.get("inputs") or {}).items():
                     has_default = isinstance(idef, dict) and "default" in idef
                     act_ctx[f"inputs.{iname}"] = str(idef["default"]) if has_default else ""
                 for iname, ival in (st.get("with") or {}).items():
                     ev = eval_value(ival, ctx)
-                    act_ctx[f"inputs.{iname}"] = "" if ev is None else str(ev)
+                    act_ctx[f"inputs.{iname}"] = (
+                        str(ev).lower() if isinstance(ev, bool) else "" if ev is None else str(ev)
+                    )
                 walk((local_act.get("runs") or {}).get("steps") or [], act_ctx, restores, saves)
 
     results = []
@@ -661,10 +664,7 @@ def check_c0(report, workflows, action, repo_dir, trees):
                 found.append((fname, jid, job))
 
     found_names = [f"{fn}:{jid}" for fn, jid, _ in found]
-    expected_desc = (
-        "ci.yml:build, dune-cache.yml:<job>, rocq-dev.yml:<job>, "
-        "opam-install.yml:<job> (no dune cache)"
-    )
+    expected_desc = "ci.yml:build, rocq-dev.yml:<job>, opam-install.yml:<job> (no dune cache)"
 
     bad = []
     opam_named = []
@@ -698,7 +698,7 @@ def check_c0(report, workflows, action, repo_dir, trees):
 
     list_ok = True
     list_note = ""
-    expected_wfs = {"ci.yml", "dune-cache.yml", "rocq-dev.yml", "opam-install.yml"}
+    expected_wfs = {"ci.yml", "rocq-dev.yml", "opam-install.yml"}
     found_wfs = {fn for fn, _, _ in found}
     ci_jobs = [jid for fn, jid, _ in found if fn == "ci.yml"]
     if found_wfs != expected_wfs or ci_jobs != ["build"]:
@@ -718,12 +718,6 @@ def check_c1(report, workflows, action, repo_dir, trees):
     """C1: which jobs save a dune cache on each event, and under which prefix."""
     # Expected saves per (workflow, job_id) across C1_EVENTS: event_name -> required prefix suffix ("-pr-" or "-main-").
     # Unknown jobs with save steps are reported as FAIL.
-    dune_cache_jobs = []
-    if "dune-cache.yml" in workflows:
-        dune_cache_jobs = [
-            jid for jid, job in (workflows["dune-cache.yml"].get("jobs") or {}).items()
-            if isinstance(job, dict) and _job_may_save(job, action)
-        ]
     rocq_dev_jobs = []
     if "rocq-dev.yml" in workflows:
         rocq_dev_jobs = [
@@ -732,13 +726,8 @@ def check_c1(report, workflows, action, repo_dir, trees):
         ]
 
     expected = {
-        ("ci.yml", "build"): {"pr-repo": "-pr-"},
+        ("ci.yml", "build"): {"push-main": "-main-", "pr-repo": "-pr-"},
     }
-    for jid in (dune_cache_jobs or ["<missing>"]):
-        expected[("dune-cache.yml", jid)] = {
-            "schedule": "-main-",
-            "dispatch-bot": "-main-",
-        }
     for jid in (rocq_dev_jobs or ["<missing>"]):
         expected[("rocq-dev.yml", jid)] = {
             "schedule": "-main-",
@@ -830,7 +819,8 @@ def check_c1(report, workflows, action, repo_dir, trees):
 
 
 def check_c2(report, workflows, action, repo_dir, t1, t2):
-    """C2: composite action keys, prefixes, paths, matrix equality, and fetch-depth: 2."""
+    """C2: composite action keys, prefixes and paths, main's push save equal to a pull request's first restore, and
+    fetch-depth: 2."""
     if action is None:
         report(False, f"C2     composite action missing: {ACTION_PATH}")
         return
@@ -884,22 +874,14 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
         report(False, f"C2     composite missing required step ids: {missing}")
         return
 
-    # Gather (rocq, dune) pairs from ci.yml `build` and dune-cache.yml.
+    # The (rocq, dune) pairs of ci.yml `build`'s matrix.
     ci_wf = workflows.get("ci.yml")
-    dc_wf = workflows.get("dune-cache.yml")
     ci_build = ((ci_wf or {}).get("jobs") or {}).get("build")
     ci_pairs = matrix_rocq_dune(ci_build) if ci_build else []
-    dc_jobs = [
-        job for job in ((dc_wf or {}).get("jobs") or {}).values()
-        if isinstance(job, dict) and _job_may_save(job, action)
-    ]
-    dc_pairs = matrix_rocq_dune(dc_jobs[0]) if dc_jobs else []
 
-    test_pairs = list(dict.fromkeys(ci_pairs + dc_pairs)) or LANE_PAIRS
-
-    # 2. Run `keys` step for each (rocq, dune), event in (pull_request, workflow_dispatch, schedule), save in (base, pr, none).
-    for rocq, dune in test_pairs:
-        for ev_name, want_restore_tree in (("pull_request", t1), ("workflow_dispatch", t2), ("schedule", t2)):
+    # 2. Run `keys` step for each (rocq, dune), event in (pull_request, push, schedule), save in (base, pr, none).
+    for rocq, dune in ci_pairs:
+        for ev_name, want_restore_tree in (("pull_request", t1), ("push", t2), ("schedule", t2)):
             for save_mode in ("base", "pr", "none"):
                 ctx = {
                     "inputs.rocq": rocq,
@@ -986,40 +968,40 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 except Exception as exc:
                     report(False, f"C2     keys rocq={rocq} dune={dune} ev={ev_name:12} save={save_mode:4} error: {exc}")
 
-    # 3. Matrix equality between ci.yml `build` and dune-cache.yml, and identical base prefixes
-    #    evaluated end-to-end through both workflows' actual composite calls.
-    report(
-        bool(ci_pairs) and bool(dc_pairs) and sorted(ci_pairs) == sorted(dc_pairs) == LANE_PAIRS,
-        f"C2     matrices equal: ci.yml build={ci_pairs}, dune-cache.yml={dc_pairs} (wanted {LANE_PAIRS})",
-    )
-
-    if ci_build and dc_jobs:
+    # 3. main's push run saves the key that a pull request's first restore names, each as ci.yml's `build` and the
+    #    composite compute it. The scratch repository's first commit is A and its second B: the push of A is evaluated
+    #    in a checkout of A, and the pull request's merge commit is B, whose HEAD^1 is A.
+    if not ci_pairs:
+        report(False, "C2     main's key: ci.yml build lists no (rocq, dune) lane")
+    else:
+        push_tmp = tempfile.mkdtemp(prefix="test-ci-push-")
+        push_dir = os.path.join(push_tmp, "a")
         try:
-            pr_ctx = dict(C1_EVENTS)["pr-repo"]
-            sched_ctx = dict(C1_EVENTS)["schedule"]
-            ci_lanes = evaluate_job_caches(ci_build, action, pr_ctx, repo_dir)
-            dc_lanes = evaluate_job_caches(dc_jobs[0], action, sched_ctx, repo_dir)
-            ci_base = {}
-            for lane in ci_lanes:
-                pair = (str(lane["matrix"].get("rocq", "")), str(lane["matrix"].get("dune", "")))
-                rb = next((r for r in lane["restores"] if r["id"] == "restore-base"), None)
-                ci_base[pair] = rb["restore_keys"][0] if (rb and rb["restore_keys"]) else None
-            dc_base = {}
-            for lane in dc_lanes:
-                pair = (str(lane["matrix"].get("rocq", "")), str(lane["matrix"].get("dune", "")))
-                sv = lane["saves"][0] if lane["saves"] else None
-                dc_base[pair] = sv["key"][:-len(t2)] if (sv and sv["key"].endswith(t2)) else (sv["key"] if sv else None)
-            for pair in sorted(set(ci_base) | set(dc_base)):
-                cb = ci_base.get(pair)
-                db = dc_base.get(pair)
+            _git(repo_dir, "worktree", "add", "-q", "--detach", push_dir, "HEAD^1")
+            push_lanes = evaluate_job_caches(ci_build, action, dict(C1_EVENTS)["push-main"], push_dir)
+            pr_lanes = evaluate_job_caches(ci_build, action, dict(C1_EVENTS)["pr-repo"], repo_dir)
+
+            def by_pair(lanes):
+                return {(str(lane["matrix"].get("rocq", "")), str(lane["matrix"].get("dune", ""))): lane
+                        for lane in lanes}
+
+            push_by, pr_by = by_pair(push_lanes), by_pair(pr_lanes)
+            for rocq, dune in ci_pairs:
+                saves = (push_by.get((rocq, dune)) or {}).get("saves") or []
+                restores = (pr_by.get((rocq, dune)) or {}).get("restores") or []
+                push_key = saves[0]["key"] if saves else None
+                first = restores[0] if restores else None
+                pr_key = first["key"] if first else None
                 report(
-                    bool(cb) and cb == db,
-                    f"C2     base prefix {pair}: ci.yml restore-base={cb!r}, dune-cache.yml save={db!r}",
+                    bool(push_key) and push_key == pr_key and push_key.endswith(t1),
+                    f"C2     main's key rocq={rocq} dune={dune}: a push of A saves {push_key!r}, a pull request"
+                    f" with HEAD^1 A restores first ({first and first['id']}) {pr_key!r}",
                 )
         except Exception as exc:
-            report(False, f"C2     base prefix comparison error: {exc}")
-    else:
-        report(False, f"C2     base prefix comparison: missing ci.yml:build ({ci_build is not None}) or dune-cache.yml job ({bool(dc_jobs)})")
+            report(False, f"C2     main's key error: {exc}")
+        finally:
+            shutil.rmtree(push_tmp)
+            _git(repo_dir, "worktree", "prune")
 
     # 4. ci.yml `build` checkout sets fetch-depth: 2.
     fetch_depth = None
@@ -1078,7 +1060,7 @@ def check_c3(report, workflows):
         report(not dev_hits, f"C3     ci.yml has no dev job or matrix entry (found: {dev_hits})")
         report(not opam_hits, f"C3     ci.yml has no opam install job (found: {opam_hits})")
 
-    # Trigger checks for rocq-dev.yml, opam-install.yml, and dune-cache.yml.
+    # Trigger checks for rocq-dev.yml and opam-install.yml.
     for fname in ("rocq-dev.yml", "opam-install.yml"):
         wf = workflows.get(fname)
         if wf is None:
@@ -1095,25 +1077,8 @@ def check_c3(report, workflows):
         )
         report(ok, f"C3     {fname} on: is exactly one schedule (got {on!r})")
 
-    dc = workflows.get("dune-cache.yml")
-    if dc is None:
-        report(False, "C3     dune-cache.yml is missing")
-    else:
-        on = normalize_on(dc)
-        sched = on.get("schedule")
-        wd = on.get("workflow_dispatch")
-        ok = (
-            set(on) == {"workflow_dispatch", "schedule"}
-            and not (isinstance(wd, dict) and wd.get("inputs"))
-            and isinstance(sched, list)
-            and len(sched) == 1
-            and isinstance(sched[0], dict)
-            and bool(sched[0].get("cron"))
-        )
-        report(ok, f"C3     dune-cache.yml on: is workflow_dispatch (no inputs) and one schedule (got {on!r})")
-
-    # No workflow's `needs` or `workflow_run.workflows` names any of the three.
-    isolated_files = ("rocq-dev.yml", "opam-install.yml", "dune-cache.yml")
+    # No workflow's `needs` or `workflow_run.workflows` names either of the two.
+    isolated_files = ("rocq-dev.yml", "opam-install.yml")
     forbidden_refs = set(isolated_files) | {f".github/workflows/{f}" for f in isolated_files}
     for f in isolated_files:
         wf = workflows.get(f)
@@ -1138,7 +1103,7 @@ def check_c3(report, workflows):
             juses = str(job.get("uses") or "")
             if any(f in juses for f in isolated_files):
                 bad_refs.append(f"{fname}:{jid} uses {juses!r}")
-    report(not bad_refs, f"C3     no workflow needs or workflow_run names the three (found: {bad_refs})")
+    report(not bad_refs, f"C3     no workflow needs or workflow_run names the two (found: {bad_refs})")
 
     # opam-install.yml job contract.
     opam_wf = workflows.get("opam-install.yml")
@@ -1268,18 +1233,20 @@ def _run_prune_step(script, fixture_keys, tree):
 
 
 def check_c4(report, workflows):
-    """C4: every prune job holds actions: write, checks out no PR file, and passes exact prefixes."""
+    """C4: the prune jobs of ci.yml and rocq-dev.yml hold actions: write, check out no PR file, and pass exact
+    prefixes."""
     tree = "1234567890abcdef" * 2 + "12345678"
     other_tree = "fedcba0987654321" * 2 + "87654321"
-    four_prefixes = [
+    # One key of each kind a ref can hold: main's, a pull request's, and the form main saved before it had `-main-`
+    # entries, which no run saves any more.
+    prefixes = [
         "dune-v2-build-Linux-rocq9.2-dune3.23.1-main-",
         "dune-v2-build-Linux-rocq9.2-dune3.23.1-pr-",
-        "dune-v2-push-rocq9.2-dune3.23.1-",
         "dune-build-Linux-rocq9.2-dune3.23.1-",
     ]
-    ci_fixture = [p + tree for p in four_prefixes] + [four_prefixes[0] + other_tree]
+    ci_fixture = [p + tree for p in prefixes] + [prefixes[0] + other_tree]
 
-    targets = ["ci.yml", "dune-cache.yml", "rocq-dev.yml"]
+    targets = ["ci.yml", "rocq-dev.yml"]
     for fname in targets:
         wf = workflows.get(fname)
         if wf is None:
@@ -1306,7 +1273,7 @@ def check_c4(report, workflows):
             # Build fixture and expected prefixes for this workflow's prune job.
             if fname == "ci.yml":
                 fixture = ci_fixture
-                want_prefixes = sorted(four_prefixes)
+                want_prefixes = sorted(prefixes)
             else:
                 lane_pairs = []
                 for oj in (wf.get("jobs") or {}).values():
@@ -1316,7 +1283,7 @@ def check_c4(report, workflows):
                     f"dune-v2-build-Linux-rocq{r}-dune{d}-main-"
                     for r, d in dict.fromkeys(lane_pairs)
                 ]
-                all_prefixes = list(dict.fromkeys(four_prefixes + lane_main))
+                all_prefixes = list(dict.fromkeys(prefixes + lane_main))
                 fixture = [p + tree for p in all_prefixes] + [all_prefixes[0] + other_tree]
                 want_prefixes = sorted(lane_main)
 
@@ -1326,8 +1293,8 @@ def check_c4(report, workflows):
                     calls.extend(_run_prune_step(st["run"], fixture, tree))
                 got_prefixes = sorted(p for p, _ in calls)
                 args_ok = all(k == p + tree for p, k in calls)
-                # For dune-cache.yml / rocq-dev.yml, every pruned prefix must be a `-main-` prefix
-                # covering all of this workflow's lanes (and no `-pr-`, `-push-`, or legacy prefix).
+                # For rocq-dev.yml, every pruned prefix must be a `-main-` prefix covering all of this workflow's
+                # lanes (and no `-pr-` or legacy prefix).
                 if fname == "ci.yml":
                     pref_ok = got_prefixes == want_prefixes
                 else:
@@ -1428,8 +1395,8 @@ def check_c6(report):
 
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
-    # `prune` and `cache` run outside the gate: prune deletes old caches, cache dispatches dune-cache.yml.
-    "ci.yml": (load("ci.yml"), "ci", {"prune", "cache"}),
+    # `prune` runs outside the gate: it deletes old caches and checks nothing.
+    "ci.yml": (load("ci.yml"), "ci", {"prune"}),
     "review-tests.yml": (load("review-tests.yml"), "gate", set()),
 }
 
@@ -1442,7 +1409,8 @@ def main():
         failures += not ok
         print(("ok   " if ok else "FAIL ") + line)
 
-    # Gate checks: ci.yml (static + G1 + G3) and review-tests.yml (generic gate cases).
+    # Gate checks: each gate needs every job of its workflow but those set aside, and passes only when every job it
+    # needs succeeded. ci.yml's cases keep their labels: G1 the case that passes, G3 each case that fails.
     for name, (wf, gate, aside) in WORKFLOWS.items():
         jobs_map = wf.get("jobs") or {}
         if gate not in jobs_map:
@@ -1459,63 +1427,29 @@ def main():
         need_list = [raw_needs] if isinstance(raw_needs, str) else list(raw_needs)
         jname = job.get("name", gate)
 
-        want_env = {"NEEDS": "${{ toJSON(needs) }}"}
-        if name == "ci.yml":
-            want_env["EVENT"] = "${{ github.event_name }}"
         report(
             set(need_list) == want and job.get("if") == "always()"
-            and step.get("env") == want_env,
+            and step.get("env") == {"NEEDS": "${{ toJSON(needs) }}"},
             f"gate   {jname:14} needs {sorted(need_list)} (wanted {sorted(want)}), if {job.get('if')},"
             f" env {step.get('env')}",
         )
 
-        def judge(results, **extra_env):
+        def judge(results):
             needs = {j: {"result": r, "outputs": {}} for j, r in results.items()}
             return subprocess.run(
                 ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
-                env=dict(os.environ, NEEDS=json.dumps(needs), **extra_env),
+                env=dict(os.environ, NEEDS=json.dumps(needs)),
                 capture_output=True, text=True,
             ).returncode
 
+        g1, g3 = ("G1     ", "G3     ") if name == "ci.yml" else ("", "")
         jobs = sorted(need_list)
-        if name == "ci.yml":
-            pr_pass = {j: ("success" if j in ("checks", "build") else "skipped") for j in jobs}
-            rc = judge(pr_pass, EVENT="pull_request")
-            report(
-                rc == 0,
-                f"G1     {jname:14} pull_request checks+build succeeded{'':10} exit {rc}, wanted 0",
-            )
-            for other in jobs:
-                for result in ("failure", "cancelled", "skipped"):
-                    if other not in ("checks", "build") and result == "skipped":
-                        continue
-                    case = dict(pr_pass)
-                    case[other] = result
-                    rc = judge(case, EVENT="pull_request")
-                    report(
-                        rc != 0,
-                        f"G3     {jname:14} pull_request {other + ' ' + result:31} exit {rc}, wanted non-zero",
-                    )
-            for ev in ("push", "workflow_dispatch", "schedule"):
-                rc = judge(dict.fromkeys(jobs, "success"), EVENT=ev)
-                report(
-                    rc != 0,
-                    f"G3     {jname:14} {ev + ' all succeeded':44} exit {rc}, wanted non-zero",
-                )
-                if "build" in jobs:
-                    case = {j: ("skipped" if j == "build" else "success") for j in jobs}
-                    rc = judge(case, EVENT=ev)
-                    report(
-                        rc != 0,
-                        f"G3     {jname:14} {ev + ' build skipped':44} exit {rc}, wanted non-zero",
-                    )
-        else:
-            rc = judge(dict.fromkeys(jobs, "success"))
-            report(rc == 0, f"{jname:14} every job succeeded{'':24} exit {rc}, wanted 0")
-            for other in jobs:
-                for result in ("failure", "cancelled", "skipped"):
-                    rc = judge({j: result if j == other else "success" for j in jobs})
-                    report(rc != 0, f"{jname:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
+        rc = judge(dict.fromkeys(jobs, "success"))
+        report(rc == 0, f"{g1}{jname:14} every job succeeded{'':24} exit {rc}, wanted 0")
+        for other in jobs:
+            for result in ("failure", "cancelled", "skipped"):
+                rc = judge({j: result if j == other else "success" for j in jobs})
+                report(rc != 0, f"{g3}{jname:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
     # The step of the job of test_review.py, run from the root of the checkout, as GitHub runs it, with SAMPLE in the
     # place of test_review.py, once in each shard of the job's matrix with the env of the step for that shard.
     review = WORKFLOWS["review-tests.yml"][0]["jobs"]["review-workflow-review"]
