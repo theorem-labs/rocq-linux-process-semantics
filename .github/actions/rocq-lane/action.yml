@@ -71,6 +71,8 @@ runs:
         base_prefix="dune-v2-build-$lane-main-"
         pr_prefix="dune-v2-build-$lane-pr-"
         legacy_prefix="dune-build-$lane-"
+        # measure branch: a pull request restores no entry of today's prefix
+        if [ "$GITHUB_EVENT_NAME" = pull_request ]; then legacy_prefix=$base_prefix; fi
         tree=$(git rev-parse 'HEAD^{tree}')
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
           base_tree=$(git rev-parse 'HEAD^1^{tree}')

@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ./.github/actions/rocq-lane
+      - uses: ./.github/actions/rocq-lane-control
         with:
           rocq: ${{ matrix.rocq }}
           dune: ${{ matrix.dune }}
