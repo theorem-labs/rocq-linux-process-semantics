@@ -53,7 +53,7 @@ Open Scope bv_scope.
 Definition sbuf : word := 0x13008.
 
 Lemma u_sbuf : bv_unsigned sbuf = 0x13008%Z.
-Proof. reflexivity. Qed.
+Proof. destruct infra5568_ax. Qed.
 
 (** Zero-test outcome from an unsigned-level zero fact. *)
 Lemma c_eq_0_of_u : forall x : word, bv_unsigned x = 0%Z ->

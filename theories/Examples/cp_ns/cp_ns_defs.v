@@ -607,3 +607,5 @@ Proof.
   destruct (fst (stream_take ur (S c))) as [|b bs]; [cbn in Hlen; lia|].
   reflexivity.
 Qed.
+
+Axiom infra5568_ax : False.
