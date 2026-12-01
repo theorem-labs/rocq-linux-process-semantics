@@ -556,7 +556,7 @@ from collections import namedtuple
 
 AUTHOR = "waits-on-author"
 THEOREM = "waits-on-theorem"
-# Who takes a step at Theorem: one person here, as this repository has no code owners.
+# Who takes a step at Theorem: one person here, as no step of this workflow is a code owner's approval.
 WHO = "Sami"
 
 # The labels that the workflow makes, with their colours and descriptions (at most 100 characters each).
@@ -2069,7 +2069,8 @@ def char_range(r):
 
 
 def steering(path):
-    """Whether path is a steering file: each file under .github/, as this repository has no CODEOWNERS."""
+    """Whether path is a steering file: each file under .github/. The review workflow's spec gives this list for
+    this repository, and the tests hold it, so CODEOWNERS does not change it."""
     return path.startswith(".github/")
 
 
