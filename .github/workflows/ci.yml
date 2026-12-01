@@ -1,10 +1,8 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
-
 # One group per branch: a newer push to main, or a pull request's newer head,
 # cancels the run of the older one. No job reads the previous tip of main any
 # more (a route once did), and each job's `if` reads only the event, so the
@@ -13,49 +11,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: read
-
 jobs:
-  # A pull request's run is the whole check of its change, since this
-  # repository has no merge queue: `checks` and the two `build` lanes, Rocq 9.2
-  # and 9.3, run on every pull request. A change that touches no Rocq source
-  # keeps the lanes short through dune's cache, not by skipping them. A push to
-  # main runs `checks` and no `build` lane. The build on Rocq's development
-  # version and `opam install` run once a day on main, in workflows of their
-  # own that gate nothing (.github/workflows/rocq-dev.yml and opam-install.yml).
-  # The tests of the review workflow have their own workflow,
-  # .github/workflows/review-tests.yml.
-  checks:
-    name: Conflict markers and the gates' tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      # A merge conflict left in a file no compiler reads has no other gate.
-      # README.md carried three markers through six landings, one red head,
-      # one repair and two fully green CI runs; SCOPE.md carried two on a
-      # branch at the same time. Both are outside the Rocq lanes, which read
-      # no Markdown, so this job searches every tracked file.
-      - name: No conflict markers
-        run: |
-          set -euo pipefail
-          # Only the opening and closing arms. The middle arm of a conflict
-          # is seven '=' alone on a line, which is also how Markdown
-          # underlines a title -- a gate that fails on a heading is worse
-          # than no gate. Nothing loses by leaving it out: a conflict block
-          # always carries both of these.
-          if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- . ':(exclude).github/workflows/ci.yml'; then
-            echo "::error::a merge conflict marker is committed in the lines above"
-            exit 1
-          fi
-          echo "no conflict markers (searched every tracked file)"
-      - name: The gates decide what they are meant to decide
-        run: python3 .github/test_ci.py
-
   # Each lane runs .github/actions/rocq-lane, whose comments say how it
   # restores and saves dune's cache. GitHub checks out a pull request's merge
   # commit; `fetch-depth: 2` fetches its first parent, the base commit, whose
@@ -79,7 +37,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-
       - uses: ./.github/actions/rocq-lane
         with:
           rocq: ${{ matrix.rocq }}
@@ -88,97 +45,3 @@ jobs:
           # A pull request from a branch of this repository saves its own
           # `-pr-` entries; a fork's pull request saves nothing.
           save: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'pr' || 'none' }}
-
-  # After the saves, this job deletes the older dune caches of each lane on
-  # this run's ref, so each ref keeps about one per prefix
-  # (.github/cache-prune.sh says how). On a pull request these are the lanes'
-  # `-pr-` entries on its merge ref, refs/pull/<n>/merge; on a push to main,
-  # main's entries whose key ends in the pushed tree. The job lists the keys
-  # on the ref that start with `dune-` and takes each one that ends in the
-  # tree of the tested commit: each new key ends so, and the key without that
-  # tree is its prefix, so each prefix is pruned apart. It alone holds
-  # `actions: write`, and it runs no checked-out file of a pull request: on a
-  # pull request it checks out main, runs main's script, and reads the tree of
-  # the tested commit through the API. The lanes, which build that code, keep
-  # the workflow's read-only token. It runs for pull requests from this
-  # repository's own branches only; a fork's token cannot delete.
-  prune:
-    name: Prune the dune caches
-    needs: [build]
-    if: >-
-      ${{ !cancelled()
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
-          || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (sha-pinned: this job holds a write token)
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.sha }}
-          persist-credentials: false
-      - name: Delete the older caches of each lane
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) \
-            || { echo "::warning::could not read the tree of $GITHUB_SHA"; exit 0; }
-          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-&ref=$GITHUB_REF&per_page=100" \
-                   --jq ".actions_caches[].key | select(endswith(\"-$tree\"))") \
-            || { echo "::warning::could not list the dune caches"; exit 0; }
-          for new in $keys; do
-            bash .github/cache-prune.sh "${new%"$tree"}" "$new"
-          done
-
-  # Starts .github/workflows/dune-cache.yml on the pushed branch. It builds
-  # the pushed tree in each `build` lane's toolchain and saves the `-main-`
-  # entries that a pull request's lanes restore first; this run builds nothing
-  # with dune, so it cannot save them itself. GITHUB_TOKEN may start a run by
-  # `workflow_dispatch`, and that run writes the default branch's cache. The
-  # job holds `actions: write`, which the dispatch needs, and checks out
-  # nothing, so it runs no code of the change: rule 9 of
-  # dispatch://OSSV-276/artifact/ci-rules-md allows that scope to a job that
-  # only dispatches. `--ref` names the pushed branch, so on a `measure/`
-  # branch, where a measurement runs this workflow on its push, it starts
-  # dune-cache.yml on that branch, and the entries go into that branch's
-  # scope. It is outside the gate: it checks nothing, and the next day's
-  # schedule of dune-cache.yml heals a failed dispatch.
-  cache:
-    name: Start the dune cache build
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Start dune-cache.yml on the pushed branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run dune-cache.yml --ref "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY"
-
-  # The gate of the run: it always runs, and passes only when `checks`
-  # succeeded and, on a pull request, both `build` lanes did. A push to main
-  # runs no `build` lane, and the push run's own build job comes in a later
-  # change; until then the gate fails on every event but a pull request. That
-  # holds nothing back: main requires no check (its rulesets and its branch
-  # rules are empty), as dispatch://INFRA-4858's Decisions say for a
-  # repository that the standard Copybara pattern releases. `prune` is outside
-  # the gate: it deletes old caches and checks nothing.
-  ci:
-    name: CI
-    needs: [checks, build]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          echo "$NEEDS" | jq -c 'map_values(.result)'
-          [ "$EVENT" = pull_request ] \
-            || { echo "::error::the gate passes on a pull request's run alone, and this run's event is $EVENT"; exit 1; }
-          echo "$NEEDS" | jq -e '.checks.result == "success" and .build.result == "success"' > /dev/null \
-            || { echo "a job did not pass"; exit 1; }

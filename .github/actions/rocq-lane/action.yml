@@ -68,9 +68,9 @@ runs:
         SAVE: ${{ inputs.save }}
       run: |
         lane="$RUNNER_OS-rocq$ROCQ-dune$DUNE"
-        base_prefix="dune-v2-build-$lane-main-"
-        pr_prefix="dune-v2-build-$lane-pr-"
-        legacy_prefix="dune-build-$lane-"
+        base_prefix="dune-v2-cold-$lane-main-"
+        pr_prefix="dune-v2-cold-$lane-pr-"
+        legacy_prefix="dune-v2-cold-$lane-legacy-"
         tree=$(git rev-parse 'HEAD^{tree}')
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
           base_tree=$(git rev-parse 'HEAD^1^{tree}')
