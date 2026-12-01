@@ -9,8 +9,8 @@ or a command that diverges between the dune rules and `--run` would silently
 weaken the check.
 
 Cases (row K0):
-- Presence of tools/gen_kernel_checks.py and tests/kernel/dune (clean FAIL when
-  absent, before T3 creates them).
+- Presence of tools/gen_kernel_checks.py and tests/kernel/dune (a FAIL, not a
+  traceback, when either is absent).
 - Parser (`loaded_libraries`): across the 13 `Print Libraries.` fixtures under
   tools/testdata/print-libraries/{9.2,9.3,dev}/, the 9.2 union yields 672 unique
   libraries (273 starting `LinuxProcessSemantics.`), and 9.3 and dev yield the
@@ -218,7 +218,7 @@ def main():
     expect(has_dune, "K0: tests/kernel/dune exists (%s)" % DUNE_FILE)
 
     if not has_script:
-        print("\n%d failure(s): tools/gen_kernel_checks.py is missing (implemented in T3)" % len(failures))
+        print("\n%d failure(s): tools/gen_kernel_checks.py is missing" % len(failures))
         return 1
 
     sys.dont_write_bytecode = True
@@ -301,7 +301,7 @@ def main():
     )
 
     if not has_dune:
-        print("\n%d failure(s): tests/kernel/dune is missing (generated in T3)" % len(failures))
+        print("\n%d failure(s): tests/kernel/dune is missing" % len(failures))
         return 1
 
     # --- CLI --check on real tests/kernel/dune (all 3 fixture images) -------

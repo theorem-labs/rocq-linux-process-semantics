@@ -806,14 +806,10 @@ def check_c0(report, workflows, action, repo_dir, trees):
                 found.append((fname, jid, job))
 
     found_names = [f"{fn}:{jid}" for fn, jid, _ in found]
-    new_wfs_present = all(w in workflows for w in ("dune-cache.yml", "rocq-dev.yml", "opam-install.yml"))
-    if new_wfs_present:
-        expected_desc = (
-            "ci.yml:build, dune-cache.yml:<job>, rocq-dev.yml:<job>, "
-            "opam-install.yml:<job> (no dune cache)"
-        )
-    else:
-        expected_desc = "ci.yml:build, ci.yml:opam (main before T2-T5)"
+    expected_desc = (
+        "ci.yml:build, dune-cache.yml:<job>, rocq-dev.yml:<job>, "
+        "opam-install.yml:<job> (no dune cache)"
+    )
 
     bad = []
     opam_named = []
@@ -847,13 +843,12 @@ def check_c0(report, workflows, action, repo_dir, trees):
 
     list_ok = True
     list_note = ""
-    if new_wfs_present:
-        expected_wfs = {"ci.yml", "dune-cache.yml", "rocq-dev.yml", "opam-install.yml"}
-        found_wfs = {fn for fn, _, _ in found}
-        ci_jobs = [jid for fn, jid, _ in found if fn == "ci.yml"]
-        if found_wfs != expected_wfs or ci_jobs != ["build"]:
-            list_ok = False
-            list_note = f"; expected workflows {sorted(expected_wfs)} with ci.yml:build"
+    expected_wfs = {"ci.yml", "dune-cache.yml", "rocq-dev.yml", "opam-install.yml"}
+    found_wfs = {fn for fn, _, _ in found}
+    ci_jobs = [jid for fn, jid, _ in found if fn == "ci.yml"]
+    if found_wfs != expected_wfs or ci_jobs != ["build"]:
+        list_ok = False
+        list_note = f"; expected workflows {sorted(expected_wfs)} with ci.yml:build"
 
     apart = f"; opam-install apart: {opam_named}" if opam_named else ""
     report(

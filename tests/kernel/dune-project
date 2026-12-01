@@ -1,7 +1,14 @@
 (lang dune 3.22)
-; This directory is a dune project of its own so that its rules may run in
-; the build directory: from dune language 3.23 dune sandboxes every user rule
-; and refuses (sandbox none), and the kernel checks of tests/kernel/dune load
-; each library's closure from the build tree (the header of tests/kernel/dune
-; says why that closure is not each rule's dependency).  Paths in this
-; directory's rules start from %{workspace_root}, the root of the repository.
+; This directory is a dune project of its own, at dune language 3.22, so
+; that the rules of tests/kernel/dune may keep (sandbox none).  From
+; language 3.23 dune sandboxes every user rule and refuses (sandbox none)
+; (ocaml/dune#13805, "Starting from 3.23, user rules are sandboxed by
+; default").  A kernel-check rule needs the build tree's closure of its
+; library: `rocqchk -norec L` loads every library that L depends on, and
+; a sandbox holds only the files a rule names.  Naming that closure would
+; key each rule on the opaque proofs of every library it loads, which D1
+; of dispatch://INFRA-5568/artifact/plan-md rules out: the rule is keyed
+; on L's own .vo, whose record of each dependency leaves its opaque proofs
+; out (the header of tests/kernel/dune says why that key is sound).  The
+; rest of the repository keeps 3.23.  Paths in this directory's rules
+; start from %{workspace_root}, the root of the repository.
