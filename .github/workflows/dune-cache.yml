@@ -1,0 +1,116 @@
+# Builds the tree of the branch it runs on in each pull-request lane's
+# toolchain, and saves the `-main-` dune cache entries that a pull request's
+# lanes restore first (.github/actions/rocq-lane says how they restore).
+#
+# The push run of ci.yml compiles through the build service and builds nothing
+# with dune, so it saves no entry that a lane can use: dune compiles again each
+# file of _build that it did not build itself, and the lanes build in another
+# toolchain. So this workflow builds and saves them. ci.yml's `cache` job
+# starts it by `workflow_dispatch` right after each push. GITHUB_TOKEN may
+# start a run with that event, and a run of that event writes the default
+# branch's cache. The daily `schedule` heals a failed dispatch within a day.
+#
+# A run that a person starts, or a person's re-run of a dispatched run, saves
+# nothing: under R1 of dispatch://INFRA-5568's spec no run started by hand
+# saves, so main's entries come only from the runs that a push or the
+# schedule starts. The save's condition holds that: ci.yml's dispatch runs as
+# github-actions[bot], and a person's run or re-run names the person as
+# `actor` or `triggering_actor`.
+#
+# `concurrency` never cancels: GitHub keeps the running save and one pending
+# run per group, and the newest pending run replaces an older one. So after
+# pushes close together the running build still saves, and the newest tree
+# is built next.
+#
+# It runs no test and gates nothing: it builds `theories @@tests/all`, every
+# .vo of the tree, with no kernel-check, extraction or Python check, and no
+# check that a change waits on reads it. So main's entries hold no stamp of a
+# kernel-check rule, and a pull request's first run runs each of those rules.
+# dispatch://INFRA-4858's Decisions hold a run started by `workflow_dispatch`
+# or `schedule` to no bar.
+#
+# A failed run reaches its owner through the `completed` event of this
+# workflow, to which OSS Verify's controller subscribes (rule 4 of
+# dispatch://OSSV-276/artifact/ci-rules-md). The topic names this file, so a
+# new name for the file needs a new subscription:
+#   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.dune-cache_yml.completed
+name: Dune cache
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
+concurrency:
+  group: dune-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the dune cache (Rocq ${{ matrix.rocq }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        # The lanes of ci.yml's `build`, pair for pair (.github/test_ci.py
+        # holds them equal), so the key that this job saves is the key that a
+        # lane's first restore names.
+        include:
+          - rocq: '9.2'
+            dune: '3.23.1'
+          - rocq: '9.3'
+            dune: '3.24.2'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/rocq-lane
+        with:
+          rocq: ${{ matrix.rocq }}
+          dune: ${{ matrix.dune }}
+          targets: 'theories @@tests/all'
+          checks: 'false'
+          # Only the schedule and ci.yml's dispatch save (see the header).
+          save: ${{ (github.event_name == 'schedule' || (github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]')) && 'base' || 'none' }}
+
+  # After the saves, this job deletes the older `-main-` entries of each lane
+  # on this run's ref, so the ref keeps the newest of each
+  # (.github/cache-prune.sh says how). It lists the keys on the ref that start
+  # with `dune-v2-build-` and takes each `-main-` key that ends in the tree of
+  # the tested commit: each new key ends so, and the key without that tree is
+  # its prefix, so each lane is pruned apart. Its condition is the save's, so
+  # a run that saves nothing prunes nothing either. It alone holds
+  # `actions: write`; the lanes, which build the tree, keep the workflow's
+  # read-only token.
+  prune:
+    name: Prune the dune caches
+    needs: [build]
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'schedule'
+          || (github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (sha-pinned: this job holds a write token)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Delete the older caches of each lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) \
+            || { echo "::warning::could not read the tree of $GITHUB_SHA"; exit 0; }
+          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-v2-build-&ref=$GITHUB_REF&per_page=100" \
+                   --jq ".actions_caches[].key | select(endswith(\"-$tree\") and contains(\"-main-\"))") \
+            || { echo "::warning::could not list the dune caches"; exit 0; }
+          for new in $keys; do
+            bash .github/cache-prune.sh "${new%"$tree"}" "$new"
+          done

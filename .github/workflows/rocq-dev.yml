@@ -1,0 +1,83 @@
+# Builds and checks the tree on Rocq's development version, the image
+# rocq/rocq-prover:dev, once a day on main.
+#
+# It runs once a day, not on each change (R4 of dispatch://INFRA-5568's spec).
+# The image moves each time Rocq's master moves: the lane's logs showed six
+# digests from 2026-11-26 to 2026-11-30. After each move the toolchain check
+# emptied the lane's dune cache, and the lane built the whole tree cold, in 66
+# to 85 minutes. A pin by digest would make each move of the pin a change to a
+# Rocq version, which the 45-minute bar holds all the same
+# (dispatch://INFRA-5568's Decisions). dispatch://INFRA-4858's Decisions hold
+# a scheduled run to no bar.
+#
+# It gates nothing: no check that a change waits on reads it. It saves its own
+# lane's `-main-` entries, dune-v2-build-Linux-rocqdev-dune3.24.2-main-<tree>,
+# so a day on which the image did not move reuses the day before. Those
+# entries serve no pull request: no lane of ci.yml names `rocqdev`.
+#
+# A failed run reaches its owner through the `completed` event of this
+# workflow, to which OSS Verify's controller subscribes (rule 4 of
+# dispatch://OSSV-276/artifact/ci-rules-md). The topic names this file, so a
+# new name for the file needs a new subscription:
+#   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.rocq-dev_yml.completed
+name: Rocq dev
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  # The lane of .github/actions/rocq-lane, as ci.yml's `build` runs it: the
+  # whole tree, then every check after the build.
+  build:
+    name: Build and check (Rocq dev)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/rocq-lane
+        with:
+          rocq: dev
+          # The images carry dune 3.21.1; the build needs the dune named here
+          # (see THE DUNE OF THE BUILD in .github/actions/rocq-lane/action.yml).
+          dune: '3.24.2'
+          checks: 'true'
+          save: base
+
+  # After the save, this job deletes the older `-main-` entries on this run's
+  # ref, so main keeps the newest of each lane (.github/cache-prune.sh says
+  # how). It lists the keys on the ref that start with `dune-v2-build-` and
+  # takes each `-main-` key that ends in the tree of the tested commit: each
+  # new key ends so, and the key without that tree is its prefix. It alone
+  # holds `actions: write`; the lane, which builds the tree, keeps the
+  # workflow's read-only token.
+  prune:
+    name: Prune the dune cache
+    needs: [build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (sha-pinned: this job holds a write token)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Delete the older caches of the lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) \
+            || { echo "::warning::could not read the tree of $GITHUB_SHA"; exit 0; }
+          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-v2-build-&ref=$GITHUB_REF&per_page=100" \
+                   --jq ".actions_caches[].key | select(endswith(\"-$tree\") and contains(\"-main-\"))") \
+            || { echo "::warning::could not list the dune caches"; exit 0; }
+          for new in $keys; do
+            bash .github/cache-prune.sh "${new%"$tree"}" "$new"
+          done
