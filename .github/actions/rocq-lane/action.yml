@@ -294,8 +294,16 @@ runs:
               python3 tools/gen_checker.py --verify
               python3 tools/test_gen_checker.py
             endGroup
-            startGroup "Kernel-check and audit assumptions of the example proofs"
-              opam exec -- python3 .github/check_assumptions.py
+            # `dune build` above ran the kernel checks, the rules of
+            # tests/kernel/dune.  Nothing reads their targets, so a rule
+            # that the file lacks is a check that silently never runs:
+            # --check reads this build's Print Libraries of each Checker
+            # (so it runs in the switch) and fails when the file lacks a
+            # rule for a library or an example, or is not what the script
+            # writes.
+            startGroup "Check the kernel-check rules (tests/kernel/dune)"
+              opam exec -- python3 tools/gen_kernel_checks.py --check --theories _build/default/theories
+              python3 tools/test_kernel_checks.py
             endGroup
             startGroup "Test elf-snapshot"
               python3 tools/test_elf_snapshot.py
