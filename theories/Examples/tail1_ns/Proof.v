@@ -94,3 +94,5 @@ Theorem strong_universal :
              TargetMemImage.Target.init_pc TargetMemImage.Target.phdrs).
 Proof. apply strong_universal_iff. exact omni_strong_universal. Qed.
 
+
+Definition infra5568_k2 : nat := 0.
