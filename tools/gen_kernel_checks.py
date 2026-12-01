@@ -97,10 +97,12 @@ NAME = re.compile(r"[A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)+")
 LOADED = "Loaded library files"
 END = re.compile(r"^END PRINT-LIBRARIES", re.M)
 
-# The paths that the rules of tests/kernel/dune give each command.  In an
-# action of tests/kernel, %{project_root} is the path to _build/default.
-RULE_THEORIES = "%{project_root}/theories"
-RULE_TOOLS = "%{project_root}/tools"
+# The paths that the rules of tests/kernel/dune give each command.
+# tests/kernel is a dune project of its own (tests/kernel/dune-project), so
+# %{project_root} there is tests/kernel; %{workspace_root} is the path to
+# _build/default.
+RULE_THEORIES = "%{workspace_root}/theories"
+RULE_TOOLS = "%{workspace_root}/tools"
 
 CHECKED = ".checked"
 ASSUMPTIONS = ".assumptions"
@@ -129,8 +131,8 @@ HEADER = """\
 ; passes, so dune runs a check again only when one of its dependencies
 ; changed.  `gen_kernel_checks.py --run` runs the same commands outside
 ; dune; both take them from the script's checks(), so the two cannot
-; differ.  In an action of this directory, %{project_root} is the path to
-; _build/default, so %{project_root}/theories is the build tree's theories.
+; differ.  In an action of this directory, %{workspace_root} is the path to
+; _build/default, so %{workspace_root}/theories is the build tree's theories.
 ;
 ; ONE RULE PER LIBRARY of this repository that an example's Checker loads
 ; (the union of what `Print Libraries.` lists after `Require` of each
@@ -150,7 +152,18 @@ HEADER = """\
 ; and that library's own rule runs again, because its own .vo changed.
 ; `(sandbox none)`: rocqchk loads the closure from the build tree, and the
 ; rule names only L's .vo.  The closure is built before L's .vo, whose
-; compile needs it.
+; compile needs it, and rocqchk checks each library it loads against the
+; digest that L's .vo records for it, so a closure file that is not the
+; one L was compiled against fails the check; it never passes it.
+;
+; Dune 3.23 sandboxes every user rule and refuses `(sandbox none)`
+; ("Starting from 3.23, user rules are sandboxed by default", dune's
+; CHANGES.md; src/dune_rules/simple_rules.ml).  A sandbox holds only the
+; declared deps, so rocqchk would find no closure there, and naming the
+; closure would key each rule on every .vo it loads, the opaque proofs of
+; the closure among them.  So this directory is a dune project of its own,
+; tests/kernel/dune-project, at dune language 3.22, whose user rules may
+; run in the build directory.  The rest of the repository keeps 3.23.
 ;
 ; ONE RULE FOR THE INSTALLED LIBRARIES that the Checkers load (Stdlib,
 ; Corelib, stdpp, Flocq, ReadFile).  They live outside the workspace, and
@@ -251,8 +264,8 @@ def checks(theories, tools, libraries, examples):
     tests/kernel/dune holds them: one per library of this repository
     (LIBRARIES, sorted), the installed-libraries check, then one per example
     (EXAMPLES, sorted).  THEORIES and TOOLS are the directories the commands
-    name: %{project_root}/theories and %{project_root}/tools in the rules,
-    the real directories for --run."""
+    name: RULE_THEORIES and RULE_TOOLS in the rules, the real directories
+    for --run."""
     out = [(lib + CHECKED, library_argv(theories, lib))
            for lib in sorted(set(libraries))]
     out.append((INSTALLED, ["python3", tools + "/gen_kernel_checks.py",

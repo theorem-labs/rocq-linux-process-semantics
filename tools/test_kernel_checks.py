@@ -25,7 +25,7 @@ Cases (row K0):
     2. adds a rule for a library not in any example's closure (`StreamReset`);
     3. lacks one example's `.assumptions` rule;
     4. lacks the `installed.checked` rule.
-- Module agreement: `checks('%{project_root}/theories', '%{project_root}/tools',
+- Module agreement: `checks('%{workspace_root}/theories', '%{workspace_root}/tools',
   <repo libraries>, examples(root))` equals `read_dune('tests/kernel/dune')`
   target for target and argv for argv (and matches an independent s-expression
   parse of tests/kernel/dune).
@@ -55,7 +55,7 @@ IMAGES = ("9.2", "9.3", "dev")
 REPO_PREFIX = "LinuxProcessSemantics."
 # A real file of the repository that is in no example's Print Libraries closure.
 EXTRA_LIB = "LinuxProcessSemantics.LinuxProcessSem.Checks.StreamReset"
-EXTRA_VO = "%{project_root}/theories/LinuxProcessSem/Checks/StreamReset.vo"
+EXTRA_VO = "%{workspace_root}/theories/LinuxProcessSem/Checks/StreamReset.vo"
 LIB_NAME_RE = re.compile(r"[A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)+")
 
 failures = []
@@ -356,7 +356,7 @@ def main():
             " (deps %s %%{bin:rocqchk} (sandbox none))\n"
             " (action\n"
             "  (progn\n"
-            "   (run rocqchk -silent -Q %%{project_root}/theories LinuxProcessSemantics -norec %s)\n"
+            "   (run rocqchk -silent -Q %%{workspace_root}/theories LinuxProcessSemantics -norec %s)\n"
             "   (write-file %%{target} \"\"))))\n"
             % (EXTRA_LIB, EXTRA_VO, EXTRA_LIB)
         )
@@ -417,7 +417,7 @@ def main():
 
     # --- Module parity: checks() == read_dune() and --run substitution ------
     try:
-        rule_checks = mod.checks("%{project_root}/theories", "%{project_root}/tools", repo_libs, got_examples)
+        rule_checks = mod.checks("%{workspace_root}/theories", "%{workspace_root}/tools", repo_libs, got_examples)
         dune_checks = mod.read_dune(DUNE_FILE)
         indep_checks = [
             parsed for _, _, form in parse_sexps_with_spans(dune_text)
@@ -425,7 +425,7 @@ def main():
         ]
         expect(
             rule_checks == dune_checks,
-            "K0: checks('%%{project_root}/theories', '%%{project_root}/tools', ...) == read_dune(tests/kernel/dune) "
+            "K0: checks('%%{workspace_root}/theories', '%%{workspace_root}/tools', ...) == read_dune(tests/kernel/dune) "
             "(%d rules vs %d)" % (len(rule_checks), len(dune_checks)),
         )
         expect(
@@ -444,8 +444,8 @@ def main():
         else:
             for (t_rule, a_rule), (t_run, a_run) in zip(rule_checks, run_checks):
                 expected_run = [
-                    tok.replace("%{project_root}/theories", sub_theories)
-                       .replace("%{project_root}/tools", sub_tools)
+                    tok.replace("%{workspace_root}/theories", sub_theories)
+                       .replace("%{workspace_root}/tools", sub_tools)
                     for tok in a_rule
                 ]
                 if t_run != t_rule or a_run != expected_run:
@@ -456,7 +456,7 @@ def main():
                         for idx, (x, y) in enumerate(zip(a_rule, a_run))
                         if x != y
                     ]
-                    if len(a_rule) != len(a_run) or diffs != [(3, "%{project_root}/theories", sub_theories)]:
+                    if len(a_rule) != len(a_run) or diffs != [(3, "%{workspace_root}/theories", sub_theories)]:
                         lib_mismatches.append((t_rule, diffs))
         expect(
             not sub_mismatches and not lib_mismatches,

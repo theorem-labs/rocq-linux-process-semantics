@@ -1,0 +1,7 @@
+(lang dune 3.22)
+; This directory is a dune project of its own so that its rules may run in
+; the build directory: from dune language 3.23 dune sandboxes every user rule
+; and refuses (sandbox none), and the kernel checks of tests/kernel/dune load
+; each library's closure from the build tree (the header of tests/kernel/dune
+; says why that closure is not each rule's dependency).  Paths in this
+; directory's rules start from %{workspace_root}, the root of the repository.

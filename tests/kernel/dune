@@ -20,8 +20,8 @@
 ; passes, so dune runs a check again only when one of its dependencies
 ; changed.  `gen_kernel_checks.py --run` runs the same commands outside
 ; dune; both take them from the script's checks(), so the two cannot
-; differ.  In an action of this directory, %{project_root} is the path to
-; _build/default, so %{project_root}/theories is the build tree's theories.
+; differ.  In an action of this directory, %{workspace_root} is the path to
+; _build/default, so %{workspace_root}/theories is the build tree's theories.
 ;
 ; ONE RULE PER LIBRARY of this repository that an example's Checker loads
 ; (the union of what `Print Libraries.` lists after `Require` of each
@@ -41,7 +41,18 @@
 ; and that library's own rule runs again, because its own .vo changed.
 ; `(sandbox none)`: rocqchk loads the closure from the build tree, and the
 ; rule names only L's .vo.  The closure is built before L's .vo, whose
-; compile needs it.
+; compile needs it, and rocqchk checks each library it loads against the
+; digest that L's .vo records for it, so a closure file that is not the
+; one L was compiled against fails the check; it never passes it.
+;
+; Dune 3.23 sandboxes every user rule and refuses `(sandbox none)`
+; ("Starting from 3.23, user rules are sandboxed by default", dune's
+; CHANGES.md; src/dune_rules/simple_rules.ml).  A sandbox holds only the
+; declared deps, so rocqchk would find no closure there, and naming the
+; closure would key each rule on every .vo it loads, the opaque proofs of
+; the closure among them.  So this directory is a dune project of its own,
+; tests/kernel/dune-project, at dune language 3.22, whose user rules may
+; run in the build directory.  The rest of the repository keeps 3.23.
 ;
 ; ONE RULE FOR THE INSTALLED LIBRARIES that the Checkers load (Stdlib,
 ; Corelib, stdpp, Flocq, ReadFile).  They live outside the workspace, and
@@ -67,3482 +78,3496 @@
 (rule
  (target LinuxProcessSemantics.Common.AllocSim.checked)
  (deps
-  %{project_root}/theories/Common/AllocSim.vo
+  %{workspace_root}/theories/Common/AllocSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.AllocSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.AllocSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.AllocSim2.checked)
  (deps
-  %{project_root}/theories/Common/AllocSim2.vo
+  %{workspace_root}/theories/Common/AllocSim2.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.AllocSim2)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.AllocSim2)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.ArgvEnv.checked)
  (deps
-  %{project_root}/theories/Common/ArgvEnv.vo
+  %{workspace_root}/theories/Common/ArgvEnv.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.ArgvEnv)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.ArgvEnv)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.CatExec.checked)
  (deps
-  %{project_root}/theories/Common/CatExec.vo
+  %{workspace_root}/theories/Common/CatExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.CatExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.CatExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.CatSim.checked)
  (deps
-  %{project_root}/theories/Common/CatSim.vo
+  %{workspace_root}/theories/Common/CatSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.CatSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.CatSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.DivergeSim.checked)
  (deps
-  %{project_root}/theories/Common/DivergeSim.vo
+  %{workspace_root}/theories/Common/DivergeSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.DivergeSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.DivergeSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.DrainAlg.checked)
  (deps
-  %{project_root}/theories/Common/DrainAlg.vo
+  %{workspace_root}/theories/Common/DrainAlg.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.DrainAlg)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.DrainAlg)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.DrainSim.checked)
  (deps
-  %{project_root}/theories/Common/DrainSim.vo
+  %{workspace_root}/theories/Common/DrainSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.DrainSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.DrainSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.ErrEscape.checked)
  (deps
-  %{project_root}/theories/Common/ErrEscape.vo
+  %{workspace_root}/theories/Common/ErrEscape.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.ErrEscape)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.ErrEscape)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.ExitSim.checked)
  (deps
-  %{project_root}/theories/Common/ExitSim.vo
+  %{workspace_root}/theories/Common/ExitSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.ExitSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.ExitSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.FileSim.checked)
  (deps
-  %{project_root}/theories/Common/FileSim.vo
+  %{workspace_root}/theories/Common/FileSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.FileSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.FileSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.FileSimLoop.checked)
  (deps
-  %{project_root}/theories/Common/FileSimLoop.vo
+  %{workspace_root}/theories/Common/FileSimLoop.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.FileSimLoop)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.FileSimLoop)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.FileSimWalk.checked)
  (deps
-  %{project_root}/theories/Common/FileSimWalk.vo
+  %{workspace_root}/theories/Common/FileSimWalk.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.FileSimWalk)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.FileSimWalk)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.Footprint.checked)
  (deps
-  %{project_root}/theories/Common/Footprint.vo
+  %{workspace_root}/theories/Common/Footprint.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.Footprint)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.Footprint)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.Hoare.checked)
  (deps
-  %{project_root}/theories/Common/Hoare.vo
+  %{workspace_root}/theories/Common/Hoare.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.Hoare)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.Hoare)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.ListFacts.checked)
  (deps
-  %{project_root}/theories/Common/ListFacts.vo
+  %{workspace_root}/theories/Common/ListFacts.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.ListFacts)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.ListFacts)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.MmapSim.checked)
  (deps
-  %{project_root}/theories/Common/MmapSim.vo
+  %{workspace_root}/theories/Common/MmapSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.MmapSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.MmapSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.MuslCall.checked)
  (deps
-  %{project_root}/theories/Common/MuslCall.vo
+  %{workspace_root}/theories/Common/MuslCall.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.MuslCall)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.MuslCall)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.MuslStrlen.checked)
  (deps
-  %{project_root}/theories/Common/MuslStrlen.vo
+  %{workspace_root}/theories/Common/MuslStrlen.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.MuslStrlen)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.MuslStrlen)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.NumPrint.checked)
  (deps
-  %{project_root}/theories/Common/NumPrint.vo
+  %{workspace_root}/theories/Common/NumPrint.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.NumPrint)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.NumPrint)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.PlacementSearch.checked)
  (deps
-  %{project_root}/theories/Common/PlacementSearch.vo
+  %{workspace_root}/theories/Common/PlacementSearch.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.PlacementSearch)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.PlacementSearch)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.PropExec.checked)
  (deps
-  %{project_root}/theories/Common/PropExec.vo
+  %{workspace_root}/theories/Common/PropExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.PropExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.PropExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.RunSegmentsLift.checked)
  (deps
-  %{project_root}/theories/Common/RunSegmentsLift.vo
+  %{workspace_root}/theories/Common/RunSegmentsLift.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.RunSegmentsLift)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.RunSegmentsLift)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SeqExec.checked)
  (deps
-  %{project_root}/theories/Common/SeqExec.vo
+  %{workspace_root}/theories/Common/SeqExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SeqExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SeqExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.ShapeAlg.checked)
  (deps
-  %{project_root}/theories/Common/ShapeAlg.vo
+  %{workspace_root}/theories/Common/ShapeAlg.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.ShapeAlg)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.ShapeAlg)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SimInv.checked)
  (deps
-  %{project_root}/theories/Common/SimInv.vo
+  %{workspace_root}/theories/Common/SimInv.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SimInv)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SimInv)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.StepTac.checked)
  (deps
-  %{project_root}/theories/Common/StepTac.vo
+  %{workspace_root}/theories/Common/StepTac.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.StepTac)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.StepTac)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.StoreOk.checked)
  (deps
-  %{project_root}/theories/Common/StoreOk.vo
+  %{workspace_root}/theories/Common/StoreOk.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.StoreOk)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.StoreOk)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.StreamExec.checked)
  (deps
-  %{project_root}/theories/Common/StreamExec.vo
+  %{workspace_root}/theories/Common/StreamExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.StreamExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.StreamExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.StreamSim.checked)
  (deps
-  %{project_root}/theories/Common/StreamSim.vo
+  %{workspace_root}/theories/Common/StreamSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.StreamSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.StreamSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SymBranch.checked)
  (deps
-  %{project_root}/theories/Common/SymBranch.vo
+  %{workspace_root}/theories/Common/SymBranch.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SymBranch)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SymBranch)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SymExec.checked)
  (deps
-  %{project_root}/theories/Common/SymExec.vo
+  %{workspace_root}/theories/Common/SymExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SymExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SymExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SymSide.checked)
  (deps
-  %{project_root}/theories/Common/SymSide.vo
+  %{workspace_root}/theories/Common/SymSide.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SymSide)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SymSide)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.SymTac.checked)
  (deps
-  %{project_root}/theories/Common/SymTac.vo
+  %{workspace_root}/theories/Common/SymTac.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.SymTac)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.SymTac)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.WallSim.checked)
  (deps
-  %{project_root}/theories/Common/WallSim.vo
+  %{workspace_root}/theories/Common/WallSim.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.WallSim)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.WallSim)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Common.WxExec.checked)
  (deps
-  %{project_root}/theories/Common/WxExec.vo
+  %{workspace_root}/theories/Common/WxExec.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Common.WxExec)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Common.WxExec)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.EquivalenceDefinition.Classifier.checked)
  (deps
-  %{project_root}/theories/EquivalenceDefinition/Classifier.vo
+  %{workspace_root}/theories/EquivalenceDefinition/Classifier.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.EquivalenceDefinition.Classifier)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.EquivalenceDefinition.Classifier)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.EquivalenceDefinition.Equivalence.checked)
  (deps
-  %{project_root}/theories/EquivalenceDefinition/Equivalence.vo
+  %{workspace_root}/theories/EquivalenceDefinition/Equivalence.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.EquivalenceDefinition.Equivalence)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.EquivalenceDefinition.Equivalence)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.EquivalenceDefinition.FinInput.checked)
  (deps
-  %{project_root}/theories/EquivalenceDefinition/FinInput.vo
+  %{workspace_root}/theories/EquivalenceDefinition/FinInput.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.EquivalenceDefinition.FinInput)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.EquivalenceDefinition.FinInput)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.EquivalenceDefinition.MustExit.checked)
  (deps
-  %{project_root}/theories/EquivalenceDefinition/MustExit.vo
+  %{workspace_root}/theories/EquivalenceDefinition/MustExit.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.EquivalenceDefinition.MustExit)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.EquivalenceDefinition.MustExit)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.EquivalenceDefinition.OmniEquivalence.checked)
  (deps
-  %{project_root}/theories/EquivalenceDefinition/OmniEquivalence.vo
+  %{workspace_root}/theories/EquivalenceDefinition/OmniEquivalence.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.EquivalenceDefinition.OmniEquivalence)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.EquivalenceDefinition.OmniEquivalence)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/Checker.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/Proof.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/alloc_join_ns_code.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/alloc_join_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/alloc_join_ns_defs.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/alloc_join_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/alloc_join_ns_source.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/alloc_join_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/alloc_join_ns/alloc_join_ns_target.vo
+  %{workspace_root}/theories/Examples/alloc_join_ns/alloc_join_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.alloc_join_ns.alloc_join_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/Checker.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/Proof.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/arena_tee_ns_code.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/arena_tee_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/arena_tee_ns_defs.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/arena_tee_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/arena_tee_ns_source.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/arena_tee_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/arena_tee_ns/arena_tee_ns_target.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/arena_tee_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.arena_tee_ns.arena_tee_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/Checker.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/Proof.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/brk_rev_ns_code.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/brk_rev_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/brk_rev_ns_defs.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/brk_rev_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/brk_rev_ns_source.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/brk_rev_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/brk_rev_ns/brk_rev_ns_target.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/brk_rev_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.brk_rev_ns.brk_rev_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/Checker.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/Proof.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/cat1024_ns_code.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/cat1024_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/cat1024_ns_defs.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/cat1024_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/cat1024_ns_source.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/cat1024_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/cat1024_ns/cat1024_ns_target.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/cat1024_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cat1024_ns.cat1024_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/Checker.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.conditional_bug_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.conditional_bug_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/Proof.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.conditional_bug_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.conditional_bug_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.conditional_bug_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.conditional_bug_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.conditional_bug_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.conditional_bug_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_code.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_defs.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_hoare.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_hoare.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_hoare.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_hoare)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_source.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_target.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/conditional_bug_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.conditional_bug_ns.conditional_bug_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/Checker.vo
+  %{workspace_root}/theories/Examples/cp_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/Proof.vo
+  %{workspace_root}/theories/Examples/cp_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/cp_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/cp_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.cp_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/cp_ns_code.vo
+  %{workspace_root}/theories/Examples/cp_ns/cp_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.cp_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.cp_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.cp_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/cp_ns_defs.vo
+  %{workspace_root}/theories/Examples/cp_ns/cp_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.cp_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.cp_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.cp_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/cp_ns_source.vo
+  %{workspace_root}/theories/Examples/cp_ns/cp_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.cp_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.cp_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.cp_ns.cp_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/cp_ns/cp_ns_target.vo
+  %{workspace_root}/theories/Examples/cp_ns/cp_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.cp_ns.cp_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.cp_ns.cp_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/Checker.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/Proof.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/grep_args_ns_code.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/grep_args_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/grep_args_ns_defs.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/grep_args_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/grep_args_ns_source.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/grep_args_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/grep_args_ns/grep_args_ns_target.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/grep_args_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.grep_args_ns.grep_args_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/Checker.vo
+  %{workspace_root}/theories/Examples/headcp_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/Proof.vo
+  %{workspace_root}/theories/Examples/headcp_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/headcp_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/headcp_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/headcp_ns_code.vo
+  %{workspace_root}/theories/Examples/headcp_ns/headcp_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/headcp_ns_defs.vo
+  %{workspace_root}/theories/Examples/headcp_ns/headcp_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/headcp_ns_source.vo
+  %{workspace_root}/theories/Examples/headcp_ns/headcp_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/headcp_ns/headcp_ns_target.vo
+  %{workspace_root}/theories/Examples/headcp_ns/headcp_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.headcp_ns.headcp_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/Checker.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/Proof.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_code.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_defs.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_source.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_target.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/mmap_upper_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.mmap_upper_ns.mmap_upper_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/Checker.vo
+  %{workspace_root}/theories/Examples/modprint_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/Proof.vo
+  %{workspace_root}/theories/Examples/modprint_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/modprint_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/modprint_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/modprint_ns_code.vo
+  %{workspace_root}/theories/Examples/modprint_ns/modprint_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/modprint_ns_defs.vo
+  %{workspace_root}/theories/Examples/modprint_ns/modprint_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_hoare.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/modprint_ns_hoare.vo
+  %{workspace_root}/theories/Examples/modprint_ns/modprint_ns_hoare.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_hoare)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_hoare)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/modprint_ns_source.vo
+  %{workspace_root}/theories/Examples/modprint_ns/modprint_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/modprint_ns/modprint_ns_target.vo
+  %{workspace_root}/theories/Examples/modprint_ns/modprint_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.modprint_ns.modprint_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/Checker.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/Proof.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_code.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_defs.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_source.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_target.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_target_outcomes.checked)
  (deps
-  %{project_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_target_outcomes.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/oob_read_bug_ns_target_outcomes.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.Examples.oob_read_bug_ns.oob_read_bug_ns_target_outcomes)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/Checker.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/Proof.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_code.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_defs.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_source.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_target.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/rwx_flag_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.rwx_flag_ns.rwx_flag_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.Checker.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/Checker.vo
+  %{workspace_root}/theories/Examples/tail1_ns/Checker.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.Checker)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.Checker)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.Proof.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/Proof.vo
+  %{workspace_root}/theories/Examples/tail1_ns/Proof.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.Proof)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.Proof)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.SourceMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/SourceMemImage.vo
+  %{workspace_root}/theories/Examples/tail1_ns/SourceMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.SourceMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.SourceMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.TargetMemImage.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/TargetMemImage.vo
+  %{workspace_root}/theories/Examples/tail1_ns/TargetMemImage.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.TargetMemImage)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.TargetMemImage)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_code.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/tail1_ns_code.vo
+  %{workspace_root}/theories/Examples/tail1_ns/tail1_ns_code.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_code)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_code)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_defs.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/tail1_ns_defs.vo
+  %{workspace_root}/theories/Examples/tail1_ns/tail1_ns_defs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_defs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_defs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_source.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/tail1_ns_source.vo
+  %{workspace_root}/theories/Examples/tail1_ns/tail1_ns_source.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_source)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_source)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_target.checked)
  (deps
-  %{project_root}/theories/Examples/tail1_ns/tail1_ns_target.vo
+  %{workspace_root}/theories/Examples/tail1_ns/tail1_ns_target.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_target)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Examples.tail1_ns.tail1_ns_target)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.BvBase.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/BvBase.vo
+  %{workspace_root}/theories/LinuxProcessSem/BvBase.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.BvBase)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.BvBase)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.ExecutableSpecs.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/ExecutableSpecs.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/ExecutableSpecs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.ExecutableSpecs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.ExecutableSpecs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Placement.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Placement.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Placement.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Placement)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Placement)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Dispatch.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Dispatch.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Dispatch.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Dispatch)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Dispatch)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Drivers.Char.Random.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Drivers/Char/Random.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Drivers/Char/Random.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Drivers.Char.Random)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Drivers.Char.Random)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.DPath.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/DPath.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/DPath.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.DPath)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.DPath)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventFd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/EventFd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/EventFd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventFd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventFd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventPoll.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/EventPoll.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/EventPoll.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventPoll)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.EventPoll)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Fcntl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Fcntl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Fcntl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Fcntl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Fcntl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.File.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/File.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/File.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.File)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.File)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Ioctl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Ioctl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Ioctl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Ioctl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Ioctl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Locks.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Locks.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Locks.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Locks)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Locks)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Namei.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Namei.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Namei.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Namei)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Namei)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Open.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Open.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Open.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Open)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Open)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Pipe.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Pipe.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Pipe.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Pipe)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Pipe)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.ReadWrite.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/ReadWrite.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/ReadWrite.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.ReadWrite)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.ReadWrite)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Readdir.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Readdir.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Readdir.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Readdir)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Readdir)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Select.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Select.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Select.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Select)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Select)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Stat.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Stat.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Stat.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Stat)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Stat)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Sync.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Sync.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Sync.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Sync)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Sync)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Timerfd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Timerfd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Fs/Timerfd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Timerfd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Fs.Timerfd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Exit.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Exit.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Exit.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Exit)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Exit)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Fork.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Fork.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Fork.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Fork)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Fork)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Futex.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Futex/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Futex/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Futex.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Groups.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Groups.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Groups.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Groups)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Groups)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Sched.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Sched/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Sched/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Sched.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Signal.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Signal.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Signal.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Signal)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Signal)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Sys.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Sys.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Sys.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Sys)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Sys)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Hrtimer.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/Hrtimer.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/Hrtimer.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Hrtimer)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Hrtimer)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.PosixTimers.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/PosixTimers.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/PosixTimers.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.PosixTimers)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Time.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/Time.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Kernel/Time/Time.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Time)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Kernel.Time.Time)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Madvise.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Madvise.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Madvise.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Madvise)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Madvise)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mmap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mmap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mmap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mmap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mmap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mprotect.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mprotect.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mprotect.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mprotect)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mprotect)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mremap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mremap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Mm/Mremap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mremap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Mm.Mremap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Net.Socket.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Net/Socket.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Net/Socket.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Net.Socket)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Net.Socket)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Prelude.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Prelude.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Prelude.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Prelude)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Prelude)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Uaccess.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Sys/Uaccess.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Sys/Uaccess.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Uaccess)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Sys.Uaccess)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Drivers.Char.Random.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Drivers/Char/Random.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Drivers/Char/Random.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Drivers.Char.Random)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.DPath.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/DPath.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/DPath.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.DPath)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.DPath)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventFd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/EventFd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/EventFd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventFd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventFd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventPoll.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/EventPoll.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/EventPoll.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventPoll)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.EventPoll)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Fcntl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Fcntl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Fcntl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Fcntl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Fcntl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.File.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/File.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/File.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.File)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.File)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Ioctl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Ioctl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Ioctl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Ioctl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Ioctl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Locks.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Locks.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Locks.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Locks)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Locks)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Namei.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Namei.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Namei.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Namei)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Namei)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Open.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Open.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Open.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Open)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Open)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Pipe.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Pipe.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Pipe.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Pipe)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Pipe)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.ReadWrite.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/ReadWrite.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/ReadWrite.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.ReadWrite)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.ReadWrite)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Readdir.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Readdir.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Readdir.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Readdir)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Readdir)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Select.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Select.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Select.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Select)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Select)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Stat.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Stat.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Stat.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Stat)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Stat)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Sync.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Sync.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Sync.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Sync)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Sync)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Timerfd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Timerfd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Fs/Timerfd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Timerfd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Fs.Timerfd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Exit.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Exit.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Exit.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Exit)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Exit)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Fork.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Fork.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Fork.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Fork)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Fork)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Futex.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Futex/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Futex/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Futex.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Groups.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Groups.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Groups.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Groups)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Groups)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Sched.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Sched/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Sched/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Sched.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Signal.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Signal.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Signal.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Signal)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Signal)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Sys.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Sys.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Sys.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Sys)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Sys)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.Hrtimer.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/Hrtimer.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/Hrtimer.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.Hrtimer)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.PosixTimers.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/PosixTimers.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/PosixTimers.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec
     LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.PosixTimers)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.Time.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/Time.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Kernel/Time/Time.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.Time)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Kernel.Time.Time)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Madvise.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Madvise.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Madvise.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Madvise)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Madvise)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mmap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mmap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mmap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mmap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mmap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mprotect.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mprotect.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mprotect.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mprotect)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mprotect)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mremap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mremap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Mm/Mremap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mremap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Mm.Mremap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Net.Socket.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Net/Socket.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Net/Socket.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Net.Socket)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Net.Socket)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Prelude.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Prelude.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Prelude.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Prelude)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Prelude)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Uaccess.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Checks/Witness/Uaccess.vo
+  %{workspace_root}/theories/LinuxProcessSem/Checks/Witness/Uaccess.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Uaccess)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Checks.Witness.Uaccess)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Fs.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Fs.vo
+  %{workspace_root}/theories/LinuxProcessSem/Fs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Fs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Fs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.MemImageType.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/MemImageType.vo
+  %{workspace_root}/theories/LinuxProcessSem/MemImageType.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.MemImageType)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.MemImageType)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Monad.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Monad.vo
+  %{workspace_root}/theories/LinuxProcessSem/Monad.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Monad)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Monad)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.OmniRun.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/OmniRun.vo
+  %{workspace_root}/theories/LinuxProcessSem/OmniRun.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.OmniRun)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.OmniRun)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.RiscvSemantics.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/RiscvSemantics.vo
+  %{workspace_root}/theories/LinuxProcessSem/RiscvSemantics.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.RiscvSemantics)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.RiscvSemantics)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Run.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Run.vo
+  %{workspace_root}/theories/LinuxProcessSem/Run.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Run)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Run)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Specs.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Specs.vo
+  %{workspace_root}/theories/LinuxProcessSem/Specs.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Specs)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Specs)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.StackLayout.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/StackLayout.vo
+  %{workspace_root}/theories/LinuxProcessSem/StackLayout.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.StackLayout)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.StackLayout)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.State.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/State.vo
+  %{workspace_root}/theories/LinuxProcessSem/State.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.State)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.State)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Dispatch.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Dispatch.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Dispatch.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Dispatch)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Dispatch)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Drivers.Char.Random.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Drivers/Char/Random.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Drivers/Char/Random.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Drivers.Char.Random)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Drivers.Char.Random)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.DPath.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/DPath.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/DPath.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.DPath)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.DPath)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventFd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/EventFd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/EventFd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventFd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventFd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventPoll.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/EventPoll.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/EventPoll.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventPoll)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.EventPoll)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Fcntl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Fcntl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Fcntl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Fcntl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Fcntl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.File.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/File.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/File.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.File)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.File)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Ioctl.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Ioctl.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Ioctl.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Ioctl)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Ioctl)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Locks.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Locks.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Locks.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Locks)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Locks)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Namei.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Namei.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Namei.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Namei)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Namei)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Open.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Open.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Open.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Open)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Open)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Pipe.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Pipe.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Pipe.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Pipe)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Pipe)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.ReadWrite.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/ReadWrite.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/ReadWrite.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.ReadWrite)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.ReadWrite)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Readdir.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Readdir.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Readdir.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Readdir)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Readdir)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Select.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Select.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Select.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Select)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Select)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Stat.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Stat.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Stat.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Stat)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Stat)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Sync.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Sync.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Sync.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Sync)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Sync)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Timerfd.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Fs/Timerfd.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Fs/Timerfd.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Timerfd)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Fs.Timerfd)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Exit.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Exit.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Exit.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Exit)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Exit)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Fork.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Fork.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Fork.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Fork)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Fork)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Futex.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Futex/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Futex/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Futex.Syscalls)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Futex.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Groups.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Groups.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Groups.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Groups)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Groups)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sched.Syscalls.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Sched/Syscalls.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Sched/Syscalls.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sched.Syscalls)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sched.Syscalls)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Signal.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Signal.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Signal.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Signal)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Signal)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sys.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Sys.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Sys.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sys)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Sys)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Hrtimer.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Time/Hrtimer.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Time/Hrtimer.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Hrtimer)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Hrtimer)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Time/PosixTimers.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Time/PosixTimers.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Time.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Kernel/Time/Time.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Kernel/Time/Time.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Time)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.Time)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Madvise.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Mm/Madvise.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Mm/Madvise.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Madvise)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Madvise)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mmap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Mm/Mmap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Mm/Mmap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mmap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mmap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mprotect.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Mm/Mprotect.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Mm/Mprotect.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mprotect)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mprotect)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mremap.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Mm/Mremap.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Mm/Mremap.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mremap)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Mm.Mremap)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Net.Socket.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Net/Socket.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Net/Socket.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Net.Socket)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Net.Socket)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Syscall.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Syscall.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.SyscallTable.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/SyscallTable.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/SyscallTable.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.SyscallTable)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.SyscallTable)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Uaccess.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Uaccess.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Uaccess.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Uaccess)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Uaccess)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Sys.Uapi.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Sys/Uapi.vo
+  %{workspace_root}/theories/LinuxProcessSem/Sys/Uapi.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Sys.Uapi)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Sys.Uapi)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.LinuxProcessSem.Vdso.checked)
  (deps
-  %{project_root}/theories/LinuxProcessSem/Vdso.vo
+  %{workspace_root}/theories/LinuxProcessSem/Vdso.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.LinuxProcessSem.Vdso)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.LinuxProcessSem.Vdso)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.Decode.checked)
  (deps
-  %{project_root}/theories/Riscv/Decode.vo
+  %{workspace_root}/theories/Riscv/Decode.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.Decode)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.Decode)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.DecodeC.checked)
  (deps
-  %{project_root}/theories/Riscv/DecodeC.vo
+  %{workspace_root}/theories/Riscv/DecodeC.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.DecodeC)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.DecodeC)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.Fpu.checked)
  (deps
-  %{project_root}/theories/Riscv/Fpu.vo
+  %{workspace_root}/theories/Riscv/Fpu.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.Fpu)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.Fpu)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.Instr.checked)
  (deps
-  %{project_root}/theories/Riscv/Instr.vo
+  %{workspace_root}/theories/Riscv/Instr.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.Instr)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.Instr)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.Prelude.checked)
  (deps
-  %{project_root}/theories/Riscv/Prelude.vo
+  %{workspace_root}/theories/Riscv/Prelude.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.Prelude)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.Prelude)
    (write-file %{target} ""))))
 
 (rule
  (target LinuxProcessSemantics.Riscv.Sem.checked)
  (deps
-  %{project_root}/theories/Riscv/Sem.vo
+  %{workspace_root}/theories/Riscv/Sem.vo
   %{bin:rocqchk}
   (sandbox none))
  (action
   (progn
-   (run rocqchk -silent -Q %{project_root}/theories LinuxProcessSemantics -norec
-    LinuxProcessSemantics.Riscv.Sem)
+   (run rocqchk -silent -Q %{workspace_root}/theories LinuxProcessSemantics
+    -norec LinuxProcessSemantics.Riscv.Sem)
    (write-file %{target} ""))))
 
 (rule
  (target installed.checked)
  (deps
   (universe)
-  %{project_root}/tools/gen_kernel_checks.py
-  %{project_root}/theories/Examples/alloc_join_ns/Checker.vo
-  %{project_root}/theories/Examples/arena_tee_ns/Checker.vo
-  %{project_root}/theories/Examples/brk_rev_ns/Checker.vo
-  %{project_root}/theories/Examples/cat1024_ns/Checker.vo
-  %{project_root}/theories/Examples/conditional_bug_ns/Checker.vo
-  %{project_root}/theories/Examples/cp_ns/Checker.vo
-  %{project_root}/theories/Examples/grep_args_ns/Checker.vo
-  %{project_root}/theories/Examples/headcp_ns/Checker.vo
-  %{project_root}/theories/Examples/mmap_upper_ns/Checker.vo
-  %{project_root}/theories/Examples/modprint_ns/Checker.vo
-  %{project_root}/theories/Examples/oob_read_bug_ns/Checker.vo
-  %{project_root}/theories/Examples/rwx_flag_ns/Checker.vo
-  %{project_root}/theories/Examples/tail1_ns/Checker.vo
+  %{workspace_root}/tools/gen_kernel_checks.py
+  %{workspace_root}/theories/Examples/alloc_join_ns/Checker.vo
+  %{workspace_root}/theories/Examples/arena_tee_ns/Checker.vo
+  %{workspace_root}/theories/Examples/brk_rev_ns/Checker.vo
+  %{workspace_root}/theories/Examples/cat1024_ns/Checker.vo
+  %{workspace_root}/theories/Examples/conditional_bug_ns/Checker.vo
+  %{workspace_root}/theories/Examples/cp_ns/Checker.vo
+  %{workspace_root}/theories/Examples/grep_args_ns/Checker.vo
+  %{workspace_root}/theories/Examples/headcp_ns/Checker.vo
+  %{workspace_root}/theories/Examples/mmap_upper_ns/Checker.vo
+  %{workspace_root}/theories/Examples/modprint_ns/Checker.vo
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/Checker.vo
+  %{workspace_root}/theories/Examples/rwx_flag_ns/Checker.vo
+  %{workspace_root}/theories/Examples/tail1_ns/Checker.vo
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/gen_kernel_checks.py --installed
-    --theories %{project_root}/theories)
+   (run python3 %{workspace_root}/tools/gen_kernel_checks.py --installed
+    --theories %{workspace_root}/theories)
    (write-file %{target} ""))))
 
 (rule
  (target alloc_join_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/alloc_join_ns/Checker.v
-  %{project_root}/theories/Examples/alloc_join_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/alloc_join_ns/Checker.v
+  %{workspace_root}/theories/Examples/alloc_join_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories alloc_join_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories alloc_join_ns)
    (write-file %{target} ""))))
 
 (rule
  (target arena_tee_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/arena_tee_ns/Checker.v
-  %{project_root}/theories/Examples/arena_tee_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/arena_tee_ns/Checker.v
+  %{workspace_root}/theories/Examples/arena_tee_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories arena_tee_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories arena_tee_ns)
    (write-file %{target} ""))))
 
 (rule
  (target brk_rev_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/brk_rev_ns/Checker.v
-  %{project_root}/theories/Examples/brk_rev_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/brk_rev_ns/Checker.v
+  %{workspace_root}/theories/Examples/brk_rev_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories brk_rev_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories brk_rev_ns)
    (write-file %{target} ""))))
 
 (rule
  (target cat1024_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/cat1024_ns/Checker.v
-  %{project_root}/theories/Examples/cat1024_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/cat1024_ns/Checker.v
+  %{workspace_root}/theories/Examples/cat1024_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories cat1024_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories cat1024_ns)
    (write-file %{target} ""))))
 
 (rule
  (target conditional_bug_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/conditional_bug_ns/Checker.v
-  %{project_root}/theories/Examples/conditional_bug_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/conditional_bug_ns/Checker.v
+  %{workspace_root}/theories/Examples/conditional_bug_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories conditional_bug_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories conditional_bug_ns)
    (write-file %{target} ""))))
 
 (rule
  (target cp_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/cp_ns/Checker.v
-  %{project_root}/theories/Examples/cp_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/cp_ns/Checker.v
+  %{workspace_root}/theories/Examples/cp_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories cp_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories cp_ns)
    (write-file %{target} ""))))
 
 (rule
  (target grep_args_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/grep_args_ns/Checker.v
-  %{project_root}/theories/Examples/grep_args_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/grep_args_ns/Checker.v
+  %{workspace_root}/theories/Examples/grep_args_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories grep_args_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories grep_args_ns)
    (write-file %{target} ""))))
 
 (rule
  (target headcp_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/headcp_ns/Checker.v
-  %{project_root}/theories/Examples/headcp_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/headcp_ns/Checker.v
+  %{workspace_root}/theories/Examples/headcp_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories headcp_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories headcp_ns)
    (write-file %{target} ""))))
 
 (rule
  (target mmap_upper_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/mmap_upper_ns/Checker.v
-  %{project_root}/theories/Examples/mmap_upper_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/mmap_upper_ns/Checker.v
+  %{workspace_root}/theories/Examples/mmap_upper_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories mmap_upper_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories mmap_upper_ns)
    (write-file %{target} ""))))
 
 (rule
  (target modprint_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/modprint_ns/Checker.v
-  %{project_root}/theories/Examples/modprint_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/modprint_ns/Checker.v
+  %{workspace_root}/theories/Examples/modprint_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories modprint_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories modprint_ns)
    (write-file %{target} ""))))
 
 (rule
  (target oob_read_bug_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/oob_read_bug_ns/Checker.v
-  %{project_root}/theories/Examples/oob_read_bug_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/Checker.v
+  %{workspace_root}/theories/Examples/oob_read_bug_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories oob_read_bug_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories oob_read_bug_ns)
    (write-file %{target} ""))))
 
 (rule
  (target rwx_flag_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/rwx_flag_ns/Checker.v
-  %{project_root}/theories/Examples/rwx_flag_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/rwx_flag_ns/Checker.v
+  %{workspace_root}/theories/Examples/rwx_flag_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories rwx_flag_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories rwx_flag_ns)
    (write-file %{target} ""))))
 
 (rule
  (target tail1_ns.assumptions)
  (deps
   (universe)
-  %{project_root}/theories/Examples/tail1_ns/Checker.v
-  %{project_root}/theories/Examples/tail1_ns/Checker.vo
-  %{project_root}/tools/check_assumptions.py
+  %{workspace_root}/theories/Examples/tail1_ns/Checker.v
+  %{workspace_root}/theories/Examples/tail1_ns/Checker.vo
+  %{workspace_root}/tools/check_assumptions.py
   (sandbox none))
  (action
   (progn
-   (run python3 %{project_root}/tools/check_assumptions.py --theories
-    %{project_root}/theories tail1_ns)
+   (run python3 %{workspace_root}/tools/check_assumptions.py --theories
+    %{workspace_root}/theories tail1_ns)
    (write-file %{target} ""))))
