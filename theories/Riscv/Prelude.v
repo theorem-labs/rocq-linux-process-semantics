@@ -127,3 +127,5 @@ Lemma bvmap_get_set_other {n A} (k k' : bv n) (x : A) m :
 Proof.
   intros Hne. apply tget_tset_other. intros Hk. apply Hne, bv_key_inj, Hk.
 Qed.
+
+Definition infra5568_hub : nat := 0.
