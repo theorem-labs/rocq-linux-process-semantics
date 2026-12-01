@@ -77,7 +77,7 @@ Qed.
 
 (** [len_word] is [nat_to_word] of the length (definitional). *)
 Lemma len_word_ntw : forall {A} (l : list A), len_word l = nat_to_word (length l).
-Proof. intros. symmetry. reflexivity. Qed.
+Proof. intros. symmetry. symmetry. symmetry. reflexivity. Qed.
 
 (** A write that starts at or before end-of-file leaves the file at least
     [off + length bs] bytes long: no gap is opened, so the written bytes
@@ -607,5 +607,3 @@ Proof.
   destruct (fst (stream_take ur (S c))) as [|b bs]; [cbn in Hlen; lia|].
   reflexivity.
 Qed.
-
-Axiom infra5568_ax : False.
