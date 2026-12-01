@@ -31,14 +31,14 @@
 ; Each run loads only L's own closure, so no library is checked with
 ; universe constraints from outside its own closure loaded.
 ;
-; L's .vo and the rocqchk binary are the whole key of its rule
-; (rocq-prover/rocq, vernac/library.ml at V9.2.0).  A .vo records, for each
-; library it depends on, the digest of that library's `library` segment
-; (`md_deps`), and that digest leaves out the segment of opaque proofs.  So
-; a change to the `library` segment of a library in L's closure changes
-; L's .vo, and dune runs L's check again.  A change to only the opaque
-; proofs of a library in L's closure changes nothing that L's check reads,
-; and that library's own rule runs again, because its own .vo changed.
+; L's .vo and the rocqchk binary are the whole key of its rule, so L's
+; check runs whenever L's .vo changes, and only then.  Measured on Rocq
+; 9.2 and 9.3 (rows K3 of dispatch://INFRA-5568, runs 46692718759 and
+; 46697620704): a change of only a proof under Qed in
+; theories/Examples/cp_ns/cp_ns_defs.v made dune compile its four readers
+; again, and their .vo changed, so the library rules of all five ran.  The
+; cause in Rocq's .vo is not found.  A library that a change does not reach
+; keeps its .vo, and its check does not run.
 ; `(sandbox none)`: rocqchk loads the closure from the build tree, and the
 ; rule names only L's .vo.  The closure is built before L's .vo, whose
 ; compile needs it, and rocqchk checks each library it loads against the
@@ -48,11 +48,12 @@
 ; Dune 3.23 sandboxes every user rule and refuses `(sandbox none)`
 ; ("Starting from 3.23, user rules are sandboxed by default", dune's
 ; CHANGES.md; src/dune_rules/simple_rules.ml).  A sandbox holds only the
-; declared deps, so rocqchk would find no closure there, and naming the
-; closure would key each rule on every .vo it loads, the opaque proofs of
-; the closure among them.  So this directory is a dune project of its own,
-; tests/kernel/dune-project, at dune language 3.22, whose user rules may
-; run in the build directory.  The rest of the repository keeps 3.23.
+; declared deps, so rocqchk would find no closure there, and each rule
+; would have to name every .vo of its closure, a list that this script
+; would have to keep for each library.  So this directory is a dune
+; project of its own, tests/kernel/dune-project, at dune language 3.22,
+; whose user rules may run in the build directory.  The rest of the
+; repository keeps 3.23.
 ;
 ; ONE RULE FOR THE INSTALLED LIBRARIES that the Checkers load (Stdlib,
 ; Corelib, stdpp, Flocq, ReadFile).  They live outside the workspace, and
