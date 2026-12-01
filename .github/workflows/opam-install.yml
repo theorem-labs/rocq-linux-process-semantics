@@ -21,14 +21,12 @@
 # new name for the file needs a new subscription:
 #   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.opam-install_yml.completed
 name: opam install
-
 on:
   schedule:
     - cron: '47 3 * * *'
-
+  pull_request: {}
 permissions:
   contents: read
-
 jobs:
   opam:
     name: opam install
@@ -41,7 +39,6 @@ jobs:
       DUNE_CACHE: disabled
     steps:
       - uses: actions/checkout@v4
-
       # setup-ocaml's own opam cache (`cache`, on by default) saves only when
       # no entry with its key is visible from this run's ref (setup-ocaml
       # src/cache.ts, `saveOpamCache`). So main keeps one entry, and a new one
@@ -52,7 +49,6 @@ jobs:
           opam-repositories: |
             default: https://github.com/ocaml/opam-repository.git
             rocq-released: https://rocq-prover.org/opam/released
-
       # Rocq is built from source on setup-ocaml's OCaml 5.3, which no lane
       # covers, so this job keeps its install, with every core. No cache keeps
       # the result: the repository's 10 GB of Actions cache holds the dune
@@ -60,10 +56,8 @@ jobs:
       # evicted before the next run an hour later.
       - name: Install the dependencies
         run: opam install --yes -j "$(nproc)" --deps-only .
-
       - name: Pin and install all packages
         run: opam pin add --yes .
-
       - name: Use the installed packages
         run: |
           opam exec -- rocq --version
