@@ -2,12 +2,10 @@
 """Regression tests for tools/gen_kernel_checks.py (row K0).
 
 The kernel checks of the example proofs run as dune rules (tests/kernel/dune)
-in each `dune build`, and outside dune through `gen_kernel_checks.py --run`, for
-example by hand after a build.
+in each `dune build`.
 Because nothing Requires a `.checked` or `.assumptions` stamp, a library missing
-from tests/kernel/dune, an extra stale rule, a missing example assumptions rule,
-or a command that diverges between the dune rules and `--run` would silently
-weaken the check.
+from tests/kernel/dune, an extra stale rule, or a missing example assumptions
+rule would silently weaken the check.
 
 CI checks tests/kernel/dune against the build itself (`gen_kernel_checks.py
 --check --theories _build/default/theories`).  This test reads neither that
@@ -39,21 +37,15 @@ Cases (row K0):
     4. lacks the `installed.checked` rule;
   and when the file itself is checked against the 9.2 fixtures plus one more
   example (a fixture copied under a new name).
-- Module agreement: `checks('%{workspace_root}/theories', '%{workspace_root}/tools',
-  <repo libraries>, <examples>)` equals `read_dune(<file>)` target for target
-  and argv for argv (and matches an independent s-expression parse of it).
-- `--run` parity: `run()`, with the build's `Print Libraries.` and the running of
-  the checks stubbed to record, runs the same targets and argvs as the dune rules,
-  differing only by the substituted theories/tools directories (for each library
-  rule, differing only by the `-Q` directory).
+- Module agreement: `checks(<repo libraries>, <examples>)` equals
+  `read_dune(<file>)` target for target and argv for argv (and matches an
+  independent s-expression parse of it).
 
 Runnable from any directory:
     python3 tools/test_kernel_checks.py
 """
 
-import contextlib
 import importlib.util
-import io
 import os
 import re
 import shutil
@@ -436,9 +428,9 @@ def fixture_rows(mod, tmp):
         % (EXTRA_EXAMPLE, rc, combined.strip()),
     )
 
-    # --- Module parity: checks() == read_dune() and --run substitution ------
+    # --- Module parity: checks() == read_dune() ------------------------------
     try:
-        rule_checks = mod.checks("%{workspace_root}/theories", "%{workspace_root}/tools", repo_libs, names)
+        rule_checks = mod.checks(repo_libs, names)
         dune_checks = mod.read_dune(dune_file)
         indep_checks = [
             parsed for _, _, form in parse_sexps_with_spans(dune_text)
@@ -446,56 +438,12 @@ def fixture_rows(mod, tmp):
         ]
         expect(
             rule_checks == dune_checks,
-            "K0: checks('%%{workspace_root}/theories', '%%{workspace_root}/tools', ...) == read_dune(<rendered file>) "
+            "K0: checks(<repo libraries>, <examples>) == read_dune(<rendered file>) "
             "(%d rules vs %d)" % (len(rule_checks), len(dune_checks)),
         )
         expect(
             dune_checks == indep_checks,
             "K0: read_dune(<rendered file>) agrees with independent s-exp parse (%d rules)" % len(indep_checks),
-        )
-
-        # --run: run() itself, with the build's Print Libraries and the running of the checks stubbed to
-        # record, so that the row reads the commands run() would run.  They must differ from the rules
-        # only by the substituted directories: run() names the real tools directory, its own.
-        sub_theories = "/run/theories"
-        sub_tools = mod.HERE
-        recorded = []
-        real = mod.libraries_from_build, mod.run_checks
-        mod.libraries_from_build = lambda theories, names: list(repo_libs)
-        mod.run_checks = lambda pairs: recorded.extend(pairs) or []
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                mod.run(sub_theories, names)
-        finally:
-            mod.libraries_from_build, mod.run_checks = real
-        # run() runs the installed-libraries check before the others; compare in the rules' order.
-        order = {t: i for i, (t, _) in enumerate(rule_checks)}
-        run_checks = sorted(recorded, key=lambda p: order.get(p[0], len(order)))
-        sub_mismatches = []
-        lib_mismatches = []
-        if len(run_checks) != len(rule_checks):
-            sub_mismatches.append("length %d != %d" % (len(run_checks), len(rule_checks)))
-        else:
-            for (t_rule, a_rule), (t_run, a_run) in zip(rule_checks, run_checks):
-                expected_run = [
-                    tok.replace("%{workspace_root}/theories", sub_theories)
-                       .replace("%{workspace_root}/tools", sub_tools)
-                    for tok in a_rule
-                ]
-                if t_run != t_rule or a_run != expected_run:
-                    sub_mismatches.append((t_rule, a_rule, a_run))
-                if t_rule.endswith(".checked") and t_rule != "installed.checked":
-                    diffs = [
-                        (idx, x, y)
-                        for idx, (x, y) in enumerate(zip(a_rule, a_run))
-                        if x != y
-                    ]
-                    if len(a_rule) != len(a_run) or diffs != [(3, "%{workspace_root}/theories", sub_theories)]:
-                        lib_mismatches.append((t_rule, diffs))
-        expect(
-            not sub_mismatches and not lib_mismatches,
-            "K0: --run (run() with its checks recorded) differs from dune rules only by substituted directories "
-            "(mismatches=%r, lib_mismatches=%r)" % (sub_mismatches[:3], lib_mismatches[:3]),
         )
     except Exception as exc:
         expect(False, "K0: checks()/read_dune() parity raised: %s" % exc)

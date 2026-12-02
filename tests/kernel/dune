@@ -13,9 +13,7 @@
 ; every target below, as it builds the stamps of tests/extraction/dune.
 ; Each target is an empty stamp that the rule writes after its check
 ; passes, so dune runs a check again only when one of its dependencies
-; changed.  `gen_kernel_checks.py --run` runs the same commands outside
-; dune; both take them from the script's checks(), so the two cannot
-; differ.  In an action of this directory, %{workspace_root} is the path to
+; changed.  In an action of this directory, %{workspace_root} is the path to
 ; _build/default, so %{workspace_root}/theories is the build tree's theories.
 ;
 ; ONE RULE PER LIBRARY of this repository that an example's Checker loads

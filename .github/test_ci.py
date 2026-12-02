@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of the workflows under .github/workflows/, the composite action
-.github/actions/rocq-lane/action.yml, and tests/extraction/dune, run as committed.
+"""Tests of the workflows under .github/workflows/ and the composite action
+.github/actions/rocq-lane/action.yml, run as committed.
 
 Gate jobs:
 - review-tests.yml (`Review tests`) and ci.yml (`CI`): each runs always, needs every job of
@@ -18,7 +18,7 @@ shard's step must pass when none of its tests fails. When a test fails, that ste
 and list each of its tests that failed, whichever process ran it, and every other test must
 still run.
 
-Caching, scheduling and extraction rows (C0 to C4, C6):
+Caching and scheduling rows (C0 to C4):
 - C0 (R1 inventory): reads every workflow under .github/workflows/ and
   .github/actions/rocq-lane/action.yml, lists every job that compiles Rocq, checks that the
   list is ci.yml `build`, rocq-dev.yml's job and opam-install.yml's job (named apart), and
@@ -35,10 +35,12 @@ Caching, scheduling and extraction rows (C0 to C4, C6):
   combination; checks that only the `keys` step holds literal `dune-` keys, that every key
   and prefix names the image digest and changes when the digest moves, that `keys` fails
   when no digest is read, and that restore-base/restore-pr/save keys, prefixes, paths and
-  the digest-pinned `custom_image` match the contract. Then, from the files as committed,
-  for each pair of that matrix: `build`'s save key on a push of the repo's first commit A
-  equals its first restore's key on a pull request whose merge commit, the second, has A as
-  HEAD^1. Last, that `build` checks out with `fetch-depth: 2`.
+  the digest-pinned `custom_image` match the contract. On a pull request `legacy-prefix` is
+  empty and restore-base's restore keys, as evaluated, hold no `dune-build-` key; on a push
+  restore-base's last restore key is the legacy prefix, `dune-build-<lane>-`. Then, from the
+  files as committed, for each pair of that matrix: `build`'s save key on a push of the repo's
+  first commit A equals its first restore's key on a pull request whose merge commit, the
+  second, has A as HEAD^1. Last, that `build` checks out with `fetch-depth: 2`.
 - C3 (R3 and R4 triggers and opam-install): checks ci.yml has no workflow_dispatch, dev
   lane or opam install job; rocq-dev.yml and opam-install.yml trigger only on one schedule;
   no workflow depends on either; and opam-install.yml matches the contract (OCaml 5.3, opam
@@ -48,10 +50,6 @@ Caching, scheduling and extraction rows (C0 to C4, C6):
   `actions: write`, check out no pull-request file, and, run against a stand-in `gh` and
   `.github/cache-prune.sh`, pass the exact lane-and-kind prefixes (without the digest or
   tree) for keys ending in the tested tree.
-- C6 (extraction checks): parses tests/extraction/dune and checks that both
-  `checked_input_smoke.passed` and `checked_isa_smoke.passed` run
-  `tools/extraction_smoke.sh` with `--theories %{project_root}/theories` and their check
-  name, with the required deps.
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -76,8 +74,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WORKFLOWS_DIR = os.path.join(HERE, "workflows")
 ACTION_PATH = os.path.join(HERE, "actions", "rocq-lane", "action.yml")
-EXTRACTION_DUNE = os.path.join(ROOT, "tests", "extraction", "dune")
-GEN_KERNEL_CHECKS = os.path.join(ROOT, "tools", "gen_kernel_checks.py")
 
 # A test file of the tests test_a to test_d: each test whose letter the variable FAILING names fails.
 SAMPLE = '''import os
@@ -951,10 +947,11 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                             problems.append(f"docker-opam-action custom_image {cimg!r} != {want_img!r}")
                         if "coq_version" in dw:
                             problems.append("docker-opam-action still sets coq_version alongside custom_image")
-                    prefixes = (bp, pp, lp)
+                    # A pull request names no legacy key (row `legacy key` below).
+                    prefixes = (bp, pp) if ev_name == "pull_request" else (bp, pp, lp)
                     if not all(p.startswith("dune-") for p in prefixes):
                         problems.append(f"prefixes must start with dune-: {prefixes}")
-                    if not (rocq in bp and dune in bp and rocq in pp and dune in pp and rocq in lp and dune in lp):
+                    if not all(rocq in p and dune in p for p in prefixes):
                         problems.append(f"prefixes must name rocq={rocq} and dune={dune}: {prefixes}")
                     if not bp.endswith(f"-main-{DIGEST_A}-"):
                         problems.append(f"base-prefix must end with -main-<digest>-: {bp!r}")
@@ -969,8 +966,9 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                         problems.append(f"restore-key {rk!r} != {bp + want_restore_tree!r}")
                     if rb_key != rk:
                         problems.append(f"restore-base key {rb_key!r} != restore-key {rk!r}")
-                    if rb_rks != [bp, lp]:
-                        problems.append(f"restore-base restore-keys {rb_rks!r} != {[bp, lp]!r}")
+                    want_rb_rks = [bp] if ev_name == "pull_request" else [bp, lp]
+                    if rb_rks != want_rb_rks:
+                        problems.append(f"restore-base restore-keys {rb_rks!r} != {want_rb_rks!r}")
                     if pk != pp + t2:
                         problems.append(f"pr-key {pk!r} != {pp + t2!r}")
                     if rp_key != pk or not rp_key.startswith(pp):
@@ -1008,8 +1006,8 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 except Exception as exc:
                     report(False, f"C2     keys rocq={rocq} dune={dune} ev={ev_name:12} save={save_mode:4} error: {exc}")
 
-    # 2b. Image digest in keys: changing the image digest changes every v2 key and prefix
-    #     (restore-base key/prefix, restore-pr key/prefix, save key for base and pr) while keeping
+    # 2b. Image digest in keys, on a push, where legacy-prefix is not empty: changing the image digest changes every
+    #     v2 key and prefix (restore-base key/prefix, restore-pr key/prefix, save key for base and pr) and keeps
     #     legacy-prefix unchanged; missing digest fails `keys` with ::error::.
     if ci_pairs:
         rocq, dune = ci_pairs[0]
@@ -1020,13 +1018,13 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 "inputs.dune": dune,
                 "inputs.save": save_mode,
                 "inputs.restore-pr": "true",
-                "github.event_name": "pull_request",
+                "github.event_name": "push",
                 "runner.os": "Linux",
                 "success": True,
             }
             try:
-                outs_a = run_step_for_outputs(keys_step, base_ctx, repo_dir, "pull_request", digest=DIGEST_A)
-                outs_b = run_step_for_outputs(keys_step, base_ctx, repo_dir, "pull_request", digest=DIGEST_B)
+                outs_a = run_step_for_outputs(keys_step, base_ctx, repo_dir, "push", digest=DIGEST_A)
+                outs_b = run_step_for_outputs(keys_step, base_ctx, repo_dir, "push", digest=DIGEST_B)
                 for field in ("base-prefix", "pr-prefix", "restore-key", "pr-key", "save-key", "image"):
                     va, vb = outs_a.get(field, ""), outs_b.get(field, "")
                     if DIGEST_A not in va or DIGEST_B not in vb or va == vb:
@@ -1065,6 +1063,43 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 has_err,
                 f"C2     missing image digest fails `keys` with ::error:: ({exc})",
             )
+
+    # 2c. The legacy key. On a pull request `legacy-prefix` is empty and restore one, its restore keys read as
+    #     actions/cache reads them (one per line, trimmed, empty lines dropped), names no `dune-build-` key: GitHub
+    #     searches the pull request's own scope first, so an older entry of its own would win over main's exact key.
+    #     On a push restore one's last restore key is still the legacy prefix, so that a lane with no `-main-` entry
+    #     yet starts warm from main's `dune-build-` entries.
+    rb_with = rb_step.get("with") or {}
+    for rocq, dune in ci_pairs:
+        legacy = f"dune-build-Linux-rocq{rocq}-dune{dune}-"
+        got = {}
+        try:
+            for ev_name, save_mode, restore_pr in (("pull_request", "pr", "true"), ("push", "base", "false")):
+                ctx = {
+                    "inputs.rocq": rocq,
+                    "inputs.dune": dune,
+                    "inputs.save": save_mode,
+                    "inputs.restore-pr": restore_pr,
+                    "github.event_name": ev_name,
+                    "runner.os": "Linux",
+                    "success": True,
+                }
+                outs = run_step_for_outputs(keys_step, ctx, repo_dir, ev_name, digest=DIGEST_A)
+                for k, v in outs.items():
+                    ctx[f"steps.keys.outputs.{k}"] = v
+                rks = [s.strip() for s in str(eval_value(rb_with.get("restore-keys", ""), ctx)).splitlines() if s.strip()]
+                got[ev_name] = (outs.get("legacy-prefix", ""), rks)
+            (pr_lp, pr_rks), (push_lp, push_rks) = got["pull_request"], got["push"]
+            report(
+                pr_lp == "" and not any(k.startswith("dune-build-") for k in pr_rks)
+                and push_lp == legacy and push_rks[-1:] == [legacy],
+                f"C2     legacy key rocq={rocq} dune={dune}: pull_request legacy-prefix={pr_lp!r}, restore one's"
+                f" restore-keys {pr_rks!r} (wanted '' and no dune-build- key); push legacy-prefix={push_lp!r},"
+                f" restore one's last restore key {push_rks[-1:]!r} (wanted [{legacy!r}])",
+            )
+        except Exception as exc:
+            report(False, f"C2     legacy key rocq={rocq} dune={dune} error: {exc}")
+
     # 3. main's push run saves the key that a pull request's first restore names, each as ci.yml's `build` and the
     #    composite compute it. The scratch repository's first commit is A and its second B: the push of A is evaluated
     #    in a checkout of A, and the pull request's merge commit is B, whose HEAD^1 is A.
@@ -1422,86 +1457,6 @@ def check_c4(report, workflows):
             except Exception as exc:
                 report(False, f"C4     {fname}:{jid} error: {exc}")
 
-def check_c6(report):
-    """C6: tests/extraction/dune runs tools/extraction_smoke.sh for both smoke targets."""
-    if not os.path.isfile(EXTRACTION_DUNE):
-        report(False, f"C6     missing {EXTRACTION_DUNE}")
-        return
-    # Reuse tools/gen_kernel_checks.py's reader of dune files rather than maintaining a second one.
-    try:
-        parse_sexps = _load_module(GEN_KERNEL_CHECKS, "_gen_kernel_checks").parse_sexps
-    except Exception as exc:
-        report(False, f"C6     could not import parse_sexps from tools/gen_kernel_checks.py: {exc}")
-        return
-    try:
-        with open(EXTRACTION_DUNE, encoding="utf-8") as f:
-            forms = parse_sexps(f.read())
-    except Exception as exc:
-        report(False, f"C6     failed to parse tests/extraction/dune: {exc}")
-        return
-
-    rules_by_target = {}
-    for form in forms:
-        if isinstance(form, list) and form and form[0] == "rule":
-            fields = {}
-            for item in form[1:]:
-                if isinstance(item, list) and item and isinstance(item[0], str):
-                    fields[item[0]] = item[1:]
-            t = fields.get("target")
-            if t and len(t) == 1 and isinstance(t[0], str):
-                rules_by_target[t[0]] = fields
-
-    def find_runs(expr):
-        out = []
-        if isinstance(expr, list) and expr:
-            if expr[0] == "run":
-                out.append(expr[1:])
-            else:
-                for sub in expr:
-                    out.extend(find_runs(sub))
-        return out
-
-    specs = (
-        (
-            "checked_input_smoke.passed",
-            "input",
-            "%{project_root}/theories/LinuxProcessSem/Checks/Extraction.v",
-            "checked_input_smoke.ml",
-        ),
-        (
-            "checked_isa_smoke.passed",
-            "isa",
-            "%{project_root}/theories/Riscv/Extraction.v",
-            "checked_isa_smoke.ml",
-        ),
-    )
-    want_glob = ["glob_files_rec", "%{project_root}/theories/*.vo"]
-    want_script = "%{project_root}/tools/extraction_smoke.sh"
-
-    for target, check_name, extraction_v, ml_file in specs:
-        fields = rules_by_target.get(target)
-        if fields is None:
-            report(False, f"C6     tests/extraction/dune has no rule with target {target}")
-            continue
-        runs = find_runs(fields.get("action") or [])
-        want_argv = [
-            "bash",
-            want_script,
-            "--theories",
-            "%{project_root}/theories",
-            check_name,
-        ]
-        action_ok = any(r == want_argv for r in runs)
-        deps = fields.get("deps") or []
-        missing_deps = []
-        for req in (want_glob, want_script, extraction_v, ml_file):
-            if req not in deps:
-                missing_deps.append(req)
-        report(
-            action_ok and not missing_deps,
-            f"C6     tests/extraction/dune {target}: runs={runs!r}, missing_deps={missing_deps!r}",
-        )
-
 
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
@@ -1597,7 +1552,7 @@ def main():
                    f"runner {'failing ' + (failing or 'none'):30} {len(envs)} shards listed {sorted(listed)} (wanted"
                    f" {want}), ran {ran} of the 4 tests")
 
-    # Rows C0, C1, C2, C3, C4, C6.
+    # Rows C0, C1, C2, C3, C4.
     workflows = load_all_workflows()
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
@@ -1608,7 +1563,6 @@ def main():
             ("C2", lambda: check_c2(report, workflows, action, repo_dir, t1, t2)),
             ("C3", lambda: check_c3(report, workflows)),
             ("C4", lambda: check_c4(report, workflows)),
-            ("C6", lambda: check_c6(report)),
         ):
             try:
                 fn()

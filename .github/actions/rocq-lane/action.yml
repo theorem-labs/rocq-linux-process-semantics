@@ -60,6 +60,19 @@ runs:
     # Restore two's key and the save's end in the tree of HEAD, the tree this
     # run builds. So a pull request whose base is main's tip restores exactly
     # the entry that main's push run of that tip saved under the same image.
+    #
+    # The legacy prefix, `dune-build-<lane>-`, is the prefix of the keys that
+    # main saved before it had `-main-` entries. Restore one names it, as its
+    # last restore key, only on a run that is not a pull request's: on a pull
+    # request this step writes it empty, and actions/cache drops an empty line
+    # of `restore-keys` (actions/cache v4, src/utils/actionUtils.ts,
+    # `getInputAsArray`). A push run on main has no pull-request scope, so a
+    # lane with no `-main-` entry yet starts warm from main's `dune-build-`
+    # entries. On a pull request, GitHub searches the pull request's own scope
+    # first, so an older entry of its own would win over main's exact key; so
+    # a pull request names no legacy key. Once a push saves `-main-` entries,
+    # the base prefix before the legacy key finds them first, and GitHub
+    # evicts the old entries after 7 days with no access.
     - name: The dune cache keys
       id: keys
       shell: bash
@@ -84,6 +97,7 @@ runs:
         tree=$(git rev-parse 'HEAD^{tree}')
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
           base_tree=$(git rev-parse 'HEAD^1^{tree}')
+          legacy_prefix=
         else
           base_tree=$tree
         fi
@@ -119,10 +133,11 @@ runs:
     # made under another toolchain is emptied with its own root and never mixes
     # with the other's.
     #
-    # Restore one's last restore key is the prefix of the keys that main saved
-    # before it had `-main-` entries. It serves until a push run on main saves
-    # the lane's first `-main-` entry, which the prefix before it then finds
-    # first.
+    # Restore one's last restore key is the legacy prefix, and only on a run
+    # that is not a pull request's: on a pull request, an older entry of the
+    # pull request's own scope would win over main's exact key, so the keys
+    # step writes the prefix empty there, and actions/cache drops the empty
+    # line (see the keys step).
     - name: Restore the dune cache (the base branch's entries)
       id: restore-base
       uses: actions/cache/restore@v4
@@ -160,11 +175,16 @@ runs:
         # `enabled`: under dune's default, `enabled-except-user-rules`, dune
         # 3.24.2 stores no Rocq or OCaml rule (only Melange rules opt in,
         # src/dune_rules/module_compilation.ml), and the cache stays empty.
-        # `enabled` also stores the user rules, the Python generators of
-        # theories/Examples/dune and tests/dune. Each one declares the files
-        # it reads, except gen_fd_lemmas.py: it runs rocq, and in `opam
-        # install`'s `dune build -p` it reads the installed decoder. So its
-        # rule depends on (universe), and dune never takes it from the cache.
+        # `enabled` also stores the user rules: the Python generators of
+        # theories/Examples/dune and tests/dune, the extraction checks of
+        # tests/extraction/dune and the kernel checks of tests/kernel/dune.
+        # Each one declares the files it reads, except three kinds, which
+        # depend on (universe), so dune never takes them from the cache:
+        # gen_fd_lemmas.py, which runs rocq and in `opam install`'s `dune
+        # build -p` reads the installed decoder; the check of the installed
+        # libraries; and each example's assumptions audit. The header of
+        # tests/kernel/dune says why each library's check is keyed on its
+        # own .vo alone.
         #
         # `copy`: opam builds the dependencies outside the workspace. A hard
         # link across two mounts fails (EXDEV), and then dune stores nothing
