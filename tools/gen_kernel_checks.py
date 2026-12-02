@@ -17,8 +17,8 @@ checks are one list, which this script holds:
 `rocqchk -norec L` loads L's closure with the checksums checked, and
 checks L alone.  So each run loads only its library's own closure, and no
 library is checked with universe constraints from outside its own closure
-loaded, as when each example had one rocqchk run over its whole closure;
-and a library that several examples load is checked once.
+loaded, as one rocqchk run over an example's whole closure would check
+it; and a library that several examples load is checked once.
 
 A `dune build` runs the list as the rules of tests/kernel/dune, which this
 script writes; that file's header says why each rule depends on what it
@@ -27,7 +27,8 @@ from checks(), so the rules and `--run` cannot differ.
 
 The examples are the directories theories/Examples/<name>/ that hold a
 Proof.v, found from this script's own place in the repository (its `..`),
-not from the current directory.  A library of this repository is a name
+not from the current directory; with --print-libraries, they are the
+names of the fixtures instead.  A library of this repository is a name
 that starts with `LinuxProcessSemantics.`, and LinuxProcessSemantics.A.B.C
 is the file theories/A/B/C.vo.
 
@@ -40,10 +41,14 @@ The list of libraries comes from one of two sources:
                          `From LinuxProcessSemantics.Examples.<name> Require
                          Checker.` and `Print Libraries.`, and the script
                          reads what it prints.
-  --print-libraries DIR  DIR/<name>.txt holds that output for each example:
-                         the fixtures of tools/testdata/print-libraries/
-                         <image>/, which CI printed on the 9.2, 9.3 and dev
-                         images.  It needs no build.
+  --print-libraries DIR  DIR/<name>.txt holds that output for each example
+                         <name>, and the examples are the names of these
+                         files: the fixtures of tools/testdata/
+                         print-libraries/<image>/ hold what the 9.2, 9.3
+                         and dev images print.  It needs no build, and it
+                         is for tools/test_kernel_checks.py: the fixtures do
+                         not follow the examples and their Checkers, so
+                         tests/kernel/dune comes from --theories.
 
 Usage:
   gen_kernel_checks.py (--theories DIR | --print-libraries DIR) [--out FILE]
@@ -115,11 +120,6 @@ HEADER = """\
 ;
 ;   python3 tools/gen_kernel_checks.py --theories _build/default/theories
 ;
-; or, with no build, from the fixtures of `Print Libraries.`:
-;
-;   python3 tools/gen_kernel_checks.py \\
-;     --print-libraries tools/testdata/print-libraries/9.2
-;
 ; After `dune build`, CI runs `gen_kernel_checks.py --check --theories
 ; _build/default/theories`, which fails when this file is not what the
 ; script writes from that build.  Nothing reads a target of this directory,
@@ -144,10 +144,9 @@ HEADER = """\
 ;
 ; L's .vo and the rocqchk binary are the whole key of its rule, so L's
 ; check runs whenever L's .vo changes, and only then.  Measured on Rocq
-; 9.2 and 9.3 (rows K3 of dispatch://INFRA-5568, runs 46692718759 and
-; 46697620704): a change of only a proof under Qed in
-; theories/Examples/cp_ns/cp_ns_defs.v made dune compile its four readers
-; again, and their .vo changed, so the library rules of all five ran.  The
+; 9.2 and 9.3, a change of only a proof under Qed in
+; theories/Examples/cp_ns/cp_ns_defs.v makes dune compile its four readers
+; again, and their .vo change, so the library rules of all five run.  The
 ; cause in Rocq's .vo is not found.  A library that a change does not reach
 ; keeps its .vo, and its check does not run.
 ; `(sandbox none)`: rocqchk loads the closure from the build tree, and the
@@ -186,9 +185,8 @@ HEADER = """\
 ; `Global.force_proof`), and a change to an opaque proof of a library in
 ; the closure can leave every reader's .vo and the Checker.vo the same
 ; bytes.  So no file that the rule can name decides its result: it depends
-; on (universe) and runs on every build, as the audit always has.  It
-; depends on the Checker.v and the Checker.vo, so that dune builds them
-; first.
+; on (universe) and runs on every build.  It depends on the Checker.v and
+; the Checker.vo, so that dune builds them first.
 """
 
 
@@ -197,7 +195,11 @@ class Failure(Exception):
 
 
 def jobs():
-    return len(os.sched_getaffinity(0))
+    """The CPUs that this process may run on: its affinity where Python has
+    one (Linux), else the machine's count, else 1."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 
 def examples(root):
@@ -205,6 +207,17 @@ def examples(root):
     directory = os.path.join(root, "theories", "Examples")
     return sorted(name for name in os.listdir(directory)
                   if os.path.isfile(os.path.join(directory, name, "Proof.v")))
+
+
+def fixture_examples(directory):
+    """The sorted names <name> of the fixtures DIRECTORY/<name>.txt.  They
+    are the examples of --print-libraries, so that what it writes or checks
+    depends on the fixtures alone."""
+    try:
+        files = os.listdir(directory)
+    except OSError as e:
+        raise Failure("cannot read %s: %s" % (directory, e.strerror))
+    return sorted(f[:-len(".txt")] for f in files if f.endswith(".txt"))
 
 
 def loaded_libraries(text):
@@ -433,7 +446,7 @@ def differences(text, libraries, examples):
                         " ".join(want[target])))
         elif target.endswith(ASSUMPTIONS):
             problems.append("an assumptions rule for %s, which is no "
-                            "example with a Proof.v"
+                            "example of the list"
                             % target[:-len(ASSUMPTIONS)])
         elif target.endswith(CHECKED):
             problems.append("a rule checks the library %s, which no "
@@ -607,8 +620,8 @@ def main():
                         help="the build directory of the theories, such as "
                              "_build/default/theories")
     source.add_argument("--print-libraries", metavar="DIR",
-                        help="a directory of Print Libraries fixtures, "
-                             "<name>.txt for each example")
+                        help="for the tests: a directory of Print Libraries "
+                             "fixtures, <name>.txt for each example <name>")
     ap.add_argument("--out", metavar="FILE",
                     help="write mode: the file to write (default: %s)"
                          % DUNE_FILE_SHOWN)
@@ -636,10 +649,15 @@ def main():
         if args.installed:
             run_installed(args.theories, args.names)
             return
-        names = examples(ROOT)
+        if args.print_libraries:
+            names = fixture_examples(args.print_libraries)
+            none = "no fixture <name>.txt in %s" % args.print_libraries
+        else:
+            names = examples(ROOT)
+            none = ("no example with a Proof.v under %s"
+                    % os.path.join(ROOT, "theories", "Examples"))
         if not names:
-            raise Failure("no example with a Proof.v under %s"
-                          % os.path.join(ROOT, "theories", "Examples"))
+            raise Failure(none)
         if args.run:
             run(args.theories, names)
             return

@@ -22,7 +22,7 @@
 ;
 ; A plain `dune build` builds the file targets of this directory but not
 ; its `default` alias, so each check is a rule with a target: as
-; `(rule (alias default) ...)` the checks ran only under
+; `(rule (alias default) ...)` the checks would run only under
 ; `dune build @default`, which no CI lane runs.  The script prints each
 ; command, the test prints one line per check to the build log, and a
 ; failed check exits non-zero, which fails the build and names the check;

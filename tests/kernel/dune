@@ -4,11 +4,6 @@
 ;
 ;   python3 tools/gen_kernel_checks.py --theories _build/default/theories
 ;
-; or, with no build, from the fixtures of `Print Libraries.`:
-;
-;   python3 tools/gen_kernel_checks.py \
-;     --print-libraries tools/testdata/print-libraries/9.2
-;
 ; After `dune build`, CI runs `gen_kernel_checks.py --check --theories
 ; _build/default/theories`, which fails when this file is not what the
 ; script writes from that build.  Nothing reads a target of this directory,
@@ -33,10 +28,9 @@
 ;
 ; L's .vo and the rocqchk binary are the whole key of its rule, so L's
 ; check runs whenever L's .vo changes, and only then.  Measured on Rocq
-; 9.2 and 9.3 (rows K3 of dispatch://INFRA-5568, runs 46692718759 and
-; 46697620704): a change of only a proof under Qed in
-; theories/Examples/cp_ns/cp_ns_defs.v made dune compile its four readers
-; again, and their .vo changed, so the library rules of all five ran.  The
+; 9.2 and 9.3, a change of only a proof under Qed in
+; theories/Examples/cp_ns/cp_ns_defs.v makes dune compile its four readers
+; again, and their .vo change, so the library rules of all five run.  The
 ; cause in Rocq's .vo is not found.  A library that a change does not reach
 ; keeps its .vo, and its check does not run.
 ; `(sandbox none)`: rocqchk loads the closure from the build tree, and the
@@ -75,9 +69,8 @@
 ; `Global.force_proof`), and a change to an opaque proof of a library in
 ; the closure can leave every reader's .vo and the Checker.vo the same
 ; bytes.  So no file that the rule can name decides its result: it depends
-; on (universe) and runs on every build, as the audit always has.  It
-; depends on the Checker.v and the Checker.vo, so that dune builds them
-; first.
+; on (universe) and runs on every build.  It depends on the Checker.v and
+; the Checker.vo, so that dune builds them first.
 
 (rule
  (target LinuxProcessSemantics.Common.AllocSim.checked)

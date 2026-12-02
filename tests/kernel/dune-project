@@ -1,12 +1,10 @@
 (lang dune 3.22)
 ; This directory is a dune project of its own, at dune language 3.22, so
 ; that the rules of tests/kernel/dune may keep (sandbox none).  From
-; language 3.23 dune sandboxes every user rule and refuses (sandbox none)
-; (ocaml/dune#13805, "Starting from 3.23, user rules are sandboxed by
-; default").  A kernel-check rule needs the build tree's closure of its
-; library: `rocqchk -norec L` loads every library that L depends on, and
-; a sandbox holds only the files a rule names.  D1 of
-; dispatch://INFRA-5568/artifact/plan-md keys each rule on L's own .vo
+; language 3.23 dune sandboxes every user rule and refuses (sandbox none).
+; A kernel-check rule needs the build tree's closure of its library:
+; `rocqchk -norec L` loads every library that L depends on, and a sandbox
+; holds only the files a rule names.  Each rule is keyed on L's own .vo
 ; instead of naming that closure; the header of tests/kernel/dune says why
 ; that key is sound and what a change of an opaque proof runs again.  The
 ; rest of the repository keeps 3.23.  Paths in this directory's rules start
