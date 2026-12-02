@@ -15,12 +15,6 @@ inputs:
   dune:
     description: The version of dune that builds the tree, built beside the image's switch.
     required: true
-  targets:
-    description: The targets of `dune build`; empty builds the whole tree.
-    default: ''
-  checks:
-    description: "'true' runs the checks after `dune build`; 'false' runs the build alone."
-    default: 'true'
   restore-pr:
     description: "'true' also restores the pull request's own entries, beside the base branch's."
     default: 'false'
@@ -39,28 +33,33 @@ runs:
     # .github/dune-cache-toolchain.sh empties the cache when the toolchain
     # changed. The key decides only which entries are on disk. It never decides
     # which entry a rule uses, so it can fall back to a prefix. When a lane's
-    # image moves, its entries miss (dune keys on the rocq binary), and the
-    # cache is emptied if a plugin or a package changed.
+    # image moves, its digest changes, so the keys change with it: a run builds
+    # cold once and saves under the new digest, and later runs on that image
+    # reuse it.
     #
     # Each lane has two kinds of key, and neither prefix is a prefix of the
-    # other. `-main-<tree>` holds main's entries: ci.yml's lanes save them on
-    # each push to main, and rocq-dev.yml its own lane's once a day.
-    # `-pr-<tree>` holds a pull request's own entries, which its run saves
-    # when the pull request comes from a branch of this repository; a fork's
+    # other. `-main-<digest>-<tree>` holds main's entries: ci.yml's lanes save
+    # them on each push to main, and rocq-dev.yml its own lane's once a day.
+    # `-pr-<digest>-<tree>` holds a pull request's own entries, which its run
+    # saves when the pull request comes from a branch of this repository; a fork's
     # pull request saves nothing. GitHub scopes a cache to the ref that saved
     # it, so a pull request's entries serve only its own later runs: they can
     # hold whatever its own code wrote, and its author already controls its
     # workflow. main's entries come from runs on main, which read main's scope
     # alone.
     #
-    # This step writes every key, and no other step names one. On a pull
-    # request, restore one's key ends in the tree of HEAD^1: GitHub checks out
-    # the pull request's merge commit, whose first parent is the base commit
-    # (the caller's checkout fetches it with `fetch-depth: 2`). On every other
-    # event it ends in the tree of HEAD. Restore two's key and the save's end
-    # in the tree of HEAD, the tree this run builds. So a pull request whose
-    # base is main's tip restores exactly the entry that main's push run of
-    # that tip saved.
+    # This step pulls the lane's image, reads its repository digest, and writes
+    # every key; no other step names a key. The build step below runs that
+    # exact digest-pinned image (which is already local, so it does not pull
+    # twice). Putting `<digest>` after `-main-` / `-pr-` keeps a prefix without
+    # the digest or the tree (`${key%-*-*}-`) for the prune jobs to clear
+    # entries of older digests too. On a pull request, restore one's key ends in
+    # the tree of HEAD^1: GitHub checks out the pull request's merge commit,
+    # whose first parent is the base commit (the caller's checkout fetches it
+    # with `fetch-depth: 2`). On every other event it ends in the tree of HEAD.
+    # Restore two's key and the save's end in the tree of HEAD, the tree this
+    # run builds. So a pull request whose base is main's tip restores exactly
+    # the entry that main's push run of that tip saved under the same image.
     - name: The dune cache keys
       id: keys
       shell: bash
@@ -69,9 +68,18 @@ runs:
         DUNE: ${{ inputs.dune }}
         SAVE: ${{ inputs.save }}
       run: |
+        repo="rocq/rocq-prover"
+        docker pull "$repo:$ROCQ"
+        image=$(docker image inspect --format '{{json .RepoDigests}}' "$repo:$ROCQ" \
+          | jq -r --arg p "$repo@sha256:" 'first(.[] | select(startswith($p))) // empty')
+        digest=${image#"$repo@sha256:"}
+        if [ -z "$image" ] || ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::could not read sha256 repository digest for $repo:$ROCQ (got: $image)"
+          exit 1
+        fi
         lane="$RUNNER_OS-rocq$ROCQ-dune$DUNE"
-        base_prefix="dune-v2-build-$lane-main-"
-        pr_prefix="dune-v2-build-$lane-pr-"
+        base_prefix="dune-v2-build-$lane-main-$digest-"
+        pr_prefix="dune-v2-build-$lane-pr-$digest-"
         legacy_prefix="dune-build-$lane-"
         tree=$(git rev-parse 'HEAD^{tree}')
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -86,28 +94,24 @@ runs:
           *) echo "::error::save must be base, pr or none: $SAVE"; exit 1 ;;
         esac
         {
+          echo "image=$image"
           echo "base-prefix=$base_prefix"
           echo "pr-prefix=$pr_prefix"
           echo "legacy-prefix=$legacy_prefix"
           echo "restore-key=$base_prefix$base_tree"
           echo "pr-key=$pr_prefix$tree"
-          echo "save-prefix=$save_prefix"
           echo "save-key=${save_prefix:+$save_prefix$tree}"
         } | tee -a "$GITHUB_OUTPUT"
 
     # Two restores, into two roots. Restore one takes main's entries: the entry
     # of the base tree when there is one (main's prune keeps its newest entry
     # of each lane, so there is one while the base is main's tip), else main's
-    # newest by prefix. Restore two takes the pull request's own newest entry,
-    # which holds what its earlier pushes built. One restore by one prefix for
-    # both kinds stops at the pull request's own entry, because GitHub searches
-    # the pull request's scope before main's: #152's run of b288d02 took its
-    # own entry from before #153, not main's newer one, and compiled 477 files.
-    # A restore of main's entries alone makes each push rebuild the pull
-    # request's whole difference from main again. Over the 232 pull-request
-    # runs of 2026-11-16 to 2026-11-29, a model of the three gives 22 runs that
-    # recompile half the tree or more with one prefix, 25 with main's entries
-    # alone, and 17 with both restores.
+    # newest for this image by prefix. Restore two takes the pull request's own
+    # newest entry for this image, which holds what its earlier pushes built.
+    # One restore by one prefix for both kinds stops at the pull request's own
+    # entry, because GitHub searches the pull request's scope before main's. A
+    # restore of main's entries alone rebuilds the pull request's whole
+    # difference from main on each push.
     #
     # Each root keeps the toolchain stamps of the run that filled it. So the
     # lane checks each root against the toolchain by itself, and only then
@@ -138,10 +142,9 @@ runs:
         key: ${{ steps.keys.outputs.pr-key }}
         restore-keys: ${{ steps.keys.outputs.pr-prefix }}
 
-    - uses: rocq-prover/docker-opam-action@126d4ac196f8133729a1cb0d2aa1ee7106efec58 # master on 2026-12-01
+    - uses: rocq-prover/docker-opam-action@126d4ac196f8133729a1cb0d2aa1ee7106efec58 # master
       with:
-        # The action keeps its historical input name.
-        coq_version: ${{ inputs.rocq }}
+        custom_image: ${{ steps.keys.outputs.image }}
         before_install: |
           startGroup "Fix workspace permissions"
             sudo chown -R $(id -u):$(id -g) .
@@ -287,30 +290,28 @@ runs:
             [ "$soft $hard" = "131072 131072" ] || {
               echo "stack limit is $soft/$hard, refusing"; exit 2; }
           endGroup
-          startGroup "Build ${{ inputs.targets || 'everything' }} (dune build)"
-            opam exec -- "$DUNE" build --display short ${{ inputs.targets }}
+          startGroup "Build everything (dune build)"
+            opam exec -- "$DUNE" build --display short
           endGroup
-          if [ "${{ inputs.checks }}" = true ]; then
-            startGroup "Check the generated Checker.v files"
-              python3 tools/gen_checker.py --check
-              python3 tools/gen_checker.py --verify
-              python3 tools/test_gen_checker.py
-            endGroup
-            # `dune build` above ran the kernel checks, the rules of
-            # tests/kernel/dune.  Nothing reads their targets, so a rule
-            # that the file lacks is a check that silently never runs:
-            # --check reads this build's Print Libraries of each Checker
-            # (so it runs in the switch) and fails when the file lacks a
-            # rule for a library or an example, or is not what the script
-            # writes.
-            startGroup "Check the kernel-check rules (tests/kernel/dune)"
-              opam exec -- python3 tools/gen_kernel_checks.py --check --theories _build/default/theories
-              python3 tools/test_kernel_checks.py
-            endGroup
-            startGroup "Test elf-snapshot"
-              python3 tools/test_elf_snapshot.py
-            endGroup
-          fi
+          startGroup "Check the generated Checker.v files"
+            python3 tools/gen_checker.py --check
+            python3 tools/gen_checker.py --verify
+            python3 tools/test_gen_checker.py
+          endGroup
+          # `dune build` above ran the kernel checks, the rules of
+          # tests/kernel/dune.  Nothing reads their targets, so a rule
+          # that the file lacks is a check that silently never runs:
+          # --check reads this build's Print Libraries of each Checker
+          # (so it runs in the switch) and fails when the file lacks a
+          # rule for a library or an example, or is not what the script
+          # writes.
+          startGroup "Check the kernel-check rules (tests/kernel/dune)"
+            opam exec -- python3 tools/gen_kernel_checks.py --check --theories _build/default/theories
+            python3 tools/test_kernel_checks.py
+          endGroup
+          startGroup "Test elf-snapshot"
+            python3 tools/test_elf_snapshot.py
+          endGroup
           startGroup "Trim the dune cache"
             opam exec -- "$DUNE" cache trim --size=2500MB
             # dune writes some entries readable by their owner only, and the
@@ -337,10 +338,10 @@ runs:
     # the build. A lane that failed saves nothing: this step has no always().
     # A save of a key that exists already only logs a warning, so the step
     # reads no restore's `cache-hit`: a second run of one tree (a re-run, or a
-    # push that brings a tree back) saves nothing, even when the toolchain
-    # check emptied the cache, and the next run of another tree saves again.
+    # push that brings a tree back) under the same image digest saves nothing,
+    # and a new image digest or a new tree writes a new key and saves again.
     # After the saves, the caller's prune job deletes the older entries of each
-    # lane on that ref.
+    # lane on that ref, including entries from older image digests.
     - name: Save the dune cache
       id: save
       if: inputs.save != 'none'

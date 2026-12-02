@@ -26,17 +26,19 @@ Caching, scheduling and extraction rows (C0 to C4, C6):
   a git tree from `git rev-parse`.
 - C1 (R1 saves): evaluates each workflow's `on:`, job `if:`, caller `save:` input, and
   composite save `if:` across push (main and other branch), pull_request (this repo and
-  fork), workflow_dispatch (person, bot, and person re-run of bot), and schedule. Checks
-  that ci.yml `build` saves `-main-` on a push to main and only then, and `-pr-` on a pull
-  request from this repo and only then; rocq-dev.yml saves only on schedule; nothing saves
-  on a fork's pull request; and no unknown job saves a cache.
+  fork), workflow_dispatch (person), and schedule. Checks that ci.yml `build` saves `-main-`
+  on a push to main and only then, and `-pr-` on a pull request from this repo and only
+  then; rocq-dev.yml saves only on schedule; nothing saves on a fork's pull request; and no
+  unknown job saves a cache.
 - C2 (R1 keys): runs the composite action's `keys` step in a two-commit scratch git repo
-  for each pair of ci.yml `build`'s matrix and each save/event combination; checks that
-  only the `keys` step holds literal `dune-` keys, and that restore-base/restore-pr/save
-  keys, prefixes and paths match the contract. Then, from the files as committed, for each
-  pair of that matrix: `build`'s save key on a push of the repo's first commit A equals its
-  first restore's key on a pull request whose merge commit, the second, has A as HEAD^1.
-  Last, that `build` checks out with `fetch-depth: 2`.
+  with a stand-in `docker` for each pair of ci.yml `build`'s matrix and each save/event
+  combination; checks that only the `keys` step holds literal `dune-` keys, that every key
+  and prefix names the image digest and changes when the digest moves, that `keys` fails
+  when no digest is read, and that restore-base/restore-pr/save keys, prefixes, paths and
+  the digest-pinned `custom_image` match the contract. Then, from the files as committed,
+  for each pair of that matrix: `build`'s save key on a push of the repo's first commit A
+  equals its first restore's key on a pull request whose merge commit, the second, has A as
+  HEAD^1. Last, that `build` checks out with `fetch-depth: 2`.
 - C3 (R3 and R4 triggers and opam-install): checks ci.yml has no workflow_dispatch, dev
   lane or opam install job; rocq-dev.yml and opam-install.yml trigger only on one schedule;
   no workflow depends on either; and opam-install.yml matches the contract (OCaml 5.3, opam
@@ -44,7 +46,8 @@ Caching, scheduling and extraction rows (C0 to C4, C6):
   cache).
 - C4 (prune): checks that the prune jobs of ci.yml and rocq-dev.yml each hold
   `actions: write`, check out no pull-request file, and, run against a stand-in `gh` and
-  `.github/cache-prune.sh`, pass the exact prefixes for keys ending in the tested tree.
+  `.github/cache-prune.sh`, pass the exact lane-and-kind prefixes (without the digest or
+  tree) for keys ending in the tested tree.
 - C6 (extraction checks): parses tests/extraction/dune and checks that both
   `checked_input_smoke.passed` and `checked_isa_smoke.passed` run
   `tools/extraction_smoke.sh` with `--theories %{project_root}/theories` and their check
@@ -118,9 +121,9 @@ OPAM_USE_INSTALLED_RUN = (
 
 REPO = "theorem-labs/rocq-linux-process-semantics"
 FORK = "alice/rocq-linux-process-semantics"
-BOT = "github-actions[bot]"
 COMPOSITE_USES = "./.github/actions/rocq-lane"
-
+DIGEST_A = "a" * 64
+DIGEST_B = "b" * 64
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
     r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?)\b"
@@ -137,8 +140,6 @@ C1_EVENTS = (
         "github.ref": "refs/heads/main",
         "github.ref_name": "main",
         "github.repository": REPO,
-        "github.actor": "alice",
-        "github.triggering_actor": "alice",
         "github.event.repository.default_branch": "main",
     }),
     ("push-other", {
@@ -146,8 +147,6 @@ C1_EVENTS = (
         "github.ref": "refs/heads/feature",
         "github.ref_name": "feature",
         "github.repository": REPO,
-        "github.actor": "alice",
-        "github.triggering_actor": "alice",
         "github.event.repository.default_branch": "main",
     }),
     ("pr-repo", {
@@ -157,8 +156,6 @@ C1_EVENTS = (
         "github.base_ref": "main",
         "github.head_ref": "feature",
         "github.repository": REPO,
-        "github.actor": "alice",
-        "github.triggering_actor": "alice",
         "github.event.pull_request.head.repo.full_name": REPO,
         "github.event.repository.default_branch": "main",
     }),
@@ -169,8 +166,6 @@ C1_EVENTS = (
         "github.base_ref": "main",
         "github.head_ref": "patch-1",
         "github.repository": REPO,
-        "github.actor": "alice",
-        "github.triggering_actor": "alice",
         "github.event.pull_request.head.repo.full_name": FORK,
         "github.event.repository.default_branch": "main",
     }),
@@ -179,26 +174,6 @@ C1_EVENTS = (
         "github.ref": "refs/heads/main",
         "github.ref_name": "main",
         "github.repository": REPO,
-        "github.actor": "alice",
-        "github.triggering_actor": "alice",
-        "github.event.repository.default_branch": "main",
-    }),
-    ("dispatch-bot", {
-        "github.event_name": "workflow_dispatch",
-        "github.ref": "refs/heads/main",
-        "github.ref_name": "main",
-        "github.repository": REPO,
-        "github.actor": BOT,
-        "github.triggering_actor": BOT,
-        "github.event.repository.default_branch": "main",
-    }),
-    ("dispatch-bot-rerun-person", {
-        "github.event_name": "workflow_dispatch",
-        "github.ref": "refs/heads/main",
-        "github.ref_name": "main",
-        "github.repository": REPO,
-        "github.actor": BOT,
-        "github.triggering_actor": "alice",
         "github.event.repository.default_branch": "main",
     }),
     ("schedule", {
@@ -206,12 +181,48 @@ C1_EVENTS = (
         "github.ref": "refs/heads/main",
         "github.ref_name": "main",
         "github.repository": REPO,
-        "github.actor": BOT,
-        "github.triggering_actor": BOT,
         "github.event.repository.default_branch": "main",
     }),
 )
 
+# Stand-in `docker` for steps that pull and inspect rocq/rocq-prover:<tag>: records pulls and
+# answers `image inspect` with `["rocq/rocq-prover@sha256:<FAKE_DOCKER_DIGEST>"]` (or `[]` when
+# FAKE_DOCKER_DIGEST is empty), failing if `inspect` runs before `pull`.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  pull)
+    shift
+    printf '%s\n' "$1" >> "$FAKE_DOCKER_PULLED"
+    ;;
+  image)
+    shift
+    [ "${1:-}" = inspect ] || { echo "stub docker: unsupported image subcommand: $*" >&2; exit 9; }
+    shift
+    ref=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --format|-f) shift 2 ;;
+        --format=*) shift ;;
+        *) ref=$1; shift ;;
+      esac
+    done
+    if ! grep -Fxq -- "$ref" "$FAKE_DOCKER_PULLED" 2>/dev/null; then
+      echo "stub docker: inspect before pull for $ref" >&2
+      exit 1
+    fi
+    if [ -n "${FAKE_DOCKER_DIGEST:-}" ]; then
+      printf '["rocq/rocq-prover@sha256:%s"]\n' "$FAKE_DOCKER_DIGEST"
+    else
+      printf '[]\n'
+    fi
+    ;;
+  *)
+    echo "stub docker: unsupported subcommand: $*" >&2
+    exit 9
+    ;;
+esac
+"""
 # Stand-in `gh` for C4: answers commit tree lookup and actions/caches listing with key/ref
 # filtering, running real `jq` for `--jq`.
 PRUNE_FAKE_GH = r"""#!/usr/bin/env bash
@@ -482,19 +493,26 @@ def make_scratch_repo():
     return tmp, t1, t2
 
 
-def run_step_for_outputs(step, ctx, repo_dir, event_name):
+def run_step_for_outputs(step, ctx, repo_dir, event_name, digest=DIGEST_A):
     """Run a bash step in REPO_DIR with interpolated env and script; return its GITHUB_OUTPUT dict."""
-    out_file = tempfile.NamedTemporaryFile(prefix="gh-out-", delete=False)
-    out_file.close()
+    stub_dir = tempfile.mkdtemp(prefix="test-ci-step-")
+    out_path = os.path.join(stub_dir, "gh-out")
+    open(out_path, "w", encoding="utf-8").close()
+    docker_path = os.path.join(stub_dir, "docker")
+    with open(docker_path, "w", encoding="utf-8") as f:
+        f.write(FAKE_DOCKER)
+    os.chmod(docker_path, os.stat(docker_path).st_mode | stat.S_IXUSR)
     try:
         env = {
-            "PATH": os.environ.get("PATH", ""),
+            "PATH": stub_dir + ":" + os.environ.get("PATH", ""),
             "HOME": repo_dir,
             "RUNNER_OS": "Linux",
             "GITHUB_EVENT_NAME": event_name,
-            "GITHUB_OUTPUT": out_file.name,
+            "GITHUB_OUTPUT": out_path,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
+            "FAKE_DOCKER_PULLED": os.path.join(stub_dir, "pulled"),
+            "FAKE_DOCKER_DIGEST": "" if digest is None else digest,
         }
         for k, v in (step.get("env") or {}).items():
             ev = eval_value(v, ctx)
@@ -509,11 +527,9 @@ def run_step_for_outputs(step, ctx, repo_dir, event_name):
                 f"step {step.get('id') or step.get('name')!r} exited {r.returncode}: "
                 f"{(r.stderr or r.stdout).strip()}"
             )
-        return _test_review().outputs(out_file.name)
+        return _test_review().outputs(out_path)
     finally:
-        if os.path.exists(out_file.name):
-            os.unlink(out_file.name)
-
+        shutil.rmtree(stub_dir)
 
 def _step_compiles_rocq(step, action):
     """True if STEP compiles Rocq directly or invokes an action that does."""
@@ -587,7 +603,7 @@ def _cache_feeder_ids(steps):
     return ids
 
 
-def evaluate_job_caches(job, action, event_ctx, repo_dir):
+def evaluate_job_caches(job, action, event_ctx, repo_dir, digest=DIGEST_A):
     """Evaluate the cache restore/save steps of JOB, and of each local composite action it calls, for each matrix
     entry. One walk serves the job's steps and the composite's: it runs each step whose outputs a cache step of the
     same steps reads, and evaluates each cache step.
@@ -606,7 +622,7 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir):
             sid = st.get("id")
             uses = str(st.get("uses") or "")
             if sid in needed_ids and isinstance(st.get("run"), str):
-                for k, v in run_step_for_outputs(st, ctx, repo_dir, event_name).items():
+                for k, v in run_step_for_outputs(st, ctx, repo_dir, event_name, digest=digest).items():
                     ctx[f"steps.{sid}.outputs.{k}"] = v
             kind = _cache_step_kind(uses)
             if kind:
@@ -778,14 +794,15 @@ def check_c1(report, workflows, action, repo_dir, trees):
                     )
                 else:
                     want_path = ".dune-cache-pr" if want_kind == "-pr-" else ".dune-cache"
+                    want_suffix = f"{want_kind}{DIGEST_A}-"
                     ok = bool(saved_records) and all(
-                        p.startswith("dune-") and p.endswith(want_kind) and path == want_path
+                        p.startswith("dune-") and p.endswith(want_suffix) and path == want_path
                         for _, p, path in saved_records
                     )
                     got_desc = [(p, path) for _, p, path in saved_records] if saved_records else "none"
                     report(
                         ok,
-                        f"C1     {fname}:{jid} on {ev_label:26} saves {got_desc} (wanted *{want_kind} at {want_path})",
+                        f"C1     {fname}:{jid} on {ev_label:26} saves {got_desc} (wanted *{want_kind}<digest>- at {want_path})",
                     )
             except Exception as exc:
                 report(False, f"C1     {fname}:{jid} on {ev_label:26} error: {exc}")
@@ -879,6 +896,11 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
     ci_build = ((ci_wf or {}).get("jobs") or {}).get("build")
     ci_pairs = matrix_rocq_dune(ci_build) if ci_build else []
 
+    docker_step = next(
+        (st for st in asteps if str(st.get("uses") or "").startswith("rocq-prover/docker-opam-action@")),
+        None,
+    )
+
     # 2. Run `keys` step for each (rocq, dune), event in (pull_request, push, schedule), save in (base, pr, none).
     for rocq, dune in ci_pairs:
         for ev_name, want_restore_tree in (("pull_request", t1), ("push", t2), ("schedule", t2)):
@@ -893,16 +915,16 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                     "success": True,
                 }
                 try:
-                    outs = run_step_for_outputs(keys_step, ctx, repo_dir, ev_name)
+                    outs = run_step_for_outputs(keys_step, ctx, repo_dir, ev_name, digest=DIGEST_A)
                     for k, v in outs.items():
                         ctx[f"steps.keys.outputs.{k}"] = v
+                    img = outs.get("image", "")
                     bp = outs.get("base-prefix", "")
                     pp = outs.get("pr-prefix", "")
                     lp = outs.get("legacy-prefix", "")
                     rk = outs.get("restore-key", "")
                     pk = outs.get("pr-key", "")
                     sk = outs.get("save-key", "")
-                    sp = outs.get("save-prefix", "")
 
                     rb_key = str(eval_value((rb_step.get("with") or {}).get("key", ""), ctx))
                     rb_rks = [s.strip() for s in str(eval_value((rb_step.get("with") or {}).get("restore-keys", ""), ctx)).splitlines() if s.strip()]
@@ -917,11 +939,29 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                     sv_runs = eval_if(sv_step.get("if"), ctx)
 
                     problems = []
+                    want_img = f"rocq/rocq-prover@sha256:{DIGEST_A}"
+                    if img != want_img:
+                        problems.append(f"image output {img!r} != {want_img!r}")
+                    if docker_step is None:
+                        problems.append("missing rocq-prover/docker-opam-action step")
+                    else:
+                        dw = docker_step.get("with") or {}
+                        cimg = str(eval_value(dw.get("custom_image", ""), ctx))
+                        if cimg != want_img:
+                            problems.append(f"docker-opam-action custom_image {cimg!r} != {want_img!r}")
+                        if "coq_version" in dw:
+                            problems.append("docker-opam-action still sets coq_version alongside custom_image")
                     prefixes = (bp, pp, lp)
                     if not all(p.startswith("dune-") for p in prefixes):
                         problems.append(f"prefixes must start with dune-: {prefixes}")
                     if not (rocq in bp and dune in bp and rocq in pp and dune in pp and rocq in lp and dune in lp):
                         problems.append(f"prefixes must name rocq={rocq} and dune={dune}: {prefixes}")
+                    if not bp.endswith(f"-main-{DIGEST_A}-"):
+                        problems.append(f"base-prefix must end with -main-<digest>-: {bp!r}")
+                    if not pp.endswith(f"-pr-{DIGEST_A}-"):
+                        problems.append(f"pr-prefix must end with -pr-<digest>-: {pp!r}")
+                    if DIGEST_A in lp:
+                        problems.append(f"legacy-prefix must not contain digest: {lp!r}")
                     for a, b in itertools.permutations(prefixes, 2):
                         if a and b and a.startswith(b):
                             problems.append(f"prefix overlap: {b!r} prefixes {a!r}")
@@ -944,22 +984,22 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                     if save_mode == "base":
                         if not sv_runs:
                             problems.append("save step did not run for save=base")
-                        if sp != bp or sk != bp + t2 or sv_key != sk:
-                            problems.append(f"save=base key/prefix mismatch: sp={sp!r}, sk={sk!r}, sv_key={sv_key!r}")
+                        if sk != bp + t2 or sv_key != sk:
+                            problems.append(f"save=base key mismatch: sk={sk!r}, sv_key={sv_key!r}")
                         if sv_path != rb_path:
                             problems.append(f"save=base path {sv_path!r} != restore-base path {rb_path!r}")
                     elif save_mode == "pr":
                         if not sv_runs:
                             problems.append("save step did not run for save=pr")
-                        if sp != pp or sk != pp + t2 or sv_key != sk:
-                            problems.append(f"save=pr key/prefix mismatch: sp={sp!r}, sk={sk!r}, sv_key={sv_key!r}")
+                        if sk != pp + t2 or sv_key != sk:
+                            problems.append(f"save=pr key mismatch: sk={sk!r}, sv_key={sv_key!r}")
                         if sv_path != rp_path:
                             problems.append(f"save=pr path {sv_path!r} != restore-pr path {rp_path!r}")
                     else:
                         if sv_runs:
                             problems.append("save step ran for save=none")
-                        if sp != "" or sk != "":
-                            problems.append(f"save=none outputs not empty: sp={sp!r}, sk={sk!r}")
+                        if sk != "":
+                            problems.append(f"save=none output not empty: sk={sk!r}")
                     report(
                         not problems,
                         f"C2     keys rocq={rocq} dune={dune} ev={ev_name:12} save={save_mode:4}"
@@ -968,6 +1008,63 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 except Exception as exc:
                     report(False, f"C2     keys rocq={rocq} dune={dune} ev={ev_name:12} save={save_mode:4} error: {exc}")
 
+    # 2b. Image digest in keys: changing the image digest changes every v2 key and prefix
+    #     (restore-base key/prefix, restore-pr key/prefix, save key for base and pr) while keeping
+    #     legacy-prefix unchanged; missing digest fails `keys` with ::error::.
+    if ci_pairs:
+        rocq, dune = ci_pairs[0]
+        digest_problems = []
+        for save_mode in ("base", "pr"):
+            base_ctx = {
+                "inputs.rocq": rocq,
+                "inputs.dune": dune,
+                "inputs.save": save_mode,
+                "inputs.restore-pr": "true",
+                "github.event_name": "pull_request",
+                "runner.os": "Linux",
+                "success": True,
+            }
+            try:
+                outs_a = run_step_for_outputs(keys_step, base_ctx, repo_dir, "pull_request", digest=DIGEST_A)
+                outs_b = run_step_for_outputs(keys_step, base_ctx, repo_dir, "pull_request", digest=DIGEST_B)
+                for field in ("base-prefix", "pr-prefix", "restore-key", "pr-key", "save-key", "image"):
+                    va, vb = outs_a.get(field, ""), outs_b.get(field, "")
+                    if DIGEST_A not in va or DIGEST_B not in vb or va == vb:
+                        digest_problems.append(f"save={save_mode} {field} did not track digest: A={va!r}, B={vb!r}")
+                if outs_a.get("legacy-prefix") != outs_b.get("legacy-prefix"):
+                    digest_problems.append(
+                        f"legacy-prefix changed with digest: {outs_a.get('legacy-prefix')!r} vs {outs_b.get('legacy-prefix')!r}"
+                    )
+            except Exception as exc:
+                digest_problems.append(f"save={save_mode} error: {exc}")
+        report(
+            not digest_problems,
+            f"C2     image digest moves every v2 key and prefix (rocq={rocq} dune={dune})"
+            + ("" if not digest_problems else f" FAIL: {digest_problems}"),
+        )
+        try:
+            run_step_for_outputs(
+                keys_step,
+                {
+                    "inputs.rocq": rocq,
+                    "inputs.dune": dune,
+                    "inputs.save": "base",
+                    "inputs.restore-pr": "false",
+                    "github.event_name": "push",
+                    "runner.os": "Linux",
+                    "success": True,
+                },
+                repo_dir,
+                "push",
+                digest="",
+            )
+            report(False, "C2     missing image digest must fail `keys` (exited 0)")
+        except RuntimeError as exc:
+            has_err = "::error::" in str(exc)
+            report(
+                has_err,
+                f"C2     missing image digest fails `keys` with ::error:: ({exc})",
+            )
     # 3. main's push run saves the key that a pull request's first restore names, each as ci.yml's `build` and the
     #    composite compute it. The scratch repository's first commit is A and its second B: the push of A is evaluated
     #    in a checkout of A, and the pull request's merge commit is B, whose HEAD^1 is A.
@@ -1234,17 +1331,22 @@ def _run_prune_step(script, fixture_keys, tree):
 
 def check_c4(report, workflows):
     """C4: the prune jobs of ci.yml and rocq-dev.yml hold actions: write, check out no PR file, and pass exact
-    prefixes."""
+    lane-and-kind prefixes (without the digest or tree)."""
     tree = "1234567890abcdef" * 2 + "12345678"
     other_tree = "fedcba0987654321" * 2 + "87654321"
-    # One key of each kind a ref can hold: main's, a pull request's, and the form main saved before it had `-main-`
-    # entries, which no run saves any more.
-    prefixes = [
+    # One v2 key of each kind a ref can hold (main's and a pull request's), each with a new-digest entry on
+    # `tree` and an older-digest entry on `other_tree`, plus a legacy entry without a digest that no run saves
+    # any more.
+    v2_prefixes = [
         "dune-v2-build-Linux-rocq9.2-dune3.23.1-main-",
         "dune-v2-build-Linux-rocq9.2-dune3.23.1-pr-",
-        "dune-build-Linux-rocq9.2-dune3.23.1-",
     ]
-    ci_fixture = [p + tree for p in prefixes] + [prefixes[0] + other_tree]
+    legacy_key = "dune-build-Linux-rocq9.2-dune3.23.1-" + tree
+    ci_fixture = (
+        [p + DIGEST_A + "-" + tree for p in v2_prefixes]
+        + [p + DIGEST_B + "-" + other_tree for p in v2_prefixes]
+        + [legacy_key]
+    )
 
     targets = ["ci.yml", "rocq-dev.yml"]
     for fname in targets:
@@ -1273,7 +1375,7 @@ def check_c4(report, workflows):
             # Build fixture and expected prefixes for this workflow's prune job.
             if fname == "ci.yml":
                 fixture = ci_fixture
-                want_prefixes = sorted(prefixes)
+                want_prefixes = sorted(v2_prefixes)
             else:
                 lane_pairs = []
                 for oj in (wf.get("jobs") or {}).values():
@@ -1283,8 +1385,12 @@ def check_c4(report, workflows):
                     f"dune-v2-build-Linux-rocq{r}-dune{d}-main-"
                     for r, d in dict.fromkeys(lane_pairs)
                 ]
-                all_prefixes = list(dict.fromkeys(prefixes + lane_main))
-                fixture = [p + tree for p in all_prefixes] + [all_prefixes[0] + other_tree]
+                all_prefixes = list(dict.fromkeys(v2_prefixes + lane_main))
+                fixture = (
+                    [p + DIGEST_A + "-" + tree for p in all_prefixes]
+                    + [p + DIGEST_B + "-" + other_tree for p in all_prefixes]
+                    + [legacy_key]
+                )
                 want_prefixes = sorted(lane_main)
 
             try:
@@ -1292,7 +1398,12 @@ def check_c4(report, workflows):
                 for st in prune_steps:
                     calls.extend(_run_prune_step(st["run"], fixture, tree))
                 got_prefixes = sorted(p for p, _ in calls)
-                args_ok = all(k == p + tree for p, k in calls)
+                args_ok = all(
+                    k == p + DIGEST_A + "-" + tree
+                    and (p + DIGEST_B + "-" + other_tree).startswith(p)
+                    and all(not (op + DIGEST_B + "-" + other_tree).startswith(p) for op in got_prefixes if op != p)
+                    for p, k in calls
+                )
                 # For rocq-dev.yml, every pruned prefix must be a `-main-` prefix covering all of this workflow's
                 # lanes (and no `-pr-` or legacy prefix).
                 if fname == "ci.yml":
@@ -1310,7 +1421,6 @@ def check_c4(report, workflows):
                 )
             except Exception as exc:
                 report(False, f"C4     {fname}:{jid} error: {exc}")
-
 
 def check_c6(report):
     """C6: tests/extraction/dune runs tools/extraction_smoke.sh for both smoke targets."""

@@ -7,18 +7,14 @@
 # 9.3.0 compiled with OCaml 4.14.2.
 #
 # It runs once a day and gates nothing: no check that a change waits on reads
-# it (R4 of dispatch://INFRA-5568's spec). When it ran on each change, a change
-# that recompiled most of the tree made it compile the tree a second time,
-# beside the lanes: 61.6 and 67.9 minutes, over the 45-minute bar of a
-# change's jobs. dispatch://INFRA-4858's Decisions hold a scheduled run to no
-# bar, and its Design runs a check that builds from nothing on a schedule. A
-# change that breaks the packaging or the OCaml 5.3 build shows here on the
-# next day.
+# it. The job compiles the whole tree a second time, beside the lanes, which a
+# change's jobs cannot do within the 45-minute bar. A scheduled run is held to
+# no bar. A change that breaks the packaging or the OCaml 5.3 build shows here
+# on the next day.
 #
 # A failed run reaches its owner through the `completed` event of this
-# workflow, to which OSS Verify's controller subscribes (rule 4 of
-# dispatch://OSSV-276/artifact/ci-rules-md). The topic names this file, so a
-# new name for the file needs a new subscription:
+# workflow, to which OSS Verify's controller subscribes. The topic names this
+# file, so a new name for the file needs a new subscription:
 #   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.opam-install_yml.completed
 name: opam install
 

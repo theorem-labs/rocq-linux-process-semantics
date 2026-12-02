@@ -6,9 +6,8 @@ on:
   pull_request:
 
 # One group per branch: a newer push to main, or a pull request's newer head,
-# cancels the run of the older one. No job reads the previous tip of main any
-# more (a route once did), and each job's `if` reads only the event, so the
-# newer run checks all the older one would have. A cancelled run loses only
+# cancels the run of the older one. Each job's `if` reads only the event, so
+# the newer run checks all the older one would have. A cancelled run loses only
 # its cache save; the newer run saves.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -100,14 +99,15 @@ jobs:
   # (.github/cache-prune.sh says how). On a push to main these are main's older
   # `-main-` entries of each lane; on a pull request, its older `-pr-` entries
   # on its merge ref, refs/pull/<n>/merge. The job lists the keys on the ref
-  # that start with `dune-` and takes each one that ends in the tree of the
-  # tested commit: each new key ends so, and the key without that tree is its
-  # prefix, so each prefix is pruned apart. It alone holds `actions: write`,
-  # and it runs no checked-out file of a pull request: on a pull request it
-  # checks out main, runs main's script, and reads the tree of the tested
-  # commit through the API. The lanes, which build that code, keep the
-  # workflow's read-only token. It runs for pull requests from this
-  # repository's own branches only; a fork's token cannot delete.
+  # that start with `dune-v2-build-` and takes each one that ends in the tree
+  # of the tested commit: each new key ends in `-<digest>-<tree>`, and the key
+  # without those last two fields (`${new%-*-*}-`) is its lane-and-kind prefix,
+  # so each prefix is pruned apart, including entries from older digests. It
+  # alone holds `actions: write`, and it runs no checked-out file of a pull
+  # request: on a pull request it checks out main, runs main's script, and
+  # reads the tree of the tested commit through the API. The lanes, which build
+  # that code, keep the workflow's read-only token. It runs for pull requests
+  # from this repository's own branches only; a fork's token cannot delete.
   prune:
     name: Prune the dune caches
     needs: [build]
@@ -131,21 +131,20 @@ jobs:
         run: |
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) \
             || { echo "::warning::could not read the tree of $GITHUB_SHA"; exit 0; }
-          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-&ref=$GITHUB_REF&per_page=100" \
+          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-v2-build-&ref=$GITHUB_REF&per_page=100" \
                    --jq ".actions_caches[].key | select(endswith(\"-$tree\"))") \
             || { echo "::warning::could not list the dune caches"; exit 0; }
           for new in $keys; do
-            bash .github/cache-prune.sh "${new%"$tree"}" "$new"
+            bash .github/cache-prune.sh "${new%-*-*}-" "$new"
           done
 
   # The gate of the run: it always runs, and passes only when every job it
   # needs succeeded, `checks` and both `build` lanes, on a pull request and on
-  # a push to main alike. The push run checks the published commit. main
-  # requires no check (its rulesets and its branch rules are empty), as
-  # dispatch://INFRA-4858's Decisions say for a repository that the standard
-  # Copybara pattern releases, so on a push the gate holds nothing back: it
-  # reports whether the published commit passed. `prune` is outside the gate:
-  # it deletes old caches and checks nothing.
+  # a push to main alike. The push run checks the published commit. main of a
+  # repository that the standard Copybara pattern releases requires no check
+  # (its rulesets and its branch rules are empty), so on a push the gate holds
+  # nothing back: it reports whether the published commit passed. `prune` is
+  # outside the gate: it deletes old caches and checks nothing.
   ci:
     name: CI
     needs: [checks, build]

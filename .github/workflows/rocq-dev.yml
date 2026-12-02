@@ -1,27 +1,21 @@
 # Builds and checks the tree on Rocq's development version, the image
 # rocq/rocq-prover:dev, once a day on main.
 #
-# It runs once a day, not on each change (R4 of dispatch://INFRA-5568's spec).
-# The image moves each time Rocq's master moves: the lane's logs showed six
-# digests from 2026-11-26 to 2026-11-30. After each move the toolchain check
-# emptied the lane's dune cache, and the lane built the whole tree cold, in 66
-# to 85 minutes. A pin by digest would make each move of the pin a change to a
-# Rocq version, which the 45-minute bar holds all the same
-# (dispatch://INFRA-5568's Decisions). dispatch://INFRA-4858's Decisions hold
-# a scheduled run to no bar.
+# It runs once a day, not on each change. The image moves with Rocq's master,
+# and a move compiles the whole tree. A pin by digest makes each move a change
+# that the 45-minute bar holds; a scheduled run is held to no bar.
 #
 # It gates nothing: no check that a change waits on reads it. It saves its own
-# lane's `-main-` entries, dune-v2-build-Linux-rocqdev-dune3.24.2-main-<tree>.
-# A day on which neither the image nor main's tree moved reuses the day before.
-# A day on which the image moved and the tree did not builds cold and cannot
-# save (the key exists), so later runs build cold too, up to and including the
-# first run on a new tree. Those entries serve no pull request: no lane of
-# ci.yml names `rocqdev`.
+# lane's `-main-` entries,
+# dune-v2-build-Linux-rocqdev-dune3.24.2-main-<digest>-<tree>. A day on which
+# neither the image nor main's tree moved reuses the day before. A day on which
+# only the image moved builds cold once, and saves under the new digest; the
+# next day on the same image and tree reuses it. Those entries serve no pull
+# request: no lane of ci.yml names `rocqdev`.
 #
 # A failed run reaches its owner through the `completed` event of this
-# workflow, to which OSS Verify's controller subscribes (rule 4 of
-# dispatch://OSSV-276/artifact/ci-rules-md). The topic names this file, so a
-# new name for the file needs a new subscription:
+# workflow, to which OSS Verify's controller subscribes. The topic names this
+# file, so a new name for the file needs a new subscription:
 #   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.rocq-dev_yml.completed
 name: Rocq dev
 
@@ -55,16 +49,16 @@ jobs:
           # The images carry dune 3.21.1; the build needs the dune named here
           # (see THE DUNE OF THE BUILD in .github/actions/rocq-lane/action.yml).
           dune: '3.24.2'
-          checks: 'true'
           save: base
 
   # After the save, this job deletes the older `-main-` entries on this run's
   # ref, so main keeps the newest of each lane (.github/cache-prune.sh says
   # how). It lists the keys on the ref that start with `dune-v2-build-` and
   # takes each `-main-` key that ends in the tree of the tested commit: each
-  # new key ends so, and the key without that tree is its prefix. It alone
-  # holds `actions: write`; the lane, which builds the tree, keeps the
-  # workflow's read-only token.
+  # new key ends in `-<digest>-<tree>`, and the key without those last two
+  # fields (`${new%-*-*}-`) is its prefix, so entries from older digests are
+  # pruned too. It alone holds `actions: write`; the lane, which builds the
+  # tree, keeps the workflow's read-only token.
   prune:
     name: Prune the dune cache
     needs: [build]
@@ -89,5 +83,5 @@ jobs:
                    --jq ".actions_caches[].key | select(endswith(\"-$tree\") and contains(\"-main-\"))") \
             || { echo "::warning::could not list the dune caches"; exit 0; }
           for new in $keys; do
-            bash .github/cache-prune.sh "${new%"$tree"}" "$new"
+            bash .github/cache-prune.sh "${new%-*-*}-" "$new"
           done
