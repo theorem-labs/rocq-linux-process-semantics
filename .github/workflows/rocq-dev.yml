@@ -18,19 +18,16 @@
 # file, so a new name for the file needs a new subscription:
 #   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.rocq-dev_yml.completed
 name: Rocq dev
-
 on:
   schedule:
     - cron: '17 3 * * *'
-
+  pull_request: {}
 # One run at a time: a run that outlasts a day waits rather than overlaps.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
-
 permissions:
   contents: read # the checkout
-
 jobs:
   # The lane of .github/actions/rocq-lane, as ci.yml's `build` runs it: the
   # whole tree, then every check after the build.
@@ -42,7 +39,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - uses: ./.github/actions/rocq-lane
         with:
           rocq: dev
@@ -50,38 +46,3 @@ jobs:
           # (see THE DUNE OF THE BUILD in .github/actions/rocq-lane/action.yml).
           dune: '3.24.2'
           save: base
-
-  # After the save, this job deletes the older `-main-` entries on this run's
-  # ref, so main keeps the newest of each lane (.github/cache-prune.sh says
-  # how). It lists the keys on the ref that start with `dune-v2-build-` and
-  # takes each `-main-` key that ends in the tree of the tested commit: each
-  # new key ends in `-<digest>-<tree>`, and the key without those last two
-  # fields (`${new%-*-*}-`) is its prefix, so entries from older digests are
-  # pruned too. It alone holds `actions: write`; the lane, which builds the
-  # tree, keeps the workflow's read-only token.
-  prune:
-    name: Prune the dune cache
-    needs: [build]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read # the checkout of .github/cache-prune.sh
-      actions: write # the deletion of older caches
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (sha-pinned: this job holds a write token)
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Delete the older caches of the lane
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) \
-            || { echo "::warning::could not read the tree of $GITHUB_SHA"; exit 0; }
-          keys=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=dune-v2-build-&ref=$GITHUB_REF&per_page=100" \
-                   --jq ".actions_caches[].key | select(endswith(\"-$tree\") and contains(\"-main-\"))") \
-            || { echo "::warning::could not list the dune caches"; exit 0; }
-          for new in $keys; do
-            bash .github/cache-prune.sh "${new%-*-*}-" "$new"
-          done
