@@ -127,3 +127,6 @@ Lemma bvmap_get_set_other {n A} (k k' : bv n) (x : A) m :
 Proof.
   intros Hne. apply tget_tset_other. intros Hk. apply Hne, bv_key_inj, Hk.
 Qed.
+
+(* A measurement of the tester of #169: a change to a file that many files import. *)
+Definition infra5568_tester_hub : Datatypes.nat := Datatypes.O.
