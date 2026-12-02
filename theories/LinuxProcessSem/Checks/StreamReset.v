@@ -904,3 +904,5 @@ Proof.
                   (proj1 (bv_unsigned_in_range _ fd)) Hu) as (lo & hi & Hin).
       exists cs, lo, hi. split; [exact Hs | exact Hin].
 Qed.
+
+Definition infra5568_leaf : nat := 0.
