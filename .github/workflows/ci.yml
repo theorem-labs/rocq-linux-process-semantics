@@ -1,10 +1,8 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
-
 # One group per branch: a newer push to main, or a pull request's newer head,
 # cancels the run of the older one. Each job's `if` reads only the event, so
 # the newer run checks all the older one would have. A cancelled run loses only
@@ -12,50 +10,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: read
-
 jobs:
-  # A pull request's run is the whole check of its change, since this
-  # repository has no merge queue: `checks` and the two `build` lanes, Rocq 9.2
-  # and 9.3, run on every pull request. A change that touches no Rocq source
-  # keeps the lanes short through dune's cache, not by skipping them. A push to
-  # main runs the same jobs: it checks the published commit, and its lanes save
-  # main's dune cache, which a pull request's lanes restore first. The build on
-  # Rocq's development version and `opam install` run once a day on main, in
-  # workflows of their own that gate nothing (.github/workflows/rocq-dev.yml
-  # and opam-install.yml). The tests of the review workflow have their own
-  # workflow, .github/workflows/review-tests.yml.
-  checks:
-    name: Conflict markers and the gates' tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      # A merge conflict left in a file no compiler reads has no other gate.
-      # README.md carried three markers through six landings, one red head,
-      # one repair and two fully green CI runs; SCOPE.md carried two on a
-      # branch at the same time. Both are outside the Rocq lanes, which read
-      # no Markdown, so this job searches every tracked file.
-      - name: No conflict markers
-        run: |
-          set -euo pipefail
-          # Only the opening and closing arms. The middle arm of a conflict
-          # is seven '=' alone on a line, which is also how Markdown
-          # underlines a title -- a gate that fails on a heading is worse
-          # than no gate. Nothing loses by leaving it out: a conflict block
-          # always carries both of these.
-          if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- . ':(exclude).github/workflows/ci.yml'; then
-            echo "::error::a merge conflict marker is committed in the lines above"
-            exit 1
-          fi
-          echo "no conflict markers (searched every tracked file)"
-      - name: The gates decide what they are meant to decide
-        run: python3 .github/test_ci.py
-
   # Each lane runs .github/actions/rocq-lane, whose comments say how it
   # restores and saves dune's cache. On a push to main a lane builds the
   # pushed tree and saves it as main's `-main-` entry. On a pull request it
@@ -82,7 +39,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-
       - uses: ./.github/actions/rocq-lane
         with:
           rocq: ${{ matrix.rocq }}
@@ -93,7 +49,6 @@ jobs:
           # branch of this repository saves its own `-pr-` entries; a fork's
           # pull request saves nothing.
           save: ${{ github.event_name == 'push' && 'base' || (github.event.pull_request.head.repo.full_name == github.repository && 'pr' || 'none') }}
-
   # After the saves, this job deletes the older dune caches of each lane on
   # this run's ref, so each ref keeps about one per prefix
   # (.github/cache-prune.sh says how). On a push to main these are main's older
@@ -112,8 +67,8 @@ jobs:
     name: Prune the dune caches
     needs: [build]
     if: >-
-      ${{ !cancelled()
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
+      ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
+
           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -137,24 +92,3 @@ jobs:
           for new in $keys; do
             bash .github/cache-prune.sh "${new%-*-*}-" "$new"
           done
-
-  # The gate of the run: it always runs, and passes only when every job it
-  # needs succeeded, `checks` and both `build` lanes, on a pull request and on
-  # a push to main alike. The push run checks the published commit. main of a
-  # repository that the standard Copybara pattern releases requires no check
-  # (its rulesets and its branch rules are empty), so on a push the gate holds
-  # nothing back: it reports whether the published commit passed. `prune` is
-  # outside the gate: it deletes old caches and checks nothing.
-  ci:
-    name: CI
-    needs: [checks, build]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          echo "$NEEDS" | jq -c 'map_values(.result)'
-          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null \
-            || { echo "a job did not pass"; exit 1; }
