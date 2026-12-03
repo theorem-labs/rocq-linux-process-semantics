@@ -110,3 +110,6 @@ Proof. vm_compute. reflexivity. Qed.
 Example step_misaligned_mod_3 :
   step alignment_segments (alignment_state (Z_to_bv 64 0x103)) = MachineFault.
 Proof. vm_compute. reflexivity. Qed.
+
+(* Production check ce-restore of #169: a change to a leaf file that no other file imports. *)
+Definition infra5568_cerestore_leaf : Datatypes.nat := Datatypes.O.
