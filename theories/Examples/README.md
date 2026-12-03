@@ -169,8 +169,17 @@ These steps use the name `foo_ns`.
 
 8. The example is complete when `Print Assumptions` shows only the
    permitted assumptions and `rocqchk` accepts the compiled checker.
-   After `dune build`, run `python3 .github/check_assumptions.py` to check
-   both.
+   `dune build` checks both, through the rules of `tests/kernel/dune`.
+   That file has no rules for a new example yet. After `dune build`, make
+   them, and build again:
+
+   ```sh
+   python3 tools/gen_kernel_checks.py --theories _build/default/theories
+   dune build
+   ```
+
+   To check the assumptions of one example alone, run
+   `python3 tools/check_assumptions.py --theories _build/default/theories foo_ns`.
 
 If a new example uses the same system calls as an existing example, copy
 the `_defs.v` file of that example and use the same library lemma.

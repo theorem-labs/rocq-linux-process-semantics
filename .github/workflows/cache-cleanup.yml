@@ -1,8 +1,8 @@
 # Deletes a pull request's Actions caches when the pull request closes.
 #
-# ci.yml saves a dune cache per lane (and one for the opam job) on a pull
-# request from a branch of this repository, scoped by GitHub to
-# refs/pull/<n>/merge, so that the pull request's later pushes rebuild only
+# ci.yml saves one `-pr-` dune cache per lane on a pull request from a branch
+# of this repository, scoped by GitHub to refs/pull/<n>/merge, so that the
+# pull request's later pushes, which restore that entry, rebuild only
 # what changed since its last push. Those entries serve nothing once the pull
 # request closes: GitHub scopes them to that ref alone. They still count
 # against the repository's 10 GB of Actions cache until GitHub evicts the least
@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: write
+      actions: write # the deletion of the closed pull request's caches
     steps:
       - name: Delete the caches on refs/pull/<n>/merge (up to 100)
         env:

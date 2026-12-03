@@ -131,9 +131,11 @@ asks the author to resolve it and gives the pull request `waits-on-author`.
 
 Stock Rocq accepts three public proofs of `False`: rocq-prover/rocq#22651,
 rocq-prover/rocq#22760 and rocq-prover/rocq#22772. This repository's CI
-lanes build on stock Rocq: `Build and check (Rocq 9.2)`, `Build and check
-(Rocq 9.3)`, `Build and check (Rocq dev)` and `opam install`. So a pass of
-these lanes, or of the check `CI`, does not show that a proof is sound.
+lanes build on stock Rocq: `Build and check (Rocq 9.2)` and `Build and
+check (Rocq 9.3)` on each change, and a build on Rocq's development
+version and `opam install` once a day on `main`, which gate nothing. So a
+pass of these lanes, or of the check `CI`, does not show that a proof is
+sound.
 
 An outside pull request can change a Rocq proof when it adds, changes or
 deletes one of these files, wherever the file is in the tree, however

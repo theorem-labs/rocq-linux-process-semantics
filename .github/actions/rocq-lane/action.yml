@@ -1,0 +1,371 @@
+name: Rocq lane
+description: >-
+  Builds this repository in the rocq/rocq-prover image of one Rocq version,
+  through dune's cache, then runs the checks that follow the build.
+
+# One text of the lane for each workflow that builds the tree: ci.yml's `build`
+# on each pull request and each push to main, and rocq-dev.yml, the daily build
+# on Rocq's development version. So the key that main's push run saves and the
+# key that a pull request's lane restores first come from one step and the same
+# inputs, and cannot differ.
+inputs:
+  rocq:
+    description: The tag of the rocq/rocq-prover image, such as 9.2, 9.3 or dev.
+    required: true
+  dune:
+    description: The version of dune that builds the tree, built beside the image's switch.
+    required: true
+  restore-pr:
+    description: "'true' also restores the pull request's own entries, beside the base branch's."
+    default: 'false'
+  save:
+    description: "What the lane saves: base (the -main- entries), pr (the pull request's -pr- entries) or none."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # THE DUNE CACHE. dune stores each rule's outputs under a digest of all the
+    # rule's inputs. The inputs include the rocq binary (dune 3.24.2,
+    # src/dune_rules/command.ml, `dep_prog`) and the .vo files the rule loads.
+    # So a restored entry serves only a rule whose inputs are byte for byte the
+    # same. They do not include the OCaml plugins rocq loads, so
+    # .github/dune-cache-toolchain.sh empties the cache when the toolchain
+    # changed. The key decides only which entries are on disk. It never decides
+    # which entry a rule uses, so it can fall back to a prefix. When a lane's
+    # image moves, its digest changes, so the keys change with it: a run builds
+    # cold once and saves under the new digest, and later runs on that image
+    # reuse it.
+    #
+    # Each lane has two kinds of key, and neither prefix is a prefix of the
+    # other. `-main-<digest>-<tree>` holds main's entries: ci.yml's lanes save
+    # them on each push to main, and rocq-dev.yml its own lane's once a day.
+    # `-pr-<digest>-<tree>` holds a pull request's own entries, which its run
+    # saves when the pull request comes from a branch of this repository; a fork's
+    # pull request saves nothing. GitHub scopes a cache to the ref that saved
+    # it, so a pull request's entries serve only its own later runs: they can
+    # hold whatever its own code wrote, and its author already controls its
+    # workflow. main's entries come from runs on main, which read main's scope
+    # alone.
+    #
+    # This step pulls the lane's image, reads its repository digest, and writes
+    # every key; no other step names a key. The build step below runs that
+    # exact digest-pinned image (which is already local, so it does not pull
+    # twice). Putting `<digest>` after `-main-` / `-pr-` keeps a prefix without
+    # the digest or the tree (`${key%-*-*}-`) for the prune jobs to clear
+    # entries of older digests too. On a pull request, restore one's key ends in
+    # the tree of HEAD^1: GitHub checks out the pull request's merge commit,
+    # whose first parent is the base commit (the caller's checkout fetches it
+    # with `fetch-depth: 2`). On every other event it ends in the tree of HEAD.
+    # Restore two's key and the save's end in the tree of HEAD, the tree this
+    # run builds. So a pull request whose base is main's tip restores exactly
+    # the entry that main's push run of that tip saved under the same image.
+    #
+    # The legacy prefix, `dune-build-<lane>-`, is the prefix of the keys that
+    # main saved before it had `-main-` entries. Restore one names it, as its
+    # last restore key, only on a push run. On every other run, a pull
+    # request's or the daily scheduled run, this step writes it empty, and
+    # actions/cache drops an empty line of `restore-keys` (actions/cache v4,
+    # src/utils/actionUtils.ts, `getInputAsArray`). A push run on main has no
+    # pull-request scope, so a lane with no `-main-` entry yet starts warm
+    # from main's `dune-build-` entries; once a push saves `-main-` entries,
+    # the base prefix before the legacy key finds them first. A pull request
+    # names no legacy key because GitHub searches the pull request's own scope
+    # first, so an older entry of its own would win over main's exact key.
+    # The scheduled run names none because its image moves often: on each
+    # move its base prefix finds nothing, and a legacy key would restore an
+    # old entry, which the toolchain check then empties. Each restore resets
+    # the entry's last access, so no run but a push keeps an old entry alive,
+    # and GitHub evicts the old entries after 7 days with no access.
+    - name: The dune cache keys
+      id: keys
+      shell: bash
+      env:
+        ROCQ: ${{ inputs.rocq }}
+        DUNE: ${{ inputs.dune }}
+        SAVE: ${{ inputs.save }}
+      run: |
+        repo="rocq/rocq-prover"
+        docker pull "$repo:$ROCQ"
+        image=$(docker image inspect --format '{{json .RepoDigests}}' "$repo:$ROCQ" \
+          | jq -r --arg p "$repo@sha256:" 'first(.[] | select(startswith($p))) // empty')
+        digest=${image#"$repo@sha256:"}
+        if [ -z "$image" ] || ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::could not read sha256 repository digest for $repo:$ROCQ (got: $image)"
+          exit 1
+        fi
+        lane="$RUNNER_OS-rocq$ROCQ-dune$DUNE"
+        base_prefix="dune-v2-build-$lane-main-$digest-"
+        pr_prefix="dune-v2-build-$lane-pr-$digest-"
+        legacy_prefix=
+        if [ "$GITHUB_EVENT_NAME" = push ]; then
+          legacy_prefix="dune-build-$lane-"
+        fi
+        tree=$(git rev-parse 'HEAD^{tree}')
+        if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          base_tree=$(git rev-parse 'HEAD^1^{tree}')
+        else
+          base_tree=$tree
+        fi
+        case "$SAVE" in
+          base) save_prefix=$base_prefix ;;
+          pr) save_prefix=$pr_prefix ;;
+          none) save_prefix= ;;
+          *) echo "::error::save must be base, pr or none: $SAVE"; exit 1 ;;
+        esac
+        {
+          echo "image=$image"
+          echo "base-prefix=$base_prefix"
+          echo "pr-prefix=$pr_prefix"
+          echo "legacy-prefix=$legacy_prefix"
+          echo "restore-key=$base_prefix$base_tree"
+          echo "pr-key=$pr_prefix$tree"
+          echo "save-key=${save_prefix:+$save_prefix$tree}"
+        } | tee -a "$GITHUB_OUTPUT"
+
+    # Two restores, into two roots. Restore one takes main's entries: the entry
+    # of the base tree when there is one (main's prune keeps its newest entry
+    # of each lane, so there is one while the base is main's tip), else main's
+    # newest for this image by prefix. Restore two takes the pull request's own
+    # newest entry for this image, which holds what its earlier pushes built.
+    # One restore by one prefix for both kinds stops at the pull request's own
+    # entry, because GitHub searches the pull request's scope before main's. A
+    # restore of main's entries alone rebuilds the pull request's whole
+    # difference from main on each push.
+    #
+    # Each root keeps the toolchain stamps of the run that filled it. So the
+    # lane checks each root against the toolchain by itself, and only then
+    # copies root two's entries into root one, which the build uses: an entry
+    # made under another toolchain is emptied with its own root and never mixes
+    # with the other's.
+    - name: Restore the dune cache (the base branch's entries)
+      id: restore-base
+      uses: actions/cache/restore@v4
+      with:
+        path: .dune-cache
+        key: ${{ steps.keys.outputs.restore-key }}
+        restore-keys: |
+          ${{ steps.keys.outputs.base-prefix }}
+          ${{ steps.keys.outputs.legacy-prefix }}
+
+    - name: Restore the dune cache (this pull request's entries)
+      id: restore-pr
+      if: inputs.restore-pr == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .dune-cache-pr
+        key: ${{ steps.keys.outputs.pr-key }}
+        restore-keys: ${{ steps.keys.outputs.pr-prefix }}
+
+    - uses: rocq-prover/docker-opam-action@126d4ac196f8133729a1cb0d2aa1ee7106efec58 # master
+      with:
+        custom_image: ${{ steps.keys.outputs.image }}
+        before_install: |
+          startGroup "Fix workspace permissions"
+            sudo chown -R $(id -u):$(id -g) .
+            git config --global --add safe.directory /github/workspace
+          endGroup
+          startGroup "Install Python 3"
+            sudo apt-get update -y -q
+            sudo apt-get install -y -q --no-install-recommends python3
+          endGroup
+        # The dune cache is in the workspace, because the workspace is the
+        # one host directory that the action mounts into its container.
+        #
+        # `enabled`: under dune's default, `enabled-except-user-rules`, dune
+        # 3.24.2 stores no Rocq or OCaml rule (only Melange rules opt in,
+        # src/dune_rules/module_compilation.ml), and the cache stays empty.
+        # `enabled` also stores the user rules: the Python generators of
+        # theories/Examples/dune and tests/dune, the extraction checks of
+        # tests/extraction/dune and the kernel checks of tests/kernel/dune.
+        # Each one declares the files it reads, except three kinds, which
+        # depend on (universe), so dune never takes them from the cache:
+        # gen_fd_lemmas.py, which runs rocq and in `opam install`'s `dune
+        # build -p` reads the installed decoder; the check of the installed
+        # libraries; and each example's assumptions audit. The header of
+        # tests/kernel/dune says why each library's check is keyed on its
+        # own .vo alone.
+        #
+        # `copy`: opam builds the dependencies outside the workspace. A hard
+        # link across two mounts fails (EXDEV), and then dune stores nothing
+        # (src/dune_cache/shared.ml, which logs it at info level only).
+        #
+        # THE TWO ROOTS. With `restore-pr`, the toolchain check runs on each
+        # root at both stages, .dune-cache and .dune-cache-pr, and after the
+        # `after` stage root two's entries go into root one and root two is
+        # emptied (see the restores above). The build uses root one.
+        #
+        # THE DUNE OF THE BUILD. This repository and rocq-read-file 0.0.3
+        # need dune 3.23 or later (`(lang dune 3.23)`, `(using rocq 0.13)`),
+        # and the images carry 3.21.1. Upgrading the switch's dune made opam
+        # rebuild every package that depends on it, rocq-runtime, rocq-core,
+        # coqide-server, rocq-stdlib and bignums: 4 to 6.5 minutes of every
+        # run. So the switch keeps the image's dune, and the pinned dune is
+        # built beside it: from the source tarball that the opam repository
+        # names and checksums (`opam source`), by the recipe of dune's own
+        # opam file. It is built before the dune cache variables are set, so
+        # its own rules do not enter this repository's dune cache.
+        #
+        # opam runs each package's build with the switch's bin first on PATH,
+        # and so does `opam exec`. So `wrap-build-commands` puts the pinned
+        # dune first for opam's builds of the dependencies, and the script
+        # calls it by its path, $DUNE. `--ignore-constraints-on=dune` lets
+        # opam install the dependencies beside the image's dune. Without the
+        # pin of dune-configurator the solver takes its newest version, whose
+        # `(lang dune 3.25)` the pinned dune cannot build; the pin keeps the
+        # version of the pinned dune, the one opam chose before. opam builds
+        # with every core, where the action's default was 2 of 4.
+        #
+        # `--ignore-constraints-on=dune` drops every dependency's bounds on
+        # dune, not only the one above, so a later release could need a dune
+        # newer than the pin, or older, and still be chosen. So opam's solver
+        # checks the installed dependencies against the pinned dune, with
+        # every constraint on: it simulates the old step, the pin of dune at
+        # its version in this switch (`--dry-run` keeps the image's pin), and
+        # the job fails unless that plan changes dune and otherwise only
+        # recompiles what depends on it. A plan that removes, installs or
+        # changes any other package, or no plan at all, means an installed
+        # dependency's bounds exclude the pinned dune. With dune-configurator
+        # 3.25.0 installed beside dune 3.23.1, the plan downgrades it. A plan
+        # without dune in it would check nothing, so it fails too: then the
+        # image carries the pinned dune, and the dune beside it can go.
+        install: |
+          startGroup "Build dune ${{ inputs.dune }} beside the switch"
+            opam update -y
+            opam source "dune.${{ inputs.dune }}" --dir /tmp/dune
+            (cd /tmp/dune && ocaml boot/bootstrap.ml -j "$(nproc)" \
+              && ./_boot/dune.exe build dune.install --release --profile dune-bootstrap -j "$(nproc)")
+            export DUNE=/tmp/dune/_build/install/default/bin/dune
+            "$DUNE" --version
+            opam option wrap-build-commands="[\"env\" \"PATH=${DUNE%/*}:$PATH\"]"
+          endGroup
+          startGroup "Check the dune cache against the image's toolchain"
+            export DUNE_CACHE=enabled DUNE_CACHE_STORAGE_MODE=copy
+            export DUNE_CACHE_ROOT="$PWD/.dune-cache"
+            roots=.dune-cache
+            if [ "${{ inputs.restore-pr }}" = true ]; then roots="$roots .dune-cache-pr"; fi
+            for root in $roots; do
+              bash .github/dune-cache-toolchain.sh "$root" before
+            done
+          endGroup
+          startGroup "Install dependencies"
+            opam pin add -n -k version -y dune-configurator "${{ inputs.dune }}"
+            opam install -y -j "$(nproc)" --deps-only --ignore-constraints-on=dune .
+          endGroup
+          startGroup "Check the dependencies against dune ${{ inputs.dune }}"
+            plan=$(opam pin add -k version --dry-run --show-actions -y dune "${{ inputs.dune }}" 2>&1) || {
+              echo "$plan"
+              echo "::error::opam finds no plan that installs dune ${{ inputs.dune }} beside these dependencies"
+              exit 1; }
+            echo "$plan"
+            # awk exits 0 only for a valid plan, so its own failure (a
+            # syntax error, or no awk at all) fails the job too.
+            if ! awk '$1 == "-" && $3 == "dune" && ($2 == "upgrade" || $2 == "downgrade") { dune = 1; next }
+                      $1 == "-" && $2 != "recompile" { print "not dune or a recompile: " $0; bad = 1 }
+                      END { if (!dune) print "the plan does not change dune"; exit (bad || !dune) }' <<< "$plan"; then
+              echo "::error::opam's plan for dune ${{ inputs.dune }} is not a change of dune and recompiles only"
+              exit 1
+            fi
+          endGroup
+          startGroup "Check the dune cache against the toolchain"
+            for root in $roots; do
+              bash .github/dune-cache-toolchain.sh "$root" after
+            done
+          endGroup
+          if [ "${{ inputs.restore-pr }}" = true ]; then
+            startGroup "Merge the pull request's entries into the dune cache"
+              # dune's cache is addressed by content, so a file that both
+              # roots hold is the same file, and root one's copy stays.
+              # `--no-clobber` skips it with exit status 0 in the images'
+              # coreutils (Debian 12, coreutils 9.1); coreutils 9.2 to 9.4
+              # fail on such a skip.
+              if [ -d .dune-cache-pr/db ]; then
+                mkdir -p .dune-cache/db && cp -a --no-clobber .dune-cache-pr/db/. .dune-cache/db/
+              fi
+              rm -rf .dune-cache-pr
+            endGroup
+          fi
+        script: |
+          startGroup "Tool versions"
+            opam exec -- "$DUNE" --version
+            opam exec -- rocq --version
+          endGroup
+          startGroup "Stack limit for deep proof terms"
+            # A deep Qed overflows the 8 MiB default and the process dies on a
+            # signal, which reads like a proof fault and is not one.
+            #
+            # One command, not hard-then-soft: it sets both together and is
+            # legal whether the soft limit starts at 8 MiB or at unlimited.
+            # Lowering the hard limit below a soft limit of unlimited is
+            # EINVAL, so the two-step form can leave the process at unlimited,
+            # which some sandboxes serve as 8 MiB -- the very failure this
+            # guards against.
+            ulimit -s 131072
+            # Read both back and refuse. A setter can return success and
+            # change nothing; the printed value is the measurement and the
+            # request is only a request. Without this the build runs at the
+            # wrong limit and the result gets blamed on the proof.
+            soft=$(ulimit -Ss); hard=$(ulimit -Hs)
+            echo "stack soft=$soft hard=$hard"
+            [ "$soft $hard" = "131072 131072" ] || {
+              echo "stack limit is $soft/$hard, refusing"; exit 2; }
+          endGroup
+          startGroup "Build everything (dune build)"
+            opam exec -- "$DUNE" build --display short
+          endGroup
+          startGroup "Check the generated Checker.v files"
+            python3 tools/gen_checker.py --check
+            python3 tools/gen_checker.py --verify
+            python3 tools/test_gen_checker.py
+          endGroup
+          # `dune build` above ran the kernel checks, the rules of
+          # tests/kernel/dune.  Nothing reads their targets, so a rule
+          # that the file lacks is a check that silently never runs:
+          # --check reads this build's Print Libraries of each Checker
+          # (so it runs in the switch) and fails when the file lacks a
+          # rule for a library or an example, or is not what the script
+          # writes.
+          startGroup "Check the kernel-check rules (tests/kernel/dune)"
+            opam exec -- python3 tools/gen_kernel_checks.py --check --theories _build/default/theories
+            python3 tools/test_kernel_checks.py
+          endGroup
+          startGroup "Test elf-snapshot"
+            python3 tools/test_elf_snapshot.py
+          endGroup
+          startGroup "Trim the dune cache"
+            opam exec -- "$DUNE" cache trim --size=2500MB
+            # dune writes some entries readable by their owner only, and the
+            # owner is this container's user. The save step runs as the
+            # runner's user.
+            chmod -R a+rX .dune-cache
+            du -sh .dune-cache
+          endGroup
+          if [ "${{ inputs.save }}" = pr ]; then
+            startGroup "Move the dune cache to the path of the pull request's entries"
+              # The save of a `-pr-` entry reads the path that restore two
+              # reads (see the save step). A rename keeps the modes that the
+              # trim above set for the save.
+              rm -rf .dune-cache-pr && mv .dune-cache .dune-cache-pr
+            endGroup
+          fi
+        uninstall: ''
+
+    # A cache entry is matched by its key and its version, and the version is a
+    # hash of the restore's or the save's `path` (actions/cache, "Cache
+    # Version"; docs.github.com, "Cache key matching"). So each entry is saved
+    # from the path its restore reads: a `-main-` entry from .dune-cache, and a
+    # `-pr-` entry from .dune-cache-pr, to which the lane moved root one after
+    # the build. A lane that failed saves nothing: this step has no always().
+    # A save of a key that exists already only logs a warning, so the step
+    # reads no restore's `cache-hit`: a second run of one tree (a re-run, or a
+    # push that brings a tree back) under the same image digest saves nothing,
+    # and a new image digest or a new tree writes a new key and saves again.
+    # After the saves, the caller's prune job deletes the older entries of each
+    # lane on that ref, including entries from older image digests.
+    - name: Save the dune cache
+      id: save
+      if: inputs.save != 'none'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.save == 'pr' && '.dune-cache-pr' || '.dune-cache' }}
+        key: ${{ steps.keys.outputs.save-key }}

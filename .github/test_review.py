@@ -7588,8 +7588,7 @@ class SoundnessTest(ReaderRunner):
 
     # This repository's CI lanes on stock Rocq, as ci.yml names them, and CI, the check that needs them all.
     LANES = [interpolate(CI["jobs"]["build"]["name"], {"matrix.rocq": lane["rocq"]})
-             for lane in CI["jobs"]["build"]["strategy"]["matrix"]["include"]] + [
-        CI["jobs"]["opam"]["name"], CI["jobs"]["ci"]["name"]]
+             for lane in CI["jobs"]["build"]["strategy"]["matrix"]["include"]] + [CI["jobs"]["ci"]["name"]]
     ISSUES = ("rocq-prover/rocq#22651", "rocq-prover/rocq#22760", "rocq-prover/rocq#22772")
     MAIN = {"theories/A.v": "Lemma a : True.\nProof. exact I. Qed.\n",
             "theories/Old.v": "Lemma old : True.\nProof. exact I. Qed.\n", "README.md": "# Model\n"}

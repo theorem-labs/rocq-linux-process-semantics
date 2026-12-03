@@ -87,9 +87,10 @@ still cannot write to your tree.
 WHAT IT CHECKS.  Each file is compiled on its own, with the default load
 path, so `From LinuxProcessSemantics... Require Import ...` resolves to the
 library under COQLIB/user-contrib — the one `opam install` put there.  This
-is the same way CI's `opam install` lane uses the installed packages (see
-.github/workflows/ci.yml).  So the case it is for is the case it is good
-at: a NEW file, not yet part of any package, that imports the model.
+is the same way CI's daily `opam install` build uses the installed packages
+(see .github/workflows/opam-install.yml).  So the case it is for is the
+case it is good at: a NEW file, not yet part of any package, that imports
+the model.
 
 It reads the warning flags out of the project's top-level `dune` and
 passes them, so a deprecation that the build makes an error — this
@@ -119,8 +120,10 @@ WHAT IT CANNOT CATCH.  State this to anyone you hand it to.
     reported NOT CHECKED, and counted as a failure, rather than compiled
     into a missing-file error.
   * It does not run the rest of CI: tools/gen_checker.py --check/--verify,
-    .github/check_assumptions.py (which is what audits the axioms of a
-    proof), tools/test_elf_snapshot.py, or the Rocq 9.3 and dev lanes.
+    the kernel checks that `dune build` runs from tests/kernel/dune
+    (rocqchk, and tools/check_assumptions.py, which is what audits the
+    axioms of a proof), tools/test_elf_snapshot.py, or the Rocq 9.3 and
+    dev lanes.
   * Your switch is not CI's.  A file that needs a package you installed and
     CI does not passes here and fails there.
   * It reads the top-level `dune` only.  A per-directory `dune` that sets

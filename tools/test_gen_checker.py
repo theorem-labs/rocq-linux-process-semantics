@@ -1197,7 +1197,7 @@ for ex in (spec_ex, on_ex):
 # census without the whole-code pin, reading U+00A0 as blank space,
 # accepted each but the SPEC_ON audit move, which its part pin refuses too:
 # - an audit block's Print Assumptions moved ahead of its opening tag: the
-#   block under that tag is empty, and .github/check_assumptions.py reads
+#   block under that tag is empty, and tools/check_assumptions.py reads
 #   the empty block as that theorem's assumption set;
 # - `Module SourceWf` ascribed to a module type of Proof.v, with one lemma
 #   about path_max for its image checks: the image's anti-vacuity checks
@@ -1206,9 +1206,9 @@ for ex in (spec_ex, on_ex):
 #   the omni ascription and its audit block are about that name, not
 #   about omni_strong_universal;
 # - a Set Printing line dropped: the audit prints the assumption set
-#   otherwise than check_assumptions.py reads it (without Fully Qualified,
-#   an axiom prints by a short name, which can be forged to pass its
-#   full-name filter);
+#   otherwise than tools/check_assumptions.py reads it (without Fully
+#   Qualified, an axiom prints by a short name, which can be forged to
+#   pass its full-name filter);
 # - `Definition nth := ...Proof.nth.` above the first module: it re-binds
 #   the unqualified `nth` that the restated hypothesis uses, so that
 #   `hyp_restated` holds of a Proof.v hypothesis that uses its own `nth`;

@@ -76,7 +76,9 @@ The repository has three opam packages. One dune project builds all of them.
 ## Install
 
 You need opam 2 and Python 3. opam installs Rocq (9.2 or later) and the
-other dependencies. CI tests Rocq 9.2, 9.3 and the development version.
+other dependencies. CI tests each change on Rocq 9.2 and 9.3. A build on
+Rocq's development version and `opam install` run once a day on `main`
+and gate nothing.
 
 1. Add the Rocq opam repository:
 
