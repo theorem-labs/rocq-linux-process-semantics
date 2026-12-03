@@ -35,12 +35,15 @@ Caching and scheduling rows (C0 to C4):
   combination; checks that only the `keys` step holds literal `dune-` keys, that every key
   and prefix names the image digest and changes when the digest moves, that `keys` fails
   when no digest is read, and that restore-base/restore-pr/save keys, prefixes, paths and
-  the digest-pinned `custom_image` match the contract. On a pull request `legacy-prefix` is
-  empty and restore-base's restore keys, as evaluated, hold no `dune-build-` key; on a push
-  restore-base's last restore key is the legacy prefix, `dune-build-<lane>-`. Then, from the
-  files as committed, for each pair of that matrix: `build`'s save key on a push of the repo's
-  first commit A equals its first restore's key on a pull request whose merge commit, the
-  second, has A as HEAD^1. Last, that `build` checks out with `fetch-depth: 2`.
+  the digest-pinned `custom_image` match the contract. For each lane of each caller of the
+  composite, on each event that starts the caller (ci.yml: push, pull_request; rocq-dev.yml:
+  schedule), as the caller's `with:` sets the inputs: on a push restore-base's last restore
+  key is the legacy prefix, `dune-build-<lane>-`; on every other event `legacy-prefix` is
+  empty and restore-base's restore keys, as evaluated, hold no `dune-build-` key. Then, from
+  the files as committed, for each pair of ci.yml `build`'s matrix: `build`'s save key on a
+  push of the repo's first commit A equals its first restore's key on a pull request whose
+  merge commit, the second, has A as HEAD^1. Last, that `build` checks out with
+  `fetch-depth: 2`.
 - C3 (R3 and R4 triggers and opam-install): checks ci.yml has no workflow_dispatch, dev
   lane or opam install job; rocq-dev.yml and opam-install.yml trigger only on one schedule;
   no workflow depends on either; and opam-install.yml matches the contract (OCaml 5.3, opam
@@ -605,12 +608,13 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir, digest=DIGEST_A):
     same steps reads, and evaluates each cache step.
 
     Returns a list of dicts:
-        {"matrix": entry, "restores": [...], "saves": [...]}
-    where each restore/save dict holds the step's id, and its key, restore_keys (list[str]) and path as evaluated.
+        {"matrix": entry, "restores": [...], "saves": [...], "outputs": {...}}
+    where each restore/save dict holds the step's id, and its key, restore_keys (list[str]) and path as evaluated, and
+    "outputs" maps the id of each step the walk ran to its outputs.
     """
     event_name = event_ctx["github.event_name"]
 
-    def walk(steps, ctx, restores, saves):
+    def walk(steps, ctx, restores, saves, outputs):
         needed_ids = _cache_feeder_ids(steps)
         for st in steps:
             if not eval_if(st.get("if"), ctx):
@@ -618,7 +622,8 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir, digest=DIGEST_A):
             sid = st.get("id")
             uses = str(st.get("uses") or "")
             if sid in needed_ids and isinstance(st.get("run"), str):
-                for k, v in run_step_for_outputs(st, ctx, repo_dir, event_name, digest=digest).items():
+                outputs[sid] = run_step_for_outputs(st, ctx, repo_dir, event_name, digest=digest)
+                for k, v in outputs[sid].items():
                     ctx[f"steps.{sid}.outputs.{k}"] = v
             kind = _cache_step_kind(uses)
             if kind:
@@ -651,16 +656,16 @@ def evaluate_job_caches(job, action, event_ctx, repo_dir, digest=DIGEST_A):
                     act_ctx[f"inputs.{iname}"] = (
                         str(ev).lower() if isinstance(ev, bool) else "" if ev is None else str(ev)
                     )
-                walk((local_act.get("runs") or {}).get("steps") or [], act_ctx, restores, saves)
+                walk((local_act.get("runs") or {}).get("steps") or [], act_ctx, restores, saves, outputs)
 
     results = []
     for entry in matrix_entries(job):
         ctx = _lane_ctx(event_ctx)
         for k, v in entry.items():
             ctx[f"matrix.{k}"] = v
-        restores, saves = [], []
-        walk(job.get("steps") or [], ctx, restores, saves)
-        results.append({"matrix": entry, "restores": restores, "saves": saves})
+        restores, saves, outputs = [], [], {}
+        walk(job.get("steps") or [], ctx, restores, saves, outputs)
+        results.append({"matrix": entry, "restores": restores, "saves": saves, "outputs": outputs})
     return results
 
 
@@ -947,8 +952,8 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                             problems.append(f"docker-opam-action custom_image {cimg!r} != {want_img!r}")
                         if "coq_version" in dw:
                             problems.append("docker-opam-action still sets coq_version alongside custom_image")
-                    # A pull request names no legacy key (row `legacy key` below).
-                    prefixes = (bp, pp) if ev_name == "pull_request" else (bp, pp, lp)
+                    # Only a push names the legacy key (rows `legacy key` below).
+                    prefixes = (bp, pp, lp) if ev_name == "push" else (bp, pp)
                     if not all(p.startswith("dune-") for p in prefixes):
                         problems.append(f"prefixes must start with dune-: {prefixes}")
                     if not all(rocq in p and dune in p for p in prefixes):
@@ -966,7 +971,7 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                         problems.append(f"restore-key {rk!r} != {bp + want_restore_tree!r}")
                     if rb_key != rk:
                         problems.append(f"restore-base key {rb_key!r} != restore-key {rk!r}")
-                    want_rb_rks = [bp] if ev_name == "pull_request" else [bp, lp]
+                    want_rb_rks = [bp, lp] if ev_name == "push" else [bp]
                     if rb_rks != want_rb_rks:
                         problems.append(f"restore-base restore-keys {rb_rks!r} != {want_rb_rks!r}")
                     if pk != pp + t2:
@@ -1064,41 +1069,47 @@ def check_c2(report, workflows, action, repo_dir, t1, t2):
                 f"C2     missing image digest fails `keys` with ::error:: ({exc})",
             )
 
-    # 2c. The legacy key. On a pull request `legacy-prefix` is empty and restore one, its restore keys read as
-    #     actions/cache reads them (one per line, trimmed, empty lines dropped), names no `dune-build-` key: GitHub
-    #     searches the pull request's own scope first, so an older entry of its own would win over main's exact key.
-    #     On a push restore one's last restore key is still the legacy prefix, so that a lane with no `-main-` entry
-    #     yet starts warm from main's `dune-build-` entries.
-    rb_with = rb_step.get("with") or {}
-    for rocq, dune in ci_pairs:
-        legacy = f"dune-build-Linux-rocq{rocq}-dune{dune}-"
-        got = {}
-        try:
-            for ev_name, save_mode, restore_pr in (("pull_request", "pr", "true"), ("push", "base", "false")):
-                ctx = {
-                    "inputs.rocq": rocq,
-                    "inputs.dune": dune,
-                    "inputs.save": save_mode,
-                    "inputs.restore-pr": restore_pr,
-                    "github.event_name": ev_name,
-                    "runner.os": "Linux",
-                    "success": True,
-                }
-                outs = run_step_for_outputs(keys_step, ctx, repo_dir, ev_name, digest=DIGEST_A)
-                for k, v in outs.items():
-                    ctx[f"steps.keys.outputs.{k}"] = v
-                rks = [s.strip() for s in str(eval_value(rb_with.get("restore-keys", ""), ctx)).splitlines() if s.strip()]
-                got[ev_name] = (outs.get("legacy-prefix", ""), rks)
-            (pr_lp, pr_rks), (push_lp, push_rks) = got["pull_request"], got["push"]
-            report(
-                pr_lp == "" and not any(k.startswith("dune-build-") for k in pr_rks)
-                and push_lp == legacy and push_rks[-1:] == [legacy],
-                f"C2     legacy key rocq={rocq} dune={dune}: pull_request legacy-prefix={pr_lp!r}, restore one's"
-                f" restore-keys {pr_rks!r} (wanted '' and no dune-build- key); push legacy-prefix={push_lp!r},"
-                f" restore one's last restore key {push_rks[-1:]!r} (wanted [{legacy!r}])",
-            )
-        except Exception as exc:
-            report(False, f"C2     legacy key rocq={rocq} dune={dune} error: {exc}")
+    # 2c. The legacy key, on each lane of each caller of the composite (each entry of its matrix, or its one `with:`),
+    #     on each event that starts the caller, with the inputs that the caller's `with:` sets. On a push
+    #     `legacy-prefix` is the legacy prefix and restore one's last restore key, so that a lane with no `-main-`
+    #     entry yet starts warm from main's `dune-build-` entries. On every other event, a pull request's or the daily
+    #     schedule's, `legacy-prefix` is empty and restore one's restore keys, read as actions/cache reads them (one
+    #     per line, trimmed, empty lines dropped), name no `dune-build-` key. Each restore resets an entry's last
+    #     access, so a run that names the legacy key keeps an old entry from GitHub's eviction; and on a pull request
+    #     an older entry of its own scope would win over main's exact key.
+    for fname, wf in workflows.items():
+        for jid, job in (wf.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            lane_step = next((st for st in job.get("steps") or [] if st.get("uses") == COMPOSITE_USES), None)
+            if lane_step is None:
+                continue
+            lane_with = lane_step.get("with") or {}
+            for ev_label, ev_ctx in C1_EVENTS:
+                if not workflow_starts(wf, ev_ctx) or not eval_if(job.get("if"), ev_ctx):
+                    continue
+                ev_name = ev_ctx["github.event_name"]
+                row = f"C2     legacy key {fname}:{jid} on {ev_name} ({ev_label})"
+                try:
+                    for lane in evaluate_job_caches(job, action, ev_ctx, repo_dir):
+                        lctx = dict(_lane_ctx(ev_ctx), **{f"matrix.{k}": v for k, v in lane["matrix"].items()})
+                        rocq, dune = (str(eval_value(lane_with.get(n), lctx)) for n in ("rocq", "dune"))
+                        legacy = f"dune-build-Linux-rocq{rocq}-dune{dune}-"
+                        lp = (lane["outputs"].get("keys") or {}).get("legacy-prefix")
+                        rks = next((r["restore_keys"] for r in lane["restores"] if r["id"] == "restore-base"), None)
+                        if ev_name == "push":
+                            ok = lp == legacy and rks is not None and rks[-1:] == [legacy]
+                            want = f"legacy-prefix={legacy!r}, and it as the last restore key"
+                        else:
+                            ok = lp == "" and rks is not None and not any(k.startswith("dune-build-") for k in rks)
+                            want = "legacy-prefix='' and no dune-build- restore key"
+                        report(
+                            ok,
+                            f"{row} rocq={rocq} dune={dune}: legacy-prefix={lp!r}, restore one's restore-keys"
+                            f" {rks!r} (wanted {want})",
+                        )
+                except Exception as exc:
+                    report(False, f"{row} error: {exc}")
 
     # 3. main's push run saves the key that a pull request's first restore names, each as ci.yml's `build` and the
     #    composite compute it. The scratch repository's first commit is A and its second B: the push of A is evaluated
@@ -1435,7 +1446,6 @@ def check_c4(report, workflows):
                 got_prefixes = sorted(p for p, _ in calls)
                 args_ok = all(
                     k == p + DIGEST_A + "-" + tree
-                    and (p + DIGEST_B + "-" + other_tree).startswith(p)
                     and all(not (op + DIGEST_B + "-" + other_tree).startswith(p) for op in got_prefixes if op != p)
                     for p, k in calls
                 )

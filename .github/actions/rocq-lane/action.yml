@@ -63,16 +63,20 @@ runs:
     #
     # The legacy prefix, `dune-build-<lane>-`, is the prefix of the keys that
     # main saved before it had `-main-` entries. Restore one names it, as its
-    # last restore key, only on a run that is not a pull request's: on a pull
-    # request this step writes it empty, and actions/cache drops an empty line
-    # of `restore-keys` (actions/cache v4, src/utils/actionUtils.ts,
-    # `getInputAsArray`). A push run on main has no pull-request scope, so a
-    # lane with no `-main-` entry yet starts warm from main's `dune-build-`
-    # entries. On a pull request, GitHub searches the pull request's own scope
-    # first, so an older entry of its own would win over main's exact key; so
-    # a pull request names no legacy key. Once a push saves `-main-` entries,
-    # the base prefix before the legacy key finds them first, and GitHub
-    # evicts the old entries after 7 days with no access.
+    # last restore key, only on a push run. On every other run, a pull
+    # request's or the daily scheduled run, this step writes it empty, and
+    # actions/cache drops an empty line of `restore-keys` (actions/cache v4,
+    # src/utils/actionUtils.ts, `getInputAsArray`). A push run on main has no
+    # pull-request scope, so a lane with no `-main-` entry yet starts warm
+    # from main's `dune-build-` entries; once a push saves `-main-` entries,
+    # the base prefix before the legacy key finds them first. A pull request
+    # names no legacy key because GitHub searches the pull request's own scope
+    # first, so an older entry of its own would win over main's exact key.
+    # The scheduled run names none because its image moves often: on each
+    # move its base prefix finds nothing, and a legacy key would restore an
+    # old entry, which the toolchain check then empties. Each restore resets
+    # the entry's last access, so no run but a push keeps an old entry alive,
+    # and GitHub evicts the old entries after 7 days with no access.
     - name: The dune cache keys
       id: keys
       shell: bash
@@ -93,11 +97,13 @@ runs:
         lane="$RUNNER_OS-rocq$ROCQ-dune$DUNE"
         base_prefix="dune-v2-build-$lane-main-$digest-"
         pr_prefix="dune-v2-build-$lane-pr-$digest-"
-        legacy_prefix="dune-build-$lane-"
+        legacy_prefix=
+        if [ "$GITHUB_EVENT_NAME" = push ]; then
+          legacy_prefix="dune-build-$lane-"
+        fi
         tree=$(git rev-parse 'HEAD^{tree}')
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
           base_tree=$(git rev-parse 'HEAD^1^{tree}')
-          legacy_prefix=
         else
           base_tree=$tree
         fi
@@ -133,11 +139,10 @@ runs:
     # made under another toolchain is emptied with its own root and never mixes
     # with the other's.
     #
-    # Restore one's last restore key is the legacy prefix, and only on a run
-    # that is not a pull request's: on a pull request, an older entry of the
-    # pull request's own scope would win over main's exact key, so the keys
-    # step writes the prefix empty there, and actions/cache drops the empty
-    # line (see the keys step).
+    # Restore one's last restore key is the legacy prefix only on a push run.
+    # On every other run, a pull request's or the daily scheduled run, the
+    # keys step writes the prefix empty and actions/cache drops the empty
+    # line, so no run but a push keeps an old entry alive (see the keys step).
     - name: Restore the dune cache (the base branch's entries)
       id: restore-base
       uses: actions/cache/restore@v4

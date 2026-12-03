@@ -17,8 +17,8 @@ an example, or a library to an example's closure, needs no new fixture here.
 Cases (row K0):
 - Presence of tools/gen_kernel_checks.py (a FAIL, not a traceback, when it is
   absent).
-- `jobs()` gives a positive count where Python has no `os.sched_getaffinity`
-  (macOS), also when `os.cpu_count()` gives None.
+- `jobs()` gives the machine's count where Python has no `os.sched_getaffinity`
+  (macOS), and 1 when `os.cpu_count()` gives None.
 - `examples(root)` names the directories of a scratch root/theories/Examples/
   that hold a `Proof.v`; `fixture_examples(dir)` names the fixtures of each
   image.
@@ -469,7 +469,8 @@ def main():
         return 1
 
     # --- jobs() where Python has no os.sched_getaffinity, as on macOS --------
-    for count in (os.cpu_count(), None):
+    # A count above 1 tells the machine's count from the last fallback, 1.
+    for count, want in ((7, 7), (None, 1)):
         mod.os = NoAffinity(count)
         try:
             got = mod.jobs()
@@ -478,9 +479,9 @@ def main():
         finally:
             mod.os = os
         expect(
-            type(got) is int and got > 0,
-            "K0: jobs() with no os.sched_getaffinity and os.cpu_count() = %r gives a positive count (got %r)"
-            % (count, got),
+            type(got) is int and got == want,
+            "K0: jobs() with no os.sched_getaffinity and os.cpu_count() = %r gives %d (got %r)"
+            % (count, want, got),
         )
 
     with tempfile.TemporaryDirectory(prefix="kernel_checks_test_") as tmp:
