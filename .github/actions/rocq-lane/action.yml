@@ -138,11 +138,6 @@ runs:
     # copies root two's entries into root one, which the build uses: an entry
     # made under another toolchain is emptied with its own root and never mixes
     # with the other's.
-    #
-    # Restore one's last restore key is the legacy prefix only on a push run.
-    # On every other run, a pull request's or the daily scheduled run, the
-    # keys step writes the prefix empty and actions/cache drops the empty
-    # line, so no run but a push keeps an old entry alive (see the keys step).
     - name: Restore the dune cache (the base branch's entries)
       id: restore-base
       uses: actions/cache/restore@v4
