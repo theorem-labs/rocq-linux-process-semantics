@@ -66,7 +66,14 @@ jobs:
   build:
     name: Build and check (Rocq ${{ matrix.rocq }})
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # The job's ceiling, one value for both lanes. GitHub cancels a lane that
+    # reaches it, and the gate `ci` then fails, so a change that slows a lane
+    # past it does not pass. The value is above the longest normal run of
+    # either lane over the week before it was set, with a margin for a slow
+    # runner CPU. No change raises it unless a person approves the raise,
+    # naming the job, the new value and why. A change that makes the lanes
+    # faster may lower it.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

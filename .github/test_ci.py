@@ -10,6 +10,12 @@ Gate jobs:
   carry labels: G1, every needed job succeeded, passes; G3, each failure, cancellation or
   skip of each needed job, fails.
 
+Ceiling of ci.yml's lanes:
+`ceiling` reads `timeout-minutes` of ci.yml `build`, one value for both lanes, and fails
+when it is missing, is not an integer (a matrix expression or a string fails) or is above
+90. GitHub cancels a lane that reaches it, and G3's `build cancelled` case shows that the
+gate then fails.
+
 Shard runner of review-tests.yml:
 The job of test_review.py runs in 2 shards, each its tests in parallel processes
 (.github/parallel_tests.py). Its step runs here in each shard with a test file of four
@@ -123,6 +129,8 @@ FORK = "alice/rocq-linux-process-semantics"
 COMPOSITE_USES = "./.github/actions/rocq-lane"
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
+# The most minutes that ci.yml `build` may set as its `timeout-minutes`.
+BUILD_TIMEOUT_MAX = 90
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
     r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?)\b"
@@ -1468,6 +1476,16 @@ def check_c4(report, workflows):
                 report(False, f"C4     {fname}:{jid} error: {exc}")
 
 
+def check_build_ceiling(report, ci):
+    """The ceiling of ci.yml's lanes: `build` sets `timeout-minutes` to an integer from 1 to BUILD_TIMEOUT_MAX."""
+    build = (ci.get("jobs") or {}).get("build")
+    got = build.get("timeout-minutes", "<missing>") if isinstance(build, dict) else "<no build job>"
+    report(
+        type(got) is int and 0 < got <= BUILD_TIMEOUT_MAX,
+        f"ceiling ci.yml:build timeout-minutes={got!r} (wanted an integer from 1 to {BUILD_TIMEOUT_MAX})",
+    )
+
+
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
     # `prune` runs outside the gate: it deletes old caches and checks nothing.
@@ -1525,6 +1543,10 @@ def main():
             for result in ("failure", "cancelled", "skipped"):
                 rc = judge({j: result if j == other else "success" for j in jobs})
                 report(rc != 0, f"{g3}{jname:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
+
+    # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
+    check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
+
     # The step of the job of test_review.py, run from the root of the checkout, as GitHub runs it, with SAMPLE in the
     # place of test_review.py, once in each shard of the job's matrix with the env of the step for that shard.
     review = WORKFLOWS["review-tests.yml"][0]["jobs"]["review-workflow-review"]
