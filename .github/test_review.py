@@ -6651,6 +6651,34 @@ class ReaderRunner(Runner):
         return [(n, t) for n, _m, t in found]
 
 
+class ReaderRequestTest(unittest.TestCase):
+    """R1 of dispatch://OSSV-1150: the fresh reader's request for each kind of text holds no thinking key. Thinking
+    is always on for claude-opus-5-5, and the Messages API refuses {"type": "disabled"} with HTTP 400 (Anthropic's
+    page "Troubleshooting thinking"; run 47313882846). The thinking counts toward max_tokens. So the request's
+    max_tokens is trim.MAX_TOKENS, more than the tokens of a comment of MAX_COMMENT characters at 2.5 characters for
+    each token (Anthropic's models overview: 1M tokens is about 2.5M characters), and room is left for the thinking.
+    It is at most 128,000, the output limit of the model in the synchronous Messages API (the same page)."""
+
+    def test_the_request_of_each_kind_holds_no_thinking_and_leaves_room_for_it_in_max_tokens(self):
+        """The request of a review, an answer, a fix and a draft."""
+        # The two bounds of the docstring: the tokens of a comment of MAX_COMMENT characters, at 2 tokens for each 5
+        # characters, and the output limit of the model.
+        comment_tokens, output_limit = trim.MAX_COMMENT * 2 // 5, 128_000
+        item = {"kind": "change", "ref": "theories/A.v:3", "text": "Fix it.", "optional": False}
+        for kind, items, rules in (("review", [item], ()), ("answer", (), ()), ("fix", (), ()),
+                                   ("draft", (), ((".github/review-answer.md", "Rules."),))):
+            with self.subTest(kind=kind):
+                request = trim.request(kind, "The text.", items, rules)
+                self.assertNotIn("thinking", request)
+                self.assertEqual(sorted(request), ["max_tokens", "messages", "model", "output_config", "system"])
+                self.assertEqual(request["max_tokens"], trim.MAX_TOKENS)
+                self.assertGreater(request["max_tokens"], comment_tokens,
+                                   f"max_tokens must be more than {comment_tokens}, the tokens of a comment of "
+                                   f"{trim.MAX_COMMENT} characters, so that room is left for the thinking")
+                self.assertLessEqual(request["max_tokens"], output_limit,
+                                     f"max_tokens must be at most {output_limit}, the output limit of {trim.MODEL}")
+
+
 class FreshReaderTest(ReaderRunner):
     """b6: the fresh reader of the review job (.github/review/trim.py), against a stand-in of GitHub's identity token
     service and of Anthropic. After the model, the step "Sign in to Anthropic for the fresh reader" gets a token of the
