@@ -7369,17 +7369,51 @@ class FreshReaderTest(ReaderRunner):
                     self.assertIn("The fresh reader gave no trimmed text. Nothing posts.", out)
                     self.assertEqual({k: got[k] for k in got if k != "head"}, {})
 
-    def test_a_reader_request_that_anthropic_refuses_logs_its_status_and_error_code_alone(self):
-        """trim.py's ReaderError: what a public log may show of a request that a service refused is its HTTP status
-        and its error code, never the service's text. A fresh reader whose request Anthropic refuses fails the step,
-        so nothing posts, and the log names the status and the error code and holds none of Anthropic's text."""
-        text = "Service-text-4e1f: the request is not valid."
-        rc, out, got = self.post("A review of `theories/A.v`.", [], verdict="pass", reader=(
-            400, {"type": "error", "error": {"type": "invalid_request_error", "message": text}}))
-        self.assertEqual((rc, got.get("body")), (1, None), out)
-        self.assertIn("HTTP 400", out)
-        self.assertIn("error code invalid_request_error", out)
-        self.assertNotIn("Service-text-4e1f", out)
+    def test_a_reader_request_that_anthropic_refuses_logs_its_message_on_one_line_and_a_sign_in_none_of_it(self):
+        """R1 (dispatch://OSSV-1102/spec#b-r1): a fresh reader whose own request Anthropic refuses with a 4xx answer
+        other than 429 fails the step, so nothing posts, and the log line names the HTTP status, the error code and
+        Anthropic's error.message on one line: each line break and other control character a space, and cut at 300
+        characters. A request that gets a 429 or a 5xx on each try logs its status and error code alone, as before. The
+        log line of a refused sign-in holds no part of Anthropic's answer."""
+        message = ("Service-text-4e1f: line one\nline two\r\n\ttabbed \x1b[0m end\u2028sep\x85nel \u202eflipped\x7f "
+                   + "x" * 300 + "Past-the-cut-9b2c")
+        # The message as the log line shows it: each control character a space, then its first 300 characters.
+        shown = ("Service-text-4e1f: line one line two   tabbed  [0m end sep nel  flipped  " + "x" * 300)[:300]
+
+        def refusal(code):
+            return {"type": "error", "error": {"type": code, "message": message}}
+
+        for status, code in ((400, "invalid_request_error"), (413, "request_too_large"), (429, "rate_limit_error"),
+                             (529, "overloaded_error")):
+            with self.subTest(status=status, code=code):
+                self.tearDown()
+                self.setUp()
+                self.stub_python_sleep()
+                rc, out, got = self.post("A review of `theories/A.v`.", [], verdict="pass",
+                                         reader=(status, refusal(code)))
+                self.assertEqual(rc, 1, out)
+                self.assertEqual({k: got[k] for k in got if k != "head"}, {})
+                self.assertEqual(os.path.getsize(self.summary), 0)
+                line = rf"trim\.py: no text: HTTP {status} from 127\.0\.0\.1:[0-9]+, error code {code}"
+                if status in (400, 413):   # refused: one try, and the message on the line
+                    self.assertEqual((len(self.readings()), self.sleeps()), (1, []))
+                    self.assertRegex(out, line + ", message: " + re.escape(shown) + "\n")
+                    self.assertNotIn("Past-the-cut-9b2c", out)
+                else:   # tried again after 2, 4 and 8 seconds, and no message on the line
+                    self.assertEqual((len(self.readings()), self.sleeps()), (4, ["2", "4", "8"]))
+                    self.assertRegex(out, line + "\n")
+                    for text in ("Service-text-4e1f", "message"):
+                        self.assertNotIn(text, out)
+        with self.subTest(step=self.SIGN_IN):
+            self.tearDown()
+            self.setUp()
+            self.exchange = (400, refusal("invalid_request_error"))
+            rc, out, got = self.sign_in()
+            self.assertEqual((rc, got), (1, {}), out)
+            self.assertRegex(out, r"trim\.py: the sign-in failed: HTTP 400 from 127\.0\.0\.1:[0-9]+\n")
+            for text in ("Service-text-4e1f", "invalid_request_error", "error code", "message"):
+                self.assertNotIn(text, out)
+            self.assertFalse(os.path.exists(self.token_file))
 
     def test_the_reader_signs_in_after_the_model_with_the_reviews_rule_and_the_next_step_takes_the_token(self):
         """The token comes from a step of its own, whose name starts with "Sign in" (so the hold job holds nothing
