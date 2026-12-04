@@ -129,7 +129,16 @@ from http.client import HTTPException   # not import http: this file's http() wo
 
 MODEL = "claude-opus-5-5"
 ANTHROPIC_VERSION = "2023-06-01"
-MAX_TOKENS = 16_000
+# The most tokens of the reader's answer: its thinking and its text together. Thinking is always on for MODEL, and it
+# counts toward max_tokens (Anthropic's page "Troubleshooting thinking"). An answer that stops at max_tokens posts
+# nothing (answer_text). The longest text that the reader writes for a post is a comment of at most MAX_COMMENT
+# characters (a draft is not cut, and posts nowhere): about 24,000 tokens at 2.5 characters for each token
+# (Anthropic's models overview gives 1M tokens as about 2.5M characters). 128,000 tokens is the output limit of MODEL
+# in the synchronous Messages API (the same page). 64,000, the number of the same reader in
+# theorem-labs/oss-verify-proofs-internal (dispatch://OSSV-612), leaves about 40,000 tokens for the thinking. An answer
+# that uses all of it can take longer than TIMEOUT: http then sends the request again, up to ATTEMPTS times in all,
+# and then fails with no post.
+MAX_TOKENS = 64_000
 TIMEOUT = 600
 ATTEMPTS = 4
 # The blocks of an answer that hold the model's thinking and no text: answer_text skips them.
@@ -474,10 +483,9 @@ def request(kind, text, items=(), rules=()):
         "system": INSTRUCTIONS[kind],
         "messages": [{"role": "user", "content": "\n\n".join(f"The {name}:\n{marker}\n{part}\n{marker}"
                                                              for name, part in parts)}],
-        # No thinking: the whole of max_tokens is for the text. The model gateway can still give an empty thinking
-        # block before the text (claude-opus-5-5 gave one in 1 of 3 tries of this request on 2026-11-20), and
-        # answer_text skips it.
-        "thinking": {"type": "disabled"},
+        # No thinking key: thinking is always on for MODEL, and the Messages API refuses {"type": "disabled"} with
+        # HTTP 400 (Anthropic's page "Troubleshooting thinking"). So the answer can start with a thinking block, which
+        # answer_text skips, and the thinking takes part of MAX_TOKENS.
         "output_config": {"format": {"type": "json_schema", "schema": SCHEMA}},
     }
 
