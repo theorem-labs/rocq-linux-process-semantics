@@ -7373,9 +7373,11 @@ class FreshReaderTest(ReaderRunner):
         """R1 (dispatch://OSSV-1102/spec#b-r1): a fresh reader whose own request Anthropic refuses with a 4xx answer
         other than 429 fails the step, so nothing posts, and the log line names the HTTP status, the error code and
         Anthropic's error.message on one line: each line break and other control character a space, each `##[` as
-        `## [`, and cut at 300 characters. The line starts with `trim.py:`, so no part of the message acts as a `##[`
-        or `::` command of the runner. A request that gets a 429 or a 5xx on each try logs its status and error code
-        alone, as before. The log line of a refused sign-in holds no part of Anthropic's answer."""
+        `## [`, and cut at 300 characters. Each `##[` shows as `## [`, so no part of the message acts as a `##[`
+        command of the runner, which the runner finds anywhere in a line. The line starts with `trim.py:`, so no part
+        of it acts as a `::` command, which the runner reads only at the start of a line. A request that gets a 429
+        or a 5xx on each try logs its status and error code alone, as before. The log line of a refused sign-in holds
+        no part of Anthropic's answer."""
         message = ("Service-text-4e1f: line one\nline two\r\n\ttabbed \x1b[0m end\u2028sep\x85nel \u202eflipped\x7f "
                    + "##[set-output name=verdict;]blocking " + "x" * 300 + "Past-the-cut-9b2c")
         # The message as the log line shows it: each control character a space, each `##[` as `## [`, then its first
