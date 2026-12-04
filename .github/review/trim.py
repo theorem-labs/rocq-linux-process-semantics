@@ -137,7 +137,8 @@ THINKING = ("thinking", "redacted_thinking")
 MAX_COMMENT = 60_000
 # error_message gives the log at most this many characters of Anthropic's message.
 MAX_MESSAGE = 300
-# The characters that error_message makes a space: each control character, line break and control of text direction.
+# The characters that error_message makes a space: the C0 controls, DEL, the C1 controls, U+2028 and U+2029, and the
+# bidirectional-text controls that the strip of review.yml takes out too.
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # The file under RUNNER_TEMP that sign-in writes the token to, and that the other commands read and delete.
 TOKEN_FILE = "reader-token"
@@ -349,10 +350,11 @@ def error_message(body):
         message = loads(body).get("error").get("message")
     except (ValueError, AttributeError):
         return "no message"
-    if not isinstance(message, str):
-        return "no message"
-    message = CONTROLS.sub(" ", message).strip()[:MAX_MESSAGE]
-    return f"message: {message}" if message else "no message"
+    if isinstance(message, str):
+        message = CONTROLS.sub(" ", message).strip()[:MAX_MESSAGE]
+        if message:
+            return f"message: {message}"
+    return "no message"
 
 
 def http(method, url, body=None, headers=None, code=False):
