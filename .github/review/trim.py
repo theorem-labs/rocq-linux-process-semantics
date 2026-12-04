@@ -106,10 +106,11 @@ reason, as an artifact of its run, and the run's summary holds none of it.
 A request that fails, an answer in a form this script does not know, and a list that is not one, end the script with
 status 1 and nothing on standard output, so that nothing posts untrimmed. The message names a setting, a service or a
 file. For a request of the reader that a service refused, it gives the HTTP status, the host and the error code
-(ReaderError's public form). For a 4xx answer other than 429, it also gives Anthropic's error.message, on one line and
-cut at MAX_MESSAGE characters (error_message), so that the log says why Anthropic refused the request. It gives no other
-part of the service's text, and the message of a sign-in that failed gives no part of the service's answer. The script
-prints no token. It uses the standard library of Python 3 alone.
+(ReaderError's public form). For a 4xx answer other than 429, it also gives Anthropic's error.message, on one line,
+with each `##[` as `## [` and cut at MAX_MESSAGE characters (error_message), so that the log says why Anthropic
+refused the request and no part of the message acts as a command of the runner. It gives no other part of the
+service's text, and the message of a sign-in that failed gives no part of the service's answer. The script prints no
+token. It uses the standard library of Python 3 alone.
 """
 
 import argparse
@@ -287,8 +288,8 @@ TOKEN = ""
 class ReaderError(Exception):
     """The reader gave no text: the caller posts nothing. public is what a public log may show of it: for a request that
     a service refused, the HTTP status and the host. For a request of the reader (http), it also holds the error code,
-    and for a 4xx answer other than 429 Anthropic's error.message, on one line and cut (error_message). It holds no
-    other part of the service's text."""
+    and for a 4xx answer other than 429 Anthropic's error.message, on one line, with each `##[` as `## [` and cut
+    (error_message). It holds no other part of the service's text."""
 
     def __init__(self, message, public=None):
         super().__init__(message)
@@ -343,15 +344,17 @@ def error_code(body):
 def error_message(body):
     """What a public log may show of the message of Anthropic's error object ({"error": {"message": ...}}), the answer
     body of a request of the reader that Anthropic refused with a 4xx answer other than 429 (http): each character of
-    CONTROLS a space, no space at its start or end, and its first MAX_MESSAGE characters. So the log line stays one
-    line, and says why Anthropic refused the request. An answer with no such message, or with a message that is empty
-    after that, gives no message."""
+    CONTROLS a space, each `##[` as `## [`, its first MAX_MESSAGE characters, and then no space at its start or end.
+    So the log line stays one line, says why Anthropic refused the request, and holds no `##[`: the runner acts on a
+    `##[` command anywhere in a line, set-output too. It acts on a `::` command only at the start of a line, and the
+    log line starts with `trim.py:`. An answer with no such message, or with a message that is empty after that, gives
+    no message."""
     try:
         message = loads(body).get("error").get("message")
     except (ValueError, AttributeError):
         return "no message"
     if isinstance(message, str):
-        message = CONTROLS.sub(" ", message).strip()[:MAX_MESSAGE]
+        message = CONTROLS.sub(" ", message).replace("##[", "## [")[:MAX_MESSAGE].strip()
         if message:
             return f"message: {message}"
     return "no message"
@@ -363,9 +366,10 @@ def http(method, url, body=None, headers=None, code=False):
     and an answer that is not JSON or that nests too deep to read, is a ReaderError. The error of an answer that is not
     2xx or no whole HTTP answer holds the service's text. Its public form holds the HTTP status and the host, or the
     kind of answer and the host. With code (the reader's own request), it also holds the error code of an answer that is
-    not 2xx, and for a 4xx answer other than 429 the message of the error (error_message), so that the log says why
-    Anthropic refused the request. Without code, it holds nothing more, so the log of a failed sign-in holds no part of
-    the service's answer."""
+    not 2xx, and for a 4xx answer other than 429 the message of the error, on one line, with each `##[` as `## [` and
+    cut (error_message), so that the log says why Anthropic refused the request and no part of the message acts as a
+    command of the runner. Without code, it holds nothing more, so the log of a failed sign-in holds no part of the
+    service's answer."""
     data = None
     headers = dict(headers or {})
     if body is not None:

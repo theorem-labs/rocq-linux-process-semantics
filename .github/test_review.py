@@ -7372,13 +7372,16 @@ class FreshReaderTest(ReaderRunner):
     def test_a_reader_request_that_anthropic_refuses_logs_its_message_on_one_line_and_a_sign_in_none_of_it(self):
         """R1 (dispatch://OSSV-1102/spec#b-r1): a fresh reader whose own request Anthropic refuses with a 4xx answer
         other than 429 fails the step, so nothing posts, and the log line names the HTTP status, the error code and
-        Anthropic's error.message on one line: each line break and other control character a space, and cut at 300
-        characters. A request that gets a 429 or a 5xx on each try logs its status and error code alone, as before. The
-        log line of a refused sign-in holds no part of Anthropic's answer."""
+        Anthropic's error.message on one line: each line break and other control character a space, each `##[` as
+        `## [`, and cut at 300 characters. The line starts with `trim.py:`, so no part of the message acts as a `##[`
+        or `::` command of the runner. A request that gets a 429 or a 5xx on each try logs its status and error code
+        alone, as before. The log line of a refused sign-in holds no part of Anthropic's answer."""
         message = ("Service-text-4e1f: line one\nline two\r\n\ttabbed \x1b[0m end\u2028sep\x85nel \u202eflipped\x7f "
-                   + "x" * 300 + "Past-the-cut-9b2c")
-        # The message as the log line shows it: each control character a space, then its first 300 characters.
-        shown = ("Service-text-4e1f: line one line two   tabbed  [0m end sep nel  flipped  " + "x" * 300)[:300]
+                   + "##[set-output name=verdict;]blocking " + "x" * 300 + "Past-the-cut-9b2c")
+        # The message as the log line shows it: each control character a space, each `##[` as `## [`, then its first
+        # 300 characters.
+        shown = ("Service-text-4e1f: line one line two   tabbed  [0m end sep nel  flipped  "
+                 + "## [set-output name=verdict;]blocking " + "x" * 300)[:300]
 
         def refusal(code):
             return {"type": "error", "error": {"type": code, "message": message}}
@@ -7397,11 +7400,12 @@ class FreshReaderTest(ReaderRunner):
                 line = rf"trim\.py: no text: HTTP {status} from 127\.0\.0\.1:[0-9]+, error code {code}"
                 if status in (400, 413):   # refused: one try, and the message on the line
                     self.assertEqual((len(self.readings()), self.sleeps()), (1, []))
-                    self.assertRegex(out, line + ", message: " + re.escape(shown) + "\n")
+                    self.assertRegex(out, "(?m)^" + line + ", message: " + re.escape(shown) + "$")
+                    self.assertNotIn("##[", out)
                     self.assertNotIn("Past-the-cut-9b2c", out)
                 else:   # tried again after 2, 4 and 8 seconds, and no message on the line
                     self.assertEqual((len(self.readings()), self.sleeps()), (4, ["2", "4", "8"]))
-                    self.assertRegex(out, line + "\n")
+                    self.assertRegex(out, "(?m)^" + line + "$")
                     for text in ("Service-text-4e1f", "message"):
                         self.assertNotIn(text, out)
         with self.subTest(step=self.SIGN_IN):
@@ -7410,7 +7414,8 @@ class FreshReaderTest(ReaderRunner):
             self.exchange = (400, refusal("invalid_request_error"))
             rc, out, got = self.sign_in()
             self.assertEqual((rc, got), (1, {}), out)
-            self.assertRegex(out, r"trim\.py: the sign-in failed: HTTP 400 from 127\.0\.0\.1:[0-9]+\n")
+            self.assertRegex(out, r"(?m)^trim\.py: the sign-in failed: HTTP 400 from 127\.0\.0\.1:[0-9]+$")
+            self.assertNotIn("##[", out)
             for text in ("Service-text-4e1f", "invalid_request_error", "error code", "message"):
                 self.assertNotIn(text, out)
             self.assertFalse(os.path.exists(self.token_file))
