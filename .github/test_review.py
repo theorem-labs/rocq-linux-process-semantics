@@ -6775,8 +6775,7 @@ class FreshReaderTest(ReaderRunner):
                 self.assertEqual(rc, 0, out)
                 (reading,) = self.readings()
                 request = reading["body"]
-                self.assertEqual(sorted(request),
-                                 ["max_tokens", "messages", "model", "output_config", "system", "thinking"])
+                self.assertEqual(sorted(request), ["max_tokens", "messages", "model", "output_config", "system"])
                 self.assertEqual((request["model"], request["system"], request["output_config"]),
                                  ("claude-opus-5-5", trim.REVIEW_INSTRUCTION,
                                   {"format": {"type": "json_schema", "schema": trim.SCHEMA}}))
@@ -7370,10 +7369,10 @@ class FreshReaderTest(ReaderRunner):
                 self.assertFalse(os.path.exists(self.token_file))
 
     def test_a_thinking_block_before_the_text_is_skipped(self):
-        """With thinking disabled, the model gateway can still give an empty thinking block before the text
-        (claude-opus-5-5, 1 answer in 3 on 2026-11-20). A thinking or redacted_thinking block holds no text: the reader
-        skips it and reads the text, and the trimmed text posts. An answer with no text block, or with a block of
-        another type beside the text, fails the step, and nothing posts."""
+        """Thinking is always on for claude-opus-5-5, so an answer can start with a thinking block (the model gateway
+        gave an empty one before the text in 1 answer in 3 on 2026-11-20). A thinking or redacted_thinking block holds
+        no text: the reader skips it and reads the text, and the trimmed text posts. An answer with no text block, or
+        with a block of another type beside the text, fails the step, and nothing posts."""
         text = self.answer("Trimmed.")["content"]
         for name, content, posts in (
                 ("an empty thinking block, then the text", [{"type": "thinking", "thinking": "", "signature": "c2ln"}]
@@ -8932,8 +8931,7 @@ class AnswerFixTest(ReaderRunner):
         self.assertEqual(got["body"], f"<!-- review-answer 900 -->\n**Automated answer**\n\n{shown}\n\n---\n"
                                       f"{self.ANSWER_FOOT}")
         (reading,) = self.readings()
-        self.assertEqual(sorted(reading["body"]),
-                         ["max_tokens", "messages", "model", "output_config", "system", "thinking"])
+        self.assertEqual(sorted(reading["body"]), ["max_tokens", "messages", "model", "output_config", "system"])
         self.assertEqual((reading["body"]["model"], reading["body"]["system"], reading["body"]["output_config"]),
                          ("claude-opus-5-5", trim.ANSWER_INSTRUCTION,
                           {"format": {"type": "json_schema", "schema": trim.SCHEMA}}))
@@ -9790,7 +9788,7 @@ class DraftReplyTest(ReaderRunner):
         self.assertEqual((rc, got), (0, {"draft": "1-1"}), out)
         (reading,) = self.readings()
         body = reading["body"]
-        self.assertEqual(sorted(body), ["max_tokens", "messages", "model", "output_config", "system", "thinking"])
+        self.assertEqual(sorted(body), ["max_tokens", "messages", "model", "output_config", "system"])
         self.assertEqual((body["model"], body["system"], body["output_config"]),
                          ("claude-opus-5-5", trim.DRAFT_INSTRUCTION,
                           {"format": {"type": "json_schema", "schema": trim.SCHEMA}}))
