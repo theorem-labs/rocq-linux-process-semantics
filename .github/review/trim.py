@@ -131,12 +131,13 @@ MODEL = "claude-opus-5-5"
 ANTHROPIC_VERSION = "2023-06-01"
 # The most tokens of the reader's answer: its thinking and its text together. Thinking is always on for MODEL, and it
 # counts toward max_tokens (Anthropic's page "Troubleshooting thinking"). An answer that stops at max_tokens posts
-# nothing (answer_text). The longest text the reader writes is a comment of at most MAX_COMMENT characters: about
-# 24,000 tokens at 2.5 characters for each token (Anthropic's models overview gives 1M tokens as about 2.5M
-# characters). 128,000 tokens is the output limit of MODEL in the synchronous Messages API (the same page). 64,000,
-# the number of the same reader in theorem-labs/oss-verify-proofs-internal (dispatch://OSSV-612), leaves about 40,000
-# tokens for the thinking. An answer that uses all 64,000 can take longer than TIMEOUT, and such a request also fails
-# with no post (http).
+# nothing (answer_text). The longest text that the reader writes for a post is a comment of at most MAX_COMMENT
+# characters (a draft is not cut, and posts nowhere): about 24,000 tokens at 2.5 characters for each token
+# (Anthropic's models overview gives 1M tokens as about 2.5M characters). 128,000 tokens is the output limit of MODEL
+# in the synchronous Messages API (the same page). 64,000, the number of the same reader in
+# theorem-labs/oss-verify-proofs-internal (dispatch://OSSV-612), leaves about 40,000 tokens for the thinking. An answer
+# that uses all of it can take longer than TIMEOUT: http then sends the request again, up to ATTEMPTS times in all,
+# and then fails with no post.
 MAX_TOKENS = 64_000
 TIMEOUT = 600
 ATTEMPTS = 4
