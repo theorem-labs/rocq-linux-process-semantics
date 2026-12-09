@@ -2315,7 +2315,7 @@ jobs:
       # Claude has finished before this step. When the exchange fails, the job fails here. The model ran, so the run
       # counts a try (held.sh try_rule). After a screen, the hold job holds the item as work that did not finish.
       # Each step that runs trim.py has 15 minutes, trim.py's STEP_TIMEOUT, which holds its BUDGET for the requests and
-      # OUTPUT_MARGIN.
+      # OUTPUT_MARGIN for the step's other work. The job's 100 minutes still bound all of its steps together.
       - name: Sign in to Anthropic for the fresh reader
         timeout-minutes: 15
         run: python3 .github/review/trim.py sign-in

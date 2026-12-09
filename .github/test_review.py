@@ -6568,10 +6568,6 @@ class HttpRetryTest(unittest.TestCase):
     # What no public form and no line of standard error may hold: the stand-in services' answers, reasons, exception
     # texts and header values hold each of them.
     PRIVATE = ("PRIVATE-", "##[", "::error::")
-    # The steps of review.yml that run trim.py, in the workflow's order.
-    STEPS = ["Sign in to Anthropic for the fresh reader", "The comment, as it is posted", "The answer, as it is posted",
-             "The draft, as the fresh reader leaves it", "Sign in to Anthropic for the fresh reader of the fix",
-             "The fix, as it is posted"]
 
     def setUp(self):
         self.now = 10_000.0
@@ -6652,6 +6648,15 @@ class HttpRetryTest(unittest.TestCase):
         self.assertEqual(self.stderr.getvalue(),
                          "".join(f"trim.py: waiting {s} seconds before retry ({source})\n" for s in seconds))
 
+    def assertEndsAtOnce(self, first, value):
+        """A first try of first seconds that gets a 429 with Retry-After value ends the tries at once: no wait, no
+        other try and nothing on standard error, and the public form says why."""
+        self.queue((first, self.failure(429, {"retry-after": value})))
+        error = self.stopped()
+        self.assertEqual(len(self.calls), 1)
+        self.assertWaits()
+        self.assertEqual(error.public, self.RATE + "; retry time past time left")
+
     def test_a_429_waits_the_seconds_of_its_retry_after_header_and_the_next_try_gets_the_time_left(self):
         """A 429 with Retry-After 30 waits 30 seconds, as the service asks, and the next try gets the answer: it may
         wait for it 600 s, the most, as 810 s of 840 are left. Servers send the name in lower case."""
@@ -6673,22 +6678,16 @@ class HttpRetryTest(unittest.TestCase):
         self.assertEqual(self.fetch(), {"ok": True})
         self.assertWaits(301, header=True)
         self.assertEqual(self.timeouts(), [600, 539])
-        self.queue((500, self.failure(429, {"retry-after": "301"})))
-        error = self.stopped()
-        self.assertEqual((len(self.calls), self.waits, self.stderr.getvalue()), (1, [], ""))
-        self.assertEqual(error.public, self.RATE + "; retry time past time left")
-        for first, value, left in ((0, "780", 60), (0, "781", 59), (500, "280", 60), (500, "281", 59)):
+        self.assertEndsAtOnce(500, "301")
+        for first, value in ((0, "780"), (500, "280")):
             with self.subTest(first=first, value=value):
-                if left == 60:
-                    self.queue((first, self.failure(429, {"retry-after": value})), (0, {}))
-                    self.assertEqual(self.fetch(), {})
-                    self.assertWaits(int(value), header=True)
-                    self.assertEqual(self.timeouts(), [600, 60])
-                else:
-                    self.queue((first, self.failure(429, {"retry-after": value})))
-                    error = self.stopped()
-                    self.assertEqual((len(self.calls), self.waits, self.stderr.getvalue()), (1, [], ""))
-                    self.assertEqual(error.public, self.RATE + "; retry time past time left")
+                self.queue((first, self.failure(429, {"retry-after": value})), (0, {}))
+                self.assertEqual(self.fetch(), {})
+                self.assertWaits(int(value), header=True)
+                self.assertEqual(self.timeouts(), [600, 60])
+        for first, value in ((0, "781"), (500, "281")):
+            with self.subTest(first=first, value=value):
+                self.assertEndsAtOnce(first, value)
 
     def test_a_429_with_no_whole_number_of_seconds_in_retry_after_waits_2_4_and_8_seconds(self):
         """A 429 with no Retry-After, or with one that is no whole number of seconds in ASCII digits (empty, signed, a
@@ -6727,24 +6726,26 @@ class HttpRetryTest(unittest.TestCase):
                     self.queue((0, self.failure(status, headers, kind, "The request was refused.")))
                     with self.assertRaises(trim.ReaderError) as refused:
                         self.fetch()
-                    self.assertEqual((len(self.calls), self.waits, self.stderr.getvalue()), (1, [], ""))
+                    self.assertEqual(len(self.calls), 1)
+                    self.assertWaits()
                     self.assertEqual(refused.exception.public, f"HTTP {status} from {self.HOST}, error code {kind}, "
                                                                "message: The request was refused.")
 
     def test_each_step_that_runs_trim_py_has_the_minutes_of_its_budget_and_its_margin(self):
-        """GitHub stops a step at its timeout-minutes. trim.py's requests end by BUDGET, counted from its start, and
-        OUTPUT_MARGIN is kept for its work after them: so each step that runs it has STEP_TIMEOUT, which holds both,
-        and no step is stopped before trim.py logs why its tries ended. A Retry-After wait leaves MIN_REQUEST_BUDGET
-        of BUDGET for a try."""
-        steps = [s for job in WF["jobs"].values() for s in job.get("steps", ())
+        """GitHub stops a step at its timeout-minutes. trim.py's requests end by BUDGET, counted from the start of
+        main, and OUTPUT_MARGIN is kept for the step's work outside BUDGET, before main and after the last request: so
+        each step that runs trim.py has STEP_TIMEOUT, and its own limit stops no trim.py before it logs why its tries
+        ended. A Retry-After wait leaves MIN_REQUEST_BUDGET of BUDGET for a try."""
+        names = [ReaderRunner.SIGN_IN, ReaderRunner.STEP, AnswerFixTest.ANSWER, DraftReplyTest.DRAFTED,
+                 AnswerFixTest.FIX_SIGN_IN, AnswerFixTest.FIXED]
+        steps = [s for job in JOBS.values() for s in job.get("steps", ())
                  if ".github/review/trim.py" in s.get("run", "")]
-        self.assertEqual([s.get("name") for s in steps], self.STEPS)
+        self.assertEqual([s.get("name") for s in steps], names)
         for s in steps:
             with self.subTest(step=s.get("name")):
                 minutes = s.get("timeout-minutes")
                 self.assertIsInstance(minutes, int, "the step has no timeout-minutes")
                 self.assertEqual(minutes * 60, trim.STEP_TIMEOUT)
-                self.assertGreaterEqual(minutes * 60, trim.BUDGET + trim.OUTPUT_MARGIN)
         self.assertLess(trim.MIN_REQUEST_BUDGET, trim.BUDGET)
 
     def test_a_5xx_or_a_failed_connection_waits_2_4_and_8_seconds_and_its_public_form_holds_none_of_its_text(self):
@@ -6813,10 +6814,7 @@ class HttpRetryTest(unittest.TestCase):
         tries at once: no wait, no other try and nothing on standard error."""
         for value in ("1000", "9" * 5000):
             with self.subTest(value=value[:8]):
-                self.queue((0, self.failure(429, {"retry-after": value})))
-                error = self.stopped()
-                self.assertEqual((len(self.calls), self.waits, self.stderr.getvalue()), (1, [], ""))
-                self.assertEqual(error.public, self.RATE + "; retry time past time left")
+                self.assertEndsAtOnce(0, value)
 
     def test_a_retry_after_of_0_still_needs_60_seconds_left_for_the_next_try(self):
         """A try of 600 s, a wait of 2 s and a try of 179 s leave 59 s: a 429 with Retry-After 0 then ends the tries,
@@ -6878,7 +6876,8 @@ class HttpRetryTest(unittest.TestCase):
         """A request of a command whose deadline has come sends nothing, and says why."""
         with mock.patch.object(trim, "_deadline", self.now), self.assertRaises(trim.ReaderError) as stopped:
             self.fetch()
-        self.assertEqual((self.calls, self.waits, self.stderr.getvalue()), ([], [], ""))
+        self.assertEqual(self.calls, [])
+        self.assertWaits()
         self.assertEqual(stopped.exception.public, f"a request to {self.HOST}; deadline reached")
 
     def test_a_sign_in_request_whose_tries_end_names_no_error_code(self):
@@ -6962,7 +6961,7 @@ class HttpRetryTest(unittest.TestCase):
         """Importing trim.py starts no clock: a call of http outside main, however late, may wait 600 s for its
         answer."""
         for _ in range(2):
-            self.now += 9000
+            self.now += 10 ** 12
             self.queue((0, {}))
             self.assertEqual(self.fetch(), {})
             self.assertEqual(self.timeouts(), [600])

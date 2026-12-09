@@ -107,20 +107,20 @@ reason, as an artifact of its run, and the run's summary holds none of it.
 A request that fails, an answer in a form this script does not know, and a list that is not one, end the script with
 status 1 and nothing on standard output, so that nothing posts untrimmed. All requests of one command end by one
 deadline: BUDGET seconds after the command starts, the step's timeout-minutes (STEP_TIMEOUT) less OUTPUT_MARGIN for the
-work after the last request. A 429, a 5xx, a connection that fails and an answer that is no whole HTTP answer are tried
-again, up to ATTEMPTS tries in all. The wait before the next try is the Retry-After header of a 429, when it is a whole
-number of seconds; else it is 2, 4 and then 8 seconds. Each wait goes to the log on a line of its own, with its length
-and its source (Retry-After header or default backoff). The tries end with no wait when the wait would reach the
-deadline, or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for the next try (retry time past time
-left). They also end at the deadline (deadline reached), and after the last try (tries spent). The message names a
-setting, a service or a file. For a request of the reader that a service refused, it gives the HTTP status, the host and
-the error code (ReaderError's public form). For a 4xx answer other than 429, it also gives Anthropic's error.message, on
-one line, with each `##[` as `## [` and cut at MAX_MESSAGE characters (error_message), so that the log says why
-Anthropic refused the request and no part of the message acts as a command of the runner. For a connection that failed,
-it gives the name of the failure and the host. For a request whose tries ended, it then gives the reason: retry time
-past time left, deadline reached or tries spent. It gives no other part of the service's text, and the message of a
-sign-in that failed gives no part of the service's answer. The script prints no token. It uses the standard library of
-Python 3 alone.
+step's work before the command starts and after its last request. A 429, a 5xx, a connection that fails and an answer
+that is no whole HTTP answer are tried again, up to ATTEMPTS tries in all. The wait before the next try is the
+Retry-After header of a 429, when it is a whole number of seconds; else it is 2, 4 and then 8 seconds. Each wait goes to
+the log on a line of its own, with its length and its source (Retry-After header or default backoff). The tries end with
+no wait when the wait would reach the deadline, or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for
+the next try (retry time past time left). They also end at the deadline (deadline reached), and after the last try
+(tries spent). The message names a setting, a service or a file. For a request of the reader that a service refused, it
+gives the HTTP status, the host and the error code (ReaderError's public form). For a 4xx answer other than 429, it also
+gives Anthropic's error.message, on one line, with each `##[` as `## [` and cut at MAX_MESSAGE characters
+(error_message), so that the log says why Anthropic refused the request and no part of the message acts as a command of
+the runner. For a connection that failed, it gives the name of the failure and the host. For a request whose tries
+ended, it then gives the reason: retry time past time left, deadline reached or tries spent. It gives no other part of
+the service's text, and the message of a sign-in that failed gives no part of the service's answer. The script prints no
+token. It uses the standard library of Python 3 alone.
 """
 
 import argparse
@@ -153,9 +153,9 @@ TIMEOUT = 600
 ATTEMPTS = 4
 # The timeout-minutes (15) of each step of review.yml that runs this script.
 STEP_TIMEOUT = 900
-# The part of the step kept for the work after the last request: the comment, the summary, the error line. The local
-# work of a sign-in or comment step, a refused request with it, took at most 1 s in each of 31 measured steps, so 60 s
-# holds it many times over.
+# The part of the step outside BUDGET, which counts from the start of main: the step's work before it (its checks, jq,
+# rules.py and Python's start) and after the last request (the comment, the summary, the error line). That work, with a
+# refused request, took at most 1 s in each of 31 measured sign-in and comment steps, so 60 s holds it many times over.
 OUTPUT_MARGIN = 60
 # The time that all requests of one command may use, counted from the start of main: 840 s. It holds a 301 s retry
 # time twice, with the measured requests (10 s at most) and MIN_REQUEST_BUDGET after each wait.
