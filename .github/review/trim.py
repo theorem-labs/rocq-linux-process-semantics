@@ -26,9 +26,10 @@ the federation rule ANTHROPIC_FEDERATION_RULE_ID, for ANTHROPIC_ORGANIZATION_ID,
 ANTHROPIC_WORKSPACE_ID: the review's own. The token goes to TOKEN_FILE under RUNNER_TEMP, which only the runner's
 account can read. The other commands read that file and delete it before they do anything else. A sign-in that fails
 exits with status 1 and writes no file. Its message gives the HTTP status and the host of a request that a service
-refused, the kind of an answer that is no whole HTTP answer and the host, or the name of a connection's failure and the
-host. For a request whose tries ended, it also gives the reason (http). It never gives a part of the service's answer:
-the log of a public repository is public, and no private store is there for the answer.
+refused, the kind of an answer that is no whole HTTP answer and the host, the name of a connection's failure and the
+host, or the host of a request that Python refused to send. For a request whose tries ended, it also gives the reason
+(http). It never gives a part of the service's answer: the log of a public repository is public, and no private store
+is there for the answer.
 
 review: <file> of --review is the comment of the model's review, and <file> of --items the list of its output
 (.github/review.md, "What the review gives"), as JSON. The review is made inert, cut at CUT characters and closed:
@@ -105,22 +106,28 @@ and the write-to-maintainer copy). It has no --summary: review.yml uploads the d
 reason, as an artifact of its run, and the run's summary holds none of it.
 
 A request that fails, an answer in a form this script does not know, and a list that is not one, end the script with
-status 1 and nothing on standard output, so that nothing posts untrimmed. All requests of one command end by one
+status 1 and nothing on standard output, so that nothing posts untrimmed. All requests of one command share one
 deadline: BUDGET seconds after the command starts, the step's timeout-minutes (STEP_TIMEOUT) less OUTPUT_MARGIN for the
-step's work before the command starts and after its last request. A 429, a 5xx, a connection that fails and an answer
-that is no whole HTTP answer are tried again, up to ATTEMPTS tries in all. The wait before the next try is the
-Retry-After header of a 429, when it is a whole number of seconds; else it is 2, 4 and then 8 seconds. Each wait goes to
-the log on a line of its own, with its length and its source (Retry-After header or default backoff). The tries end with
-no wait when the wait would reach the deadline, or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for
-the next try (retry time past time left). They also end at the deadline (deadline reached), and after the last try
-(tries spent). The message names a setting, a service or a file. For a request of the reader that a service refused, it
-gives the HTTP status, the host and the error code (ReaderError's public form). For a 4xx answer other than 429, it also
-gives Anthropic's error.message, on one line, with each `##[` as `## [` and cut at MAX_MESSAGE characters
-(error_message), so that the log says why Anthropic refused the request and no part of the message acts as a command of
-the runner. For a connection that failed, it gives the name of the failure and the host. For a request whose tries
-ended, it then gives the reason: retry time past time left, deadline reached or tries spent. It gives no other part of
-the service's text, and the message of a sign-in that failed gives no part of the service's answer. The script prints no
-token. It uses the standard library of Python 3 alone.
+step's work before the command starts and after its last request. No try starts with no time left. Each wait of a try
+on its socket (the connection, each read of the answer) is at most TIMEOUT and at most the time that was left when the
+try started, and the name lookup has no limit. So a server that keeps sending, however slowly, can hold a try past the
+deadline, and the step's timeout-minutes can then stop the script before it logs why its tries ended. A 429, a 5xx, a
+connection that fails and an answer that is no whole HTTP answer are tried again, up to ATTEMPTS tries in all. The wait
+before the next try is the Retry-After header of a 429, when it is a whole number of seconds; else it is 2, 4 and then
+8 seconds. Each wait goes to the log on a line of its own, with its length and its source (Retry-After header or
+default backoff). The tries end with no wait when the wait would reach the deadline, or when a Retry-After wait would
+leave less than MIN_REQUEST_BUDGET for the next try (retry time past time left). They also end when the deadline has
+come at the end of a try or of a wait (deadline reached), and after the last try (tries spent). The message names a
+setting, a service or a file. For a request of the reader that a service refused, it gives the HTTP status, the host
+and the error code (ReaderError's public form). For a 4xx answer other than 429, it also gives Anthropic's
+error.message, on one line, with each `##[` as `## [` and cut at MAX_MESSAGE characters (error_message), so that the
+log says why Anthropic refused the request and no part of the message acts as a command of the runner. For a
+connection that failed, it gives the name of the failure and the host. For a request whose tries ended, it then gives
+the reason: retry time past time left, deadline reached or tries spent. For a request that Python does not send, a
+header with a token that holds a line break say, it gives the host alone, and none of the header: Python refuses the
+same request again, so it is not tried again. It gives no other part of the service's text, and the message of a
+sign-in that failed gives no part of the service's answer. The script prints no token. It uses the standard library of
+Python 3 alone.
 """
 
 import argparse
@@ -157,8 +164,10 @@ STEP_TIMEOUT = 900
 # rules.py and Python's start) and after the last request (the comment, the summary, the error line). That work, with a
 # refused request, took at most 1 s in each of 31 measured sign-in and comment steps, so 60 s holds it many times over.
 OUTPUT_MARGIN = 60
-# The time that all requests of one command may use, counted from the start of main: 840 s. It holds a 301 s retry
-# time twice, with the measured requests (10 s at most) and MIN_REQUEST_BUDGET after each wait.
+# The deadline of the requests of one command, counted from the start of main: 840 s. It holds a 301 s retry time
+# twice, with the measured requests (10 s at most) and MIN_REQUEST_BUDGET after each wait. No try starts with no time
+# left, and each wait of a try on its socket is at most the time that was left when the try started. A server that
+# keeps sending, however slowly, can still hold a try past the deadline (http).
 BUDGET = STEP_TIMEOUT - OUTPUT_MARGIN
 # The least time that must be left for the next request after a Retry-After wait. The longest measured step that got
 # the reader's text took 10 s, request included; 60 s is six times that.
@@ -324,7 +333,8 @@ class ReaderError(Exception):
     a service refused, the HTTP status and the host; for an answer that is no whole HTTP answer, its kind and the host;
     for a connection that failed, the name of the failure and the host. For a request of the reader (http), it also
     holds the error code, and for a 4xx answer other than 429 Anthropic's error.message, on one line, with each `##[`
-    as `## [` and cut (error_message). When http's tries of a request ended, the message and public both end with the
+    as `## [` and cut (error_message). For a request that Python refused to send, it is the host alone, and none of the
+    header, which can hold a token. When http's tries of a request ended, the message and public both end with the
     reason: retry time past time left, deadline reached or tries spent. It holds no other part of the service's text."""
 
     def __init__(self, message, public=None):
@@ -399,22 +409,28 @@ def error_message(body):
 def http(method, url, body=None, headers=None, code=False):
     """The JSON answer of one request. A 429, a 5xx, a connection that fails and an answer that is no whole HTTP answer
     (with no HTTP status line, or cut short) are tried again, up to ATTEMPTS tries in all; any other answer that is not
-    2xx, and an answer that is not JSON or that nests too deep to read, is a ReaderError at once. The tries end by one
-    deadline: that of main, which all requests of one command share, or BUDGET seconds after the call for a call outside
-    main. A try waits for its answer at most TIMEOUT and at most the time left. The wait before the next try is the
-    number of seconds of the Retry-After header of a 429, when the header is a whole number: its source is the
-    Retry-After header. Else the wait is 2, 4 and then 8 seconds, of the default backoff. Each wait goes to standard
-    error, with its length and its source. The tries end at once, with no wait, when the wait would reach the deadline,
-    or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for the next try (retry time past time left).
-    They also end at the deadline (deadline reached), and after the last try (tries spent). The error of tries that
-    ended ends with that reason, in its message and in its public form. The error of an answer that is not 2xx or no
-    whole HTTP answer holds the service's text, and that of a connection that failed the failure's text. Its public form
-    holds the HTTP status and the host, the kind of answer and the host, or the name of the failure and the host, and
-    never the failure's text, which for a proxy's refusal holds the proxy's text. With code (the reader's own request),
-    it also holds the error code of an answer that is not 2xx, and for a 4xx answer other than 429 the message of the
-    error, on one line, with each `##[` as `## [` and cut (error_message), so that the log says why Anthropic refused
-    the request and no part of the message acts as a command of the runner. Without code, it holds nothing more, so the
-    log of a failed sign-in holds no part of the service's answer."""
+    2xx, an answer that is not JSON or that nests too deep to read, and a request that Python refuses to send, is a
+    ReaderError at once. Python refuses a header with a line break in it, which a token with a line break makes, and a
+    redirect to an address that is not valid. It refuses the same request again, so such a request is not tried again,
+    and its error names the host alone, never the header: Python's text of the error holds the header, with the token
+    in it. The tries share one deadline: that of main, which all requests of one command share, or BUDGET seconds after
+    the call for a call outside main. No try starts with no time left. urlopen's timeout, at most TIMEOUT and at most
+    the time left when the try starts, bounds each wait of the try on its socket (the connection, each read), not the
+    whole try, and the name lookup has no bound: a server that keeps sending, however slowly, can hold a try past the
+    deadline. The wait before the next try is the number of seconds of the Retry-After header of a 429, when the header
+    is a whole number: its source is the Retry-After header. Else the wait is 2, 4 and then 8 seconds, of the default
+    backoff. Each wait goes to standard error, with its length and its source. The tries end at once, with no wait,
+    when the wait would reach the deadline, or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for the
+    next try (retry time past time left). They also end when the deadline has come at the end of a try or of a wait
+    (deadline reached), and after the last try (tries spent). The error of tries that ended ends with that reason, in
+    its message and in its public form. The error of an answer that is not 2xx or no whole HTTP answer holds the
+    service's text, and that of a connection that failed the failure's text. Its public form holds the HTTP status and
+    the host, the kind of answer and the host, or the name of the failure and the host, and never the failure's text,
+    which for a proxy's refusal holds the proxy's text. With code (the reader's own request), it also holds the error
+    code of an answer that is not 2xx, and for a 4xx answer other than 429 the message of the error, on one line, with
+    each `##[` as `## [` and cut (error_message), so that the log says why Anthropic refused the request and no part of
+    the message acts as a command of the runner. Without code, it holds nothing more, so the log of a failed sign-in
+    holds no part of the service's answer."""
     deadline = _deadline if _deadline is not None else time.monotonic() + BUDGET
     data = None
     headers = dict(headers or {})
@@ -459,6 +475,10 @@ def http(method, url, body=None, headers=None, code=False):
             public = f"{type(reason if isinstance(reason, Exception) else e).__name__} reaching {host}"
         except HTTPException as e:   # its message can hold the service's text (the line that is not a status line)
             last, public = f"{type(e).__name__} from {host}: {e}", f"{type(e).__name__} from {host}"
+        except ValueError:
+            # Its text holds the header, with the token in it.
+            raise ReaderError(f"a request to {host}, or a redirect of it, that Python refused to send: a header or an "
+                              "address is not valid") from None
         else:
             try:
                 return loads(raw)
@@ -1660,8 +1680,9 @@ def text_of(path):
 
 
 def main(argv):
-    """One command, with one deadline for all of its requests: BUDGET seconds from now. When the command ends,
-    _deadline is as it was before, so a later call of http outside main has a deadline of its own."""
+    """One command, with one deadline for all of its requests: BUDGET seconds from now, after which none of their tries
+    starts (http). When the command ends, _deadline is as it was before, so a later call of http outside main has a
+    deadline of its own."""
     global _deadline
     previous = _deadline
     _deadline = time.monotonic() + BUDGET

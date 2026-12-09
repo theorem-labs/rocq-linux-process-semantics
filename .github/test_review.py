@@ -6558,8 +6558,12 @@ class HttpRetryTest(unittest.TestCase):
     """trim.py's tries of one request (http) and the one deadline of all requests of a command (main), against a
     stand-in clock and a stand-in urlopen: no network and no wall-clock time. A 429 waits the seconds of its Retry-After
     header when the time left holds the wait and 60 s for a try after it; any other try is waited for 2, 4 and 8
-    seconds. The requests of one command end within 840 s, so that the 15 minutes of its step keep 60 s for the work
-    after them. The numbers are written out, so that a trim.py that keeps other numbers fails here by what it does."""
+    seconds. No try of the requests of one command starts once 840 s have passed since the start of main, and each try's
+    timeout is at most the time left when it starts. The stand-in urlopen charges a try at most its timeout. A real
+    server that keeps sending, however slowly, can hold a try past 840 s, as urlopen's timeout bounds each wait on the
+    socket and not the whole try: these tests do not show that. Of the 15 minutes of the step, the 60 s outside the
+    840 s (OUTPUT_MARGIN) hold the step's work before main and after the last request. The numbers are written out, so
+    that a trim.py that keeps other numbers fails here by what it does."""
 
     URL = "https://reader.example/v1/messages?credential=PRIVATE-QUERY"
     HOST = "reader.example"
@@ -6718,7 +6722,7 @@ class HttpRetryTest(unittest.TestCase):
     def test_a_4xx_other_than_429_is_tried_once_with_no_wait_also_with_a_retry_after_header(self):
         """A 4xx other than 429 is a refusal that the same request would get again: one try, no wait and nothing on
         standard error, also when it has a Retry-After header. Its public form names Anthropic's error code and
-        message, as before."""
+        message."""
         for status, kind in ((400, "invalid_request_error"), (401, "authentication_error"), (403, "permission_error"),
                              (404, "not_found_error"), (413, "request_too_large")):
             for headers in ({}, {"retry-after": "30"}):
@@ -6731,11 +6735,28 @@ class HttpRetryTest(unittest.TestCase):
                     self.assertEqual(refused.exception.public, f"HTTP {status} from {self.HOST}, error code {kind}, "
                                                                "message: The request was refused.")
 
+    def test_a_request_that_python_refuses_to_send_is_tried_once_and_its_error_holds_none_of_the_header(self):
+        """urlopen raises ValueError for a header with a line break in it, which a token with a line break makes, and
+        the text of that error holds the header. Python refuses the same request again: one try, no wait and nothing
+        on standard error, for the reader's own request and for a sign-in's. The error names the host alone, and none
+        of the header."""
+        for code in (True, False):
+            with self.subTest(code=code):
+                self.queue((0, ValueError("Invalid header value b'Bearer PRIVATE-TOKEN\\nX: y'")))
+                error = self.stopped(code)
+                self.assertEqual(len(self.calls), 1)
+                self.assertWaits()
+                self.assertEqual(error.public, f"a request to {self.HOST}, or a redirect of it, that Python refused to "
+                                               "send: a header or an address is not valid")
+                self.assertNotIn("PRIVATE-", str(error))
+
     def test_each_step_that_runs_trim_py_has_the_minutes_of_its_budget_and_its_margin(self):
-        """GitHub stops a step at its timeout-minutes. trim.py's requests end by BUDGET, counted from the start of
-        main, and OUTPUT_MARGIN is kept for the step's work outside BUDGET, before main and after the last request: so
-        each step that runs trim.py has STEP_TIMEOUT, and its own limit stops no trim.py before it logs why its tries
-        ended. A Retry-After wait leaves MIN_REQUEST_BUDGET of BUDGET for a try."""
+        """GitHub stops a step at its timeout-minutes. trim.py's requests start no try after BUDGET, counted from the
+        start of main, and OUTPUT_MARGIN is kept for the step's work outside BUDGET, before main and after the last
+        request: so each step that runs trim.py has STEP_TIMEOUT. While each try ends by its socket timeout, at most the
+        time left when it starts, the step's own limit stops no trim.py before it logs why its tries ended. A server
+        that keeps sending, however slowly, can hold a try past BUDGET, and the limit can then stop trim.py first. A
+        Retry-After wait leaves MIN_REQUEST_BUDGET of BUDGET for a try."""
         names = [ReaderRunner.SIGN_IN, ReaderRunner.STEP, AnswerFixTest.ANSWER, DraftReplyTest.DRAFTED,
                  AnswerFixTest.FIX_SIGN_IN, AnswerFixTest.FIXED]
         steps = [s for job in JOBS.values() for s in job.get("steps", ())
@@ -7944,6 +7965,42 @@ class FreshReaderTest(ReaderRunner):
         self.assertNotIn("Traceback", out)
         self.assertFalse(os.path.exists(self.token_file))
         self.assertEqual(self.sleeps(), ["2", "4", "8"])
+
+    def test_a_reader_token_with_a_line_break_fails_the_comment_with_one_line_that_holds_none_of_it(self):
+        """An access token with a line break in it, from the sign-in's exchange, makes a header of the reader's request
+        that Python refuses to send, and Python's text of that error holds the header, with the token. The comment step
+        fails with no request to the reader, and posts nothing. Its log names the host, and holds no part of the token
+        and no traceback."""
+        self.exchange = (200, {"access_token": self.TOKEN + "\nX-Injected: 1", "token_type": "Bearer",
+                               "expires_in": 3600})
+        rc, out, got = self.post("A review of `theories/A.v`.", [], verdict="pass")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("The fresh reader gave no trimmed text. Nothing posts.", out)
+        self.assertEqual({k: got[k] for k in got if k != "head"}, {})
+        self.assertEqual(os.path.getsize(self.summary), 0)
+        self.assertEqual(self.readings(), [])
+        host = re.escape(urllib.parse.urlsplit(self.url).netloc)
+        self.assertRegex(out, rf"(?m)^trim\.py: no text: a request to {host}, or a redirect of it, that Python refused "
+                              r"to send: a header or an address is not valid$")
+        for text in (self.TOKEN, "X-Injected", "Traceback"):
+            self.assertNotIn(text, out)
+        self.assertFalse(os.path.exists(self.token_file))
+
+    def test_a_request_token_with_a_line_break_fails_the_sign_in_with_one_line_that_holds_none_of_it(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_TOKEN with a line break in it makes a header of the identity token's request that
+        Python refuses to send, and Python's text of that error holds the header, with the token. The sign-in fails
+        with no request to GitHub's identity token service, and writes no token's file. Its log names the host, and
+        holds no part of that token and no traceback."""
+        self.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "Request-token-3f9a\nX-Injected: 1"
+        rc, out, got = self.sign_in()
+        self.assertEqual((rc, got), (1, {}), out)
+        self.assertEqual(self.requests, [])
+        host = re.escape(urllib.parse.urlsplit(self.url).netloc)
+        self.assertRegex(out, rf"(?m)^trim\.py: the sign-in failed: a request to {host}, or a redirect of it, that "
+                              r"Python refused to send: a header or an address is not valid$")
+        for text in ("Request-token-3f9a", "X-Injected", "Traceback"):
+            self.assertNotIn(text, out)
+        self.assertFalse(os.path.exists(self.token_file))
 
     def test_an_answer_or_a_file_that_nests_too_deep_to_read_fails_the_reader_with_one_line_and_no_traceback(self):
         """json.loads raises RecursionError, which is no ValueError, for JSON that nests deeper than Python reads, and
