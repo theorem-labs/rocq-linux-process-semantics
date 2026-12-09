@@ -6736,19 +6736,24 @@ class HttpRetryTest(unittest.TestCase):
                                                                "message: The request was refused.")
 
     def test_a_request_that_python_refuses_to_send_is_tried_once_and_its_error_holds_none_of_the_header(self):
-        """urlopen raises ValueError for a header with a line break in it, which a token with a line break makes, and
-        the text of that error holds the header. Python refuses the same request again: one try, no wait and nothing
-        on standard error, for the reader's own request and for a sign-in's. The error names the host alone, and none
-        of the header."""
-        for code in (True, False):
-            with self.subTest(code=code):
-                self.queue((0, ValueError("Invalid header value b'Bearer PRIVATE-TOKEN\\nX: y'")))
-                error = self.stopped(code)
-                self.assertEqual(len(self.calls), 1)
-                self.assertWaits()
-                self.assertEqual(error.public, f"a request to {self.HOST}, or a redirect of it, that Python refused to "
-                                               "send: a header or an address is not valid")
-                self.assertNotIn("PRIVATE-", str(error))
+        """urlopen raises ValueError for a header with a line break that no space or tab follows, which a token with
+        such a line break makes, and the text of that error holds the header. It raises http.client.InvalidURL, an
+        HTTPException, for an address that is not valid (a space or a control character in it, a port that is not a
+        number), and the text of that error holds the address. Python refuses the same request again: one try, no wait
+        and nothing on standard error, for either error, for the reader's own request and for a sign-in's. The error
+        names the host alone, and none of the header or of the rest of the address."""
+        for raised in (ValueError("Invalid header value b'Bearer PRIVATE-TOKEN\\nX: y'"),
+                       http.client.InvalidURL("URL can't contain control characters. 'PRIVATE-PATH a b'")):
+            for code in (True, False):
+                with self.subTest(raised=type(raised).__name__, code=code):
+                    # A trim.py that tries the request again gets the same error on each try.
+                    self.queue(*[(0, raised)] * 4)
+                    error = self.stopped(code)
+                    self.assertEqual(len(self.calls), 1)
+                    self.assertWaits()
+                    self.assertEqual(error.public, f"a request to {self.HOST}, or a redirect of it, that Python "
+                                                   "refused to send: a header or an address is not valid")
+                    self.assertNotIn("PRIVATE-", str(error))
 
     def test_each_step_that_runs_trim_py_has_the_minutes_of_its_budget_and_its_margin(self):
         """GitHub stops a step at its timeout-minutes. trim.py's requests start no try after BUDGET, counted from the
@@ -6986,6 +6991,25 @@ class HttpRetryTest(unittest.TestCase):
             self.queue((0, {}))
             self.assertEqual(self.fetch(), {})
             self.assertEqual(self.timeouts(), [600])
+
+
+class HttpRefusedAddressTest(unittest.TestCase):
+    """trim.py's http with Python's own urlopen and no server. Only trim.py's own binding of time is a stand-in, whose
+    sleep waits no time."""
+
+    def test_an_address_with_a_space_in_it_is_tried_once_with_no_wait(self):
+        """http.client refuses to send an address with a space in its path: it raises InvalidURL, an HTTPException.
+        http tries the request once, with no wait and nothing on standard error, and its error names the host
+        alone."""
+        monotonic, waits = trim.time.monotonic, []
+        with mock.patch.object(trim, "time") as clock, contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(trim.ReaderError) as caught:
+            clock.monotonic.side_effect = monotonic
+            clock.sleep.side_effect = waits.append
+            trim.http("GET", "http://127.0.0.1:9/a b")
+        self.assertEqual((waits, stderr.getvalue()), ([], ""))
+        self.assertEqual(caught.exception.public, "a request to 127.0.0.1:9, or a redirect of it, that Python refused "
+                                                  "to send: a header or an address is not valid")
 
 
 class ReaderRunner(Runner):
@@ -7967,10 +7991,10 @@ class FreshReaderTest(ReaderRunner):
         self.assertEqual(self.sleeps(), ["2", "4", "8"])
 
     def test_a_reader_token_with_a_line_break_fails_the_comment_with_one_line_that_holds_none_of_it(self):
-        """An access token with a line break in it, from the sign-in's exchange, makes a header of the reader's request
-        that Python refuses to send, and Python's text of that error holds the header, with the token. The comment step
-        fails with no request to the reader, and posts nothing. Its log names the host, and holds no part of the token
-        and no traceback."""
+        """An access token with a line break that no space or tab follows, from the sign-in's exchange, makes a header
+        of the reader's request that Python refuses to send, and Python's text of that error holds the header, with the
+        token. The comment step fails with no request to the reader, and posts nothing. Its log names the host, and
+        holds no part of the token and no traceback."""
         self.exchange = (200, {"access_token": self.TOKEN + "\nX-Injected: 1", "token_type": "Bearer",
                                "expires_in": 3600})
         rc, out, got = self.post("A review of `theories/A.v`.", [], verdict="pass")
@@ -7987,10 +8011,10 @@ class FreshReaderTest(ReaderRunner):
         self.assertFalse(os.path.exists(self.token_file))
 
     def test_a_request_token_with_a_line_break_fails_the_sign_in_with_one_line_that_holds_none_of_it(self):
-        """An ACTIONS_ID_TOKEN_REQUEST_TOKEN with a line break in it makes a header of the identity token's request that
-        Python refuses to send, and Python's text of that error holds the header, with the token. The sign-in fails
-        with no request to GitHub's identity token service, and writes no token's file. Its log names the host, and
-        holds no part of that token and no traceback."""
+        """An ACTIONS_ID_TOKEN_REQUEST_TOKEN with a line break that no space or tab follows makes a header of the
+        identity token's request that Python refuses to send, and Python's text of that error holds the header, with the
+        token. The sign-in fails with no request to GitHub's identity token service, and writes no token's file. Its log
+        names the host, and holds no part of that token and no traceback."""
         self.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "Request-token-3f9a\nX-Injected: 1"
         rc, out, got = self.sign_in()
         self.assertEqual((rc, got), (1, {}), out)

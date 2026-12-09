@@ -123,11 +123,11 @@ and the error code (ReaderError's public form). For a 4xx answer other than 429,
 error.message, on one line, with each `##[` as `## [` and cut at MAX_MESSAGE characters (error_message), so that the
 log says why Anthropic refused the request and no part of the message acts as a command of the runner. For a
 connection that failed, it gives the name of the failure and the host. For a request whose tries ended, it then gives
-the reason: retry time past time left, deadline reached or tries spent. For a request that Python does not send, a
-header with a token that holds a line break say, it gives the host alone, and none of the header: Python refuses the
-same request again, so it is not tried again. It gives no other part of the service's text, and the message of a
-sign-in that failed gives no part of the service's answer. The script prints no token. It uses the standard library of
-Python 3 alone.
+the reason: retry time past time left, deadline reached or tries spent. For a request that Python does not send (a
+header with a token that holds a line break that no space or tab follows, say, or an address that is not valid), it
+gives the host alone, and none of the header or of the rest of the address: Python refuses the same request again, so it
+is not tried again. It gives no other part of the service's text, and the message of a sign-in that failed gives no part
+of the service's answer. The script prints no token. It uses the standard library of Python 3 alone.
 """
 
 import argparse
@@ -142,7 +142,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.client import HTTPException   # not import http: this file's http() would take that name
+from http.client import HTTPException, InvalidURL   # not import http: this file's http() would take that name
 
 MODEL = "claude-opus-5-5"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -333,8 +333,9 @@ class ReaderError(Exception):
     a service refused, the HTTP status and the host; for an answer that is no whole HTTP answer, its kind and the host;
     for a connection that failed, the name of the failure and the host. For a request of the reader (http), it also
     holds the error code, and for a 4xx answer other than 429 Anthropic's error.message, on one line, with each `##[`
-    as `## [` and cut (error_message). For a request that Python refused to send, it is the host alone, and none of the
-    header, which can hold a token. When http's tries of a request ended, the message and public both end with the
+    as `## [` and cut (error_message). For a request that Python refused to send (a header with a line break that no
+    space or tab follows, an address that is not valid), it is the host alone: none of the header, which can hold a
+    token, or of the rest of the address. When http's tries of a request ended, the message and public both end with the
     reason: retry time past time left, deadline reached or tries spent. It holds no other part of the service's text."""
 
     def __init__(self, message, public=None):
@@ -410,27 +411,29 @@ def http(method, url, body=None, headers=None, code=False):
     """The JSON answer of one request. A 429, a 5xx, a connection that fails and an answer that is no whole HTTP answer
     (with no HTTP status line, or cut short) are tried again, up to ATTEMPTS tries in all; any other answer that is not
     2xx, an answer that is not JSON or that nests too deep to read, and a request that Python refuses to send, is a
-    ReaderError at once. Python refuses a header with a line break in it, which a token with a line break makes, and a
-    redirect to an address that is not valid. It refuses the same request again, so such a request is not tried again,
-    and its error names the host alone, never the header: Python's text of the error holds the header, with the token
-    in it. The tries share one deadline: that of main, which all requests of one command share, or BUDGET seconds after
-    the call for a call outside main. No try starts with no time left. urlopen's timeout, at most TIMEOUT and at most
-    the time left when the try starts, bounds each wait of the try on its socket (the connection, each read), not the
-    whole try, and the name lookup has no bound: a server that keeps sending, however slowly, can hold a try past the
-    deadline. The wait before the next try is the number of seconds of the Retry-After header of a 429, when the header
-    is a whole number: its source is the Retry-After header. Else the wait is 2, 4 and then 8 seconds, of the default
-    backoff. Each wait goes to standard error, with its length and its source. The tries end at once, with no wait,
-    when the wait would reach the deadline, or when a Retry-After wait would leave less than MIN_REQUEST_BUDGET for the
-    next try (retry time past time left). They also end when the deadline has come at the end of a try or of a wait
-    (deadline reached), and after the last try (tries spent). The error of tries that ended ends with that reason, in
-    its message and in its public form. The error of an answer that is not 2xx or no whole HTTP answer holds the
-    service's text, and that of a connection that failed the failure's text. Its public form holds the HTTP status and
-    the host, the kind of answer and the host, or the name of the failure and the host, and never the failure's text,
-    which for a proxy's refusal holds the proxy's text. With code (the reader's own request), it also holds the error
-    code of an answer that is not 2xx, and for a 4xx answer other than 429 the message of the error, on one line, with
-    each `##[` as `## [` and cut (error_message), so that the log says why Anthropic refused the request and no part of
-    the message acts as a command of the runner. Without code, it holds nothing more, so the log of a failed sign-in
-    holds no part of the service's answer."""
+    ReaderError at once. Python refuses a header with a line break that no space or tab follows, which a token with such
+    a line break makes, and an address that is not valid: one with a space or a control character in it, or with a port
+    that is not a number, say. For a redirect, urllib quotes such characters in the path, so Python refuses only its
+    host or its port. It refuses the same request again, so such a request is not tried again, and its error names the
+    host alone, never the header or the rest of the address: Python's text of the error holds the header, with the token
+    in it, or the address. The tries share one deadline: that of main, which all requests of one command share, or
+    BUDGET seconds after the call for a call outside main. No try starts with no time left. urlopen's timeout, at most
+    TIMEOUT and at most the time left when the try starts, bounds each wait of the try on its socket (the connection,
+    each read), not the whole try, and the name lookup has no bound: a server that keeps sending, however slowly, can
+    hold a try past the deadline. The wait before the next try is the number of seconds of the Retry-After header of a
+    429, when the header is a whole number: its source is the Retry-After header. Else the wait is 2, 4 and then 8
+    seconds, of the default backoff. Each wait goes to standard error, with its length and its source. The tries end at
+    once, with no wait, when the wait would reach the deadline, or when a Retry-After wait would leave less than
+    MIN_REQUEST_BUDGET for the next try (retry time past time left). They also end when the deadline has come at the end
+    of a try or of a wait (deadline reached), and after the last try (tries spent). The error of tries that ended ends
+    with that reason, in its message and in its public form. The error of an answer that is not 2xx or no whole HTTP
+    answer holds the service's text, and that of a connection that failed the failure's text. Its public form holds the
+    HTTP status and the host, the kind of answer and the host, or the name of the failure and the host, and never the
+    failure's text, which for a proxy's refusal holds the proxy's text. With code (the reader's own request), it also
+    holds the error code of an answer that is not 2xx, and for a 4xx answer other than 429 the message of the error, on
+    one line, with each `##[` as `## [` and cut (error_message), so that the log says why Anthropic refused the request
+    and no part of the message acts as a command of the runner. Without code, it holds nothing more, so the log of a
+    failed sign-in holds no part of the service's answer."""
     deadline = _deadline if _deadline is not None else time.monotonic() + BUDGET
     data = None
     headers = dict(headers or {})
@@ -473,12 +476,13 @@ def http(method, url, body=None, headers=None, code=False):
             reason = getattr(e, "reason", None)
             last = f"{type(e).__name__} reaching {host}: {e}"
             public = f"{type(reason if isinstance(reason, Exception) else e).__name__} reaching {host}"
-        except HTTPException as e:   # its message can hold the service's text (the line that is not a status line)
-            last, public = f"{type(e).__name__} from {host}: {e}", f"{type(e).__name__} from {host}"
-        except ValueError:
-            # Its text holds the header, with the token in it.
+        except (ValueError, InvalidURL):
+            # Its text holds the header, with the token in it, or the address. InvalidURL is an HTTPException: this
+            # clause comes before the one that tries an HTTPException again.
             raise ReaderError(f"a request to {host}, or a redirect of it, that Python refused to send: a header or an "
                               "address is not valid") from None
+        except HTTPException as e:   # its message can hold the service's text (the line that is not a status line)
+            last, public = f"{type(e).__name__} from {host}: {e}", f"{type(e).__name__} from {host}"
         else:
             try:
                 return loads(raw)
