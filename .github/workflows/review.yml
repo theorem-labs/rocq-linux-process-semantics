@@ -2314,7 +2314,10 @@ jobs:
       # the reader (the comment, the answer or the draft) reads and deletes. It never goes to this log or an output.
       # Claude has finished before this step. When the exchange fails, the job fails here. The model ran, so the run
       # counts a try (held.sh try_rule). After a screen, the hold job holds the item as work that did not finish.
+      # Each step that runs trim.py has 15 minutes, trim.py's STEP_TIMEOUT, which holds its BUDGET for the requests and
+      # OUTPUT_MARGIN.
       - name: Sign in to Anthropic for the fresh reader
+        timeout-minutes: 15
         run: python3 .github/review/trim.py sign-in
 
       # The third of the three steps of .github/review.md, and the comment as it is posted. The model gives its
@@ -2375,6 +2378,7 @@ jobs:
       - name: The comment, as it is posted
         id: result
         if: needs.trust.outputs.task == 'review' || needs.trust.outputs.task == 'rescreen'
+        timeout-minutes: 15
         env:
           RESULT: ${{ steps.review.outputs.execution_file }}
           RULES: ${{ github.server_url }}/${{ github.repository }}/blob/main/.github/review.md
@@ -2447,6 +2451,7 @@ jobs:
       - name: The answer, as it is posted
         id: answered
         if: needs.trust.outputs.task == 'answer'
+        timeout-minutes: 15
         env:
           RESULT: ${{ steps.answer.outputs.execution_file }}
           RULES: ${{ github.server_url }}/${{ github.repository }}/blob/main/.github/review-answer.md
@@ -2511,6 +2516,7 @@ jobs:
       - name: The draft, as the fresh reader leaves it
         id: drafted
         if: needs.trust.outputs.task == 'draft'
+        timeout-minutes: 15
         env:
           RESULT: ${{ steps.draft.outputs.execution_file }}
           NUMBER: ${{ needs.trust.outputs.number }}
@@ -2714,6 +2720,7 @@ jobs:
       # (their ifs). After a screen, the hold job holds an answer that failed here, and no review.
       - name: Sign in to Anthropic for the fresh reader of the fix
         if: steps.fixable.outputs.fix == 'true'
+        timeout-minutes: 15
         run: python3 .github/review/trim.py sign-in
 
       # The fix as it is posted: code keeps only the suggestions whose lines are right-side lines of one hunk of
@@ -2733,6 +2740,7 @@ jobs:
       - name: The fix, as it is posted
         id: fixed
         if: steps.fixable.outputs.fix == 'true'
+        timeout-minutes: 15
         env:
           RESULT: ${{ steps.fix.outputs.execution_file }}
           RULES: ${{ github.server_url }}/${{ github.repository }}/blob/main/.github/review-answer.md
