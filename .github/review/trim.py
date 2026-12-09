@@ -444,11 +444,11 @@ def http(method, url, body=None, headers=None, code=False):
     last = public = f"a request to {host}"
     for attempt in range(ATTEMPTS):
         wait, source, minimum = min(2 ** (attempt + 1), 20), "default backoff", 0
-        request = urllib.request.Request(url, data=data, method=method, headers=headers)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ReaderError(f"{last}; deadline reached", f"{public}; deadline reached") from None
         try:
+            request = urllib.request.Request(url, data=data, method=method, headers=headers)
             with urllib.request.urlopen(request, timeout=min(TIMEOUT, remaining)) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:

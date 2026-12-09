@@ -8026,6 +8026,20 @@ class FreshReaderTest(ReaderRunner):
             self.assertNotIn(text, out)
         self.assertFalse(os.path.exists(self.token_file))
 
+    def test_a_request_address_with_no_scheme_fails_the_sign_in_with_one_line_that_holds_none_of_it(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_URL with no scheme is an address that Python refuses, and Python's text of that
+        error holds the whole address. The sign-in fails at its first try, with no request to GitHub's identity token
+        service, and writes no token's file. Its log names the host alone, with no wait and no traceback."""
+        host = urllib.parse.urlsplit(self.url).netloc
+        self.env["ACTIONS_ID_TOKEN_REQUEST_URL"] = f"//{host}/oidc?api-version=2.0"
+        rc, out, got = self.sign_in()
+        self.assertEqual((rc, got, self.requests), (1, {}, []), out)
+        self.assertRegex(out, rf"(?m)^trim\.py: the sign-in failed: a request to {re.escape(host)}, or a redirect "
+                              r"of it, that Python refused to send: a header or an address is not valid$")
+        for text in ("/oidc", "api-version", "Traceback", "waiting"):
+            self.assertNotIn(text, out)
+        self.assertFalse(os.path.exists(self.token_file))
+
     def test_an_answer_or_a_file_that_nests_too_deep_to_read_fails_the_reader_with_one_line_and_no_traceback(self):
         """json.loads raises RecursionError, which is no ValueError, for JSON that nests deeper than Python reads, and
         trim.py takes such JSON as JSON that it cannot read. A sign-in exchange that answers it, or refuses with it, a
