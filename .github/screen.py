@@ -546,14 +546,14 @@ def sign_in():
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
             json.dump(tokens, f)
     except Exception as e:   # the log gets a CheckError's public form, else the name alone: its text can hold a token
-        public = f": {e.public[:500]}" if isinstance(e, CheckError) else ""
+        shown = f"{type(e).__name__}: {e.public[:500]}" if isinstance(e, CheckError) else type(e).__name__
         try:
             store({"sign_in": f"{type(e).__name__}: {str(e)[:2000]}", "repository": os.environ.get("REPOSITORY", ""),
                    "number": os.environ.get("NUMBER", ""), "run": os.environ.get("RUN_URL", "")})
             kept = f"Its reason is in the private bucket, as {os.environ['REASON_OBJECT']}."
         except Exception:   # the reason is lost, never printed
             kept = "Its reason could not be stored."
-        print(f"The sign-in failed: {type(e).__name__}{public}. {kept}", file=sys.stderr)
+        print(f"The sign-in failed: {shown}. {kept}", file=sys.stderr)
         return 1
     print(f"Signed in for {', '.join(tokens) or 'no check'}.")
     return 0
@@ -943,8 +943,8 @@ def main():
             TOKENS = take_tokens()
             return measure()
         except Exception as e:   # setup and run: a CheckError's public form, else the name: its text can hold a token
-            public = f": {e.public[:300]}" if isinstance(e, CheckError) else ""
-            print(f"The measurement failed: {type(e).__name__}{public}", file=sys.stderr)
+            shown = f"{type(e).__name__}: {e.public[:300]}" if isinstance(e, CheckError) else type(e).__name__
+            print(f"The measurement failed: {shown}", file=sys.stderr)
             return 1
     if len(sys.argv) != 2:
         print("usage: screen.py --sign-in | screen.py <the .review directory> | screen.py --measure", file=sys.stderr)

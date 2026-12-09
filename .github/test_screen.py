@@ -558,15 +558,13 @@ class ScreenTest(unittest.TestCase):
     def test_an_error_of_the_measurement_that_is_no_check_error_logs_its_name_alone(self):
         """OSSV-1258 R3: the log of a measurement that fails with an error that is no CheckError gets its name alone:
         int() of a MEASURE_REPEATS that is no number fails with a ValueError whose text holds the setting."""
-        self.env.update(MEASURE_SET="measure/set-v1.json", MEASURE_OBJECT="measure/runs/acme/model/1-1.json",
-                        MEASURE_REPEATS="x" + MARK)
+        self.env["MEASURE_REPEATS"] = "x" + MARK
         self.assertEqual(self.run_step("--measure"), (1, "", "The measurement failed: ValueError\n"))
 
     def test_an_error_of_the_measurements_setup_logs_its_name_alone_and_no_traceback(self):
         """OSSV-1258 R3: the measurement's setup fails as the rest of it does, with the name of the error alone and no
         traceback: a MEASURE_SECONDS that is no number, and a token file that nests too deep for json.load to read."""
         with self.subTest(case="MEASURE_SECONDS"):
-            self.fresh()
             self.env["MEASURE_SECONDS"] = "x" + MARK
             self.assertEqual(self.run_step("--measure"), (1, "", "The measurement failed: ValueError\n"))
         with self.subTest(case="a token file that nests too deep"):
