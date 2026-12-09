@@ -57,7 +57,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.client import HTTPException   # not import http: this file's http() would take that name
+from http.client import HTTPException, InvalidURL   # not import http: this file's http() would take that name
 
 WORDS = ("clean", "suspicious")
 # The most text one item may hold. Above it the item is held, not screened in part.
@@ -409,12 +409,20 @@ def loads(text):
         raise ValueError("JSON that nests too deep to read") from None
 
 
+# The error of a request Python refuses to send: Python's own text of it holds the header, with a token, or the address.
+REFUSED = "a request to {}, or a redirect of it, that Python refused to send: a header or an address is not valid"
+
+
 def http(method, url, body=None, headers=None, form=False, attempts=4):
     """The JSON answer of one request. Retries a 429 or a 5xx, a connection that fails, and an answer that is no whole
     HTTP answer (with no HTTP status line, or cut short); any other answer that is not 2xx, an answer that is not JSON
-    or that nests too deep to read, and a request after DEADLINE, is a CheckError. The error of an answer that is not
-    2xx or no whole HTTP answer holds the service's text, and its public form the HTTP status and the host, or the kind
-    of answer and the host, alone: never a part of the answer."""
+    or that nests too deep to read, and a request after DEADLINE, is a CheckError. A request that Python refuses to send
+    is one at once, not tried again: Python refuses a header with a line break that no space or tab follows, which a
+    token with such a line break makes, and an address that is not valid, as one with no scheme, which Request() refuses
+    before urlopen, and refuses them again on each try. Its error names the host alone, or says that the address has
+    none (REFUSED). The error of an answer that is not 2xx or no whole HTTP answer holds the service's text, and its
+    public form the HTTP status and the host, or the kind of answer and the host, alone: never a part of the answer.
+    The public form of a connection that failed is its name and the host, never its text."""
     data = None
     headers = dict(headers or {})
     if body is not None:
@@ -432,8 +440,8 @@ def http(method, url, body=None, headers=None, form=False, attempts=4):
         left = DEADLINE - time.monotonic()
         if left <= 0:
             raise CheckError(f"{OUT_OF_TIME}; last: {last}", f"{OUT_OF_TIME}; last: {public}")
-        request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
+            request = urllib.request.Request(url, data=data, method=method, headers=headers)
             with urllib.request.urlopen(request, timeout=min(TIMEOUT, left)) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
@@ -450,8 +458,10 @@ def http(method, url, body=None, headers=None, form=False, attempts=4):
                 continue
             raise CheckError(last, public) from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            last = public = f"{type(e).__name__} reaching {host}: {e}"
+            last, public = f"{type(e).__name__} reaching {host}: {e}", f"{type(e).__name__} reaching {host}"
             continue
+        except (ValueError, InvalidURL):   # InvalidURL is an HTTPException, which the next clause tries again
+            raise CheckError(REFUSED.format(host or "an address with no host")) from None
         except HTTPException as e:   # its message can hold the service's text (the line that is not a status line)
             last, public = f"{type(e).__name__} from {host}: {e}", f"{type(e).__name__} from {host}"
             continue
@@ -525,8 +535,8 @@ def sign_in():
     """The step "Sign in to Anthropic and Azure": the token of each check that SCREEN_CHECKS lists, that needs one and
     whose identity is set up, written to TOKENS_FILE under RUNNER_TEMP, which only this account can read. When an
     exchange fails, the step fails and writes no file, no verdict and nothing to GITHUB_OUTPUT. Why it failed goes to
-    the reason in the private bucket (store), and the log gets the HTTP status and the host of a refused exchange
-    alone, and whether the reason was stored. No token is printed."""
+    the reason in the private bucket (store), and the log gets a CheckError's public form, the name alone of any other
+    error, and whether the reason was stored. No token is printed."""
     names = os.environ.get("SCREEN_CHECKS", "").split(",")
     tokens = {}
     try:
@@ -536,15 +546,15 @@ def sign_in():
                 tokens[check] = exchange()
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
             json.dump(tokens, f)
-    except Exception as e:   # the message names a setting, a service or the file, and holds no token
-        public = e.public if isinstance(e, CheckError) else str(e)
+    except Exception as e:   # the log gets a CheckError's public form, else the name alone: its text can hold a token
+        shown = f"{type(e).__name__}: {e.public[:500]}" if isinstance(e, CheckError) else type(e).__name__
         try:
             store({"sign_in": f"{type(e).__name__}: {str(e)[:2000]}", "repository": os.environ.get("REPOSITORY", ""),
                    "number": os.environ.get("NUMBER", ""), "run": os.environ.get("RUN_URL", "")})
             kept = f"Its reason is in the private bucket, as {os.environ['REASON_OBJECT']}."
         except Exception:   # the reason is lost, never printed
             kept = "Its reason could not be stored."
-        print(f"The sign-in failed: {type(e).__name__}: {public[:500]}. {kept}", file=sys.stderr)
+        print(f"The sign-in failed: {shown}. {kept}", file=sys.stderr)
         return 1
     print(f"Signed in for {', '.join(tokens) or 'no check'}.")
     return 0
@@ -882,7 +892,7 @@ def measure():
 def outcome(word, error):
     """What a check's run was, for the public log: that it answered (never which word), or the kind of failure, which
     says nothing of the text: an HTTP status, an unreachable service, no time left, a missing setting, no token from
-    the sign-in, or an answer in a form the screen does not know."""
+    the sign-in, a request that Python refused to send, or an answer in a form the screen does not know."""
     if word in WORDS:
         return "answered"
     m = re.match(r"HTTP (\d{3}) ", error)
@@ -894,6 +904,7 @@ def outcome(word, error):
     if m:
         return f"no answer, no prompt injection result (invocationResult {m.group(1)}, filters {m.group(2)})"
     for needle, kind in (("ran out of its", "no answer, out of time"), (" reaching ", "no answer, unreachable"),
+                         ("Python refused to send", "no answer, a request that Python refused to send"),
                          (" is not set", "no answer, a setting is missing"),
                          ("from screen.py --sign-in", "no answer, no token from the sign-in")):
         if needle in error:
@@ -903,18 +914,21 @@ def outcome(word, error):
 
 def store(reason):
     """The reason, as a new object in the private bucket. Never overwrites one (ifGenerationMatch=0). An answer that is
-    not 2xx, or no whole HTTP answer, is a CheckError whose public form holds no text of the answer."""
+    not 2xx, or no whole HTTP answer, is a CheckError whose public form holds no text of the answer, and a request that
+    Python refuses to send is one that names the host alone, or says that the address has none (REFUSED)."""
     name = env("REASON_OBJECT")
     url = (f"{env('STORAGE_URL')}/upload/storage/v1/b/{urllib.parse.quote(env('REASON_BUCKET'), safe='')}/o?"
            + urllib.parse.urlencode({"uploadType": "media", "name": name, "ifGenerationMatch": "0"}))
-    request = urllib.request.Request(url, data=json.dumps(reason, indent=1).encode(), method="POST", headers={
-        "Authorization": "Bearer " + env("GOOGLE_ACCESS_TOKEN"), "Content-Type": "application/json"})
     host = urllib.parse.urlsplit(url).netloc
     try:
+        request = urllib.request.Request(url, data=json.dumps(reason, indent=1).encode(), method="POST", headers={
+            "Authorization": "Bearer " + env("GOOGLE_ACCESS_TOKEN"), "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=TIMEOUT) as r:
             r.read()
     except urllib.error.HTTPError as e:
         raise CheckError(f"HTTP {e.code} from {host}: {e.reason}", f"HTTP {e.code} from {host}") from None
+    except (ValueError, InvalidURL):   # InvalidURL is an HTTPException, which the next clause would take
+        raise CheckError(REFUSED.format(host or "an address with no host")) from None
     except HTTPException as e:
         raise CheckError(f"{type(e).__name__} from {host}: {e}", f"{type(e).__name__} from {host}") from None
 
@@ -926,13 +940,13 @@ def main():
         OUT_OF_TIME = f"the sign-in ran out of its {SIGN_IN_SECONDS} seconds"
         return sign_in()
     if sys.argv[1:] == ["--measure"]:
-        DEADLINE = time.monotonic() + int(os.environ.get("MEASURE_SECONDS", "2400"))
-        TOKENS = take_tokens()
         try:
+            DEADLINE = time.monotonic() + int(os.environ.get("MEASURE_SECONDS", "2400"))
+            TOKENS = take_tokens()
             return measure()
-        except Exception as e:   # it names a setting or a service, never a text of the set or of a service's answer
-            public = e.public if isinstance(e, CheckError) else str(e)
-            print(f"The measurement failed: {type(e).__name__}: {public[:300]}", file=sys.stderr)
+        except Exception as e:   # setup and run: a CheckError's public form, else the name: its text can hold a token
+            shown = f"{type(e).__name__}: {e.public[:300]}" if isinstance(e, CheckError) else type(e).__name__
+            print(f"The measurement failed: {shown}", file=sys.stderr)
             return 1
     if len(sys.argv) != 2:
         print("usage: screen.py --sign-in | screen.py <the .review directory> | screen.py --measure", file=sys.stderr)

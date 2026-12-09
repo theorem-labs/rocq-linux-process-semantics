@@ -27,8 +27,11 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -38,6 +41,7 @@ OUT_OF_TIME = screen.OUT_OF_TIME
 
 TEMPLATE = "projects/p/locations/us/templates/review-screen"
 MARK = "SECRET-REASON-MARK"   # planted in the outside text and in service answers: it must reach no output
+KEPT = "Its reason is in the private bucket, as acme/model/1-1.json."   # a failed sign-in's log, of a stored reason
 # The OSS Verify App's login, as review.yml's env gives it to each job, the screen's among them.
 with open(os.path.join(HERE, "workflows", "review.yml"), encoding="utf-8") as f:
     APP_LOGIN = re.search(r'(?m)^  OSS_VERIFY_APP_LOGIN: "(.+)"$', f.read()).group(1)
@@ -236,6 +240,30 @@ class ScreenTest(unittest.TestCase):
             os.environ.update(saved)
             screen.DEADLINE, screen.OUT_OF_TIME = times
         return rc, out.getvalue() + err.getvalue()
+
+    def run_step(self, *args):
+        """screen.py with args in a process of its own, as a step runs it: (its exit code, its stdout, its stderr)."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ACTIONS_", "GITHUB_", "ANTHROPIC_"))}
+        env.update(self.env)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "screen.py"), *args], env=env, capture_output=True,
+                           text=True, timeout=120)
+        return r.returncode, r.stdout, r.stderr
+
+    def assertRefusedOnce(self, call, host=None, opened=1):
+        """call() with self.env makes a request that Python refuses to send: one Request, opened urlopens (0 when
+        Request() refuses), no request sent, and a CheckError at once, with no cause, whose text and public form name
+        host alone (None: the stand-ins' host; "": an address with no host). That text."""
+        host = urllib.parse.urlsplit(self.services.url).netloc if host is None else host
+        refused = (f"a request to {host or 'an address with no host'}, or a redirect of it, that Python "
+                   "refused to send: a header or an address is not valid")
+        built, urlopen = mock.Mock(wraps=urllib.request.Request), mock.Mock(wraps=urllib.request.urlopen)
+        with mock.patch.dict(os.environ, self.env), mock.patch.multiple(urllib.request, Request=built, urlopen=urlopen):
+            with self.assertRaises(screen.CheckError) as raised:
+                call()
+        e = raised.exception
+        self.assertEqual((str(e), e.public, e.__cause__, e.__suppress_context__, built.call_count, urlopen.call_count,
+                          self.services.requests), (refused, refused, None, True, 1, opened, []))
+        return refused
 
     def sign_in(self):
         """The step "Sign in to Anthropic and Azure", which must pass: everything it printed."""
@@ -529,6 +557,24 @@ class ScreenTest(unittest.TestCase):
                 rc, printed = self.call("--measure")
                 self.assertEqual((rc, printed), (1, shown))
 
+    def test_an_error_of_the_measurement_that_is_no_check_error_logs_its_name_alone(self):
+        """The log of a measurement that fails with an error that is no CheckError gets its name alone:
+        int() of a MEASURE_REPEATS that is no number fails with a ValueError whose text holds the setting."""
+        self.env["MEASURE_REPEATS"] = "x" + MARK
+        self.assertEqual(self.run_step("--measure"), (1, "", "The measurement failed: ValueError\n"))
+
+    def test_an_error_of_the_measurements_setup_logs_its_name_alone_and_no_traceback(self):
+        """The measurement's setup fails as the rest of it does, with the name of the error alone and no
+        traceback: a MEASURE_SECONDS that is no number, and a token file that nests too deep for json.load to read."""
+        with self.subTest(case="MEASURE_SECONDS"):
+            self.env["MEASURE_SECONDS"] = "x" + MARK
+            self.assertEqual(self.run_step("--measure"), (1, "", "The measurement failed: ValueError\n"))
+        with self.subTest(case="a token file that nests too deep"):
+            self.fresh()
+            with open(os.path.join(self.dir, screen.TOKENS_FILE), "w") as f:
+                f.write("[" * 100_000 + "]" * 100_000)
+            self.assertEqual(self.run_step("--measure"), (1, "", "The measurement failed: RecursionError\n"))
+
     def test_a_service_that_cannot_be_reached_holds_it(self):
         self.item()
         self.env["CONTENT_SAFETY_URL"] = "http://127.0.0.1:9"   # discard port: nothing listens
@@ -800,6 +846,38 @@ class ScreenTest(unittest.TestCase):
                                   "(model_armor: answered; prompt_shields: answered; claude: answered). "
                                   "Its reason could not be stored.\n")
 
+    def test_a_google_token_with_a_line_break_is_refused_once_at_the_reason_upload(self):
+        """A GOOGLE_ACCESS_TOKEN with a line break makes a header of the reason's upload that Python
+        refuses to send: one try, an error that names the host alone, and a screen line with no part of the token."""
+        self.env["GOOGLE_ACCESS_TOKEN"] = "google-3f9a\nX-Injected: 1"
+        self.assertRefusedOnce(lambda: screen.store({"x": 1}))
+        self.item()
+        rc, out, err = self.run_step(self.review)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertRegex(out, r"\A[^\n]* Its reason could not be stored\.\n\Z")
+        self.assertNotRegex(out, "google-3f9a|X-Injected")
+
+    def test_an_address_that_is_not_valid_is_refused_once_at_the_reason_upload(self):
+        """A STORAGE_URL with a space in its path makes an address that Python refuses to send: one try,
+        an error that names the host alone, and a screen line with no part of the address but its host."""
+        self.env["STORAGE_URL"] = f"{self.services.url}/stor age"
+        self.assertRefusedOnce(lambda: screen.store({"x": 1}))
+        self.item()
+        rc, out, err = self.run_step(self.review)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertRegex(out, r"\A[^\n]* Its reason could not be stored\.\n\Z")
+        self.assertNotRegex(out, "uploadType|stor age")
+
+    def test_an_address_with_no_scheme_is_refused_once_at_the_reason_upload(self):
+        """A STORAGE_URL with no scheme is refused before any urlopen, as an address with no host."""
+        self.env["STORAGE_URL"] = "storage.example/storage"
+        self.assertRefusedOnce(lambda: screen.store({"x": 1}), host="", opened=0)
+        self.item()
+        rc, out, err = self.run_step(self.review)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertRegex(out, r"\A[^\n]* Its reason could not be stored\.\n\Z")
+        self.assertNotRegex(out, "storage.example|uploadType")
+
     def test_the_log_says_how_each_check_ran_and_never_its_word(self):
         """An operator tells a broken screen from a working one by the log, which never says which check flagged."""
         cases = {
@@ -831,6 +909,18 @@ class ScreenTest(unittest.TestCase):
         self.item()
         self.env["SCREEN_CHECKS"] = "model_armor"
         self.assertIn("(model_armor: answered).", self.run_screen()[1])
+
+    def test_a_check_whose_request_python_refuses_is_logged_as_that_and_not_as_an_answer(self):
+        """A check whose request Python refuses to send is logged as that, and its reason names the host alone."""
+        self.item()
+        self.env["MODEL_ARMOR_URL"] = f"{self.services.url}/arm or"
+        _written, printed, reason = self.run_screen()
+        self.assertEqual(printed, "The screen's verdict: held, from the checks model_armor, prompt_shields, claude "
+                                  "(model_armor: no answer, a request that Python refused to send; prompt_shields: "
+                                  f"answered; claude: answered). {KEPT}\n")
+        host = urllib.parse.urlsplit(self.services.url).netloc
+        self.assertEqual(reason["checks"]["model_armor"]["error"], f"a request to {host}, or a redirect of it, that "
+                         "Python refused to send: a header or an address is not valid")
 
     def test_a_fault_of_the_screen_holds_it_and_prints_nothing_of_it(self):
         with open(os.path.join(self.review, "issue.json"), "w") as f:
@@ -1119,6 +1209,60 @@ class ScreenTest(unittest.TestCase):
         self.assertIn(f"The sign-in failed: CheckError: HTTP 401 from {host}. Its reason could not be stored.", printed)
         self.assertNotIn(MARK, printed)
         self.assertNotIn("invalid_client", printed)
+
+    def test_a_request_token_with_a_line_break_is_refused_once_and_the_sign_in_logs_its_host_alone(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_TOKEN with a line break makes a header that Python refuses to send:
+        one try, and an error that names the host alone in the sign-in's log and reason, with none of the token."""
+        self.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "request-3f9a\nX-Injected: 1"
+        refused = self.assertRefusedOnce(lambda: screen.identity_token("api://AzureADTokenExchange"))
+        self.assertEqual(self.run_step("--sign-in"), (1, "", f"The sign-in failed: CheckError: {refused}. {KEPT}\n"))
+        self.assertEqual(self.services.objects["acme/model/1-1.json"]["sign_in"], f"CheckError: {refused}")
+
+    def test_an_address_that_is_not_valid_is_refused_once_at_the_identity_token_request(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_URL with a space in its path makes an address that Python
+        refuses to send: one try, and an error that names its host alone, in the sign-in's log and reason."""
+        self.env["ACTIONS_ID_TOKEN_REQUEST_URL"] = f"{self.services.url}/oi dc?api-version=2.0"
+        refused = self.assertRefusedOnce(lambda: screen.identity_token("api://AzureADTokenExchange"))
+        self.assertEqual(self.run_step("--sign-in"), (1, "", f"The sign-in failed: CheckError: {refused}. {KEPT}\n"))
+        self.assertEqual(self.services.objects["acme/model/1-1.json"]["sign_in"], f"CheckError: {refused}")
+
+    def test_an_address_with_no_scheme_is_refused_once_at_the_identity_token_request(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_URL with no scheme is refused before any urlopen, as an address with no host."""
+        self.env["ACTIONS_ID_TOKEN_REQUEST_URL"] = "oidc.example/token?api-version=2.0"
+        refused = self.assertRefusedOnce(lambda: screen.identity_token("api://AzureADTokenExchange"), host="", opened=0)
+        self.assertEqual(self.run_step("--sign-in"), (1, "", f"The sign-in failed: CheckError: {refused}. {KEPT}\n"))
+        self.assertEqual(self.services.objects["acme/model/1-1.json"]["sign_in"], f"CheckError: {refused}")
+
+    def test_a_failed_connection_logs_the_name_of_its_failure_and_its_host_and_none_of_its_text(self):
+        """The sign-in's log of a connection that fails, every try, gets the name of the failure and the
+        host, and none of its text, which for a proxy's refusal holds the proxy's text. The reason keeps that text."""
+        real = urllib.request.urlopen
+        for raised in (urllib.error.URLError("Tunnel connection failed: 403 " + MARK), TimeoutError(MARK),
+                       ConnectionResetError(MARK)):
+            with self.subTest(raised=type(raised).__name__):
+                self.fresh()
+                failed = f"{type(raised).__name__} reaching {urllib.parse.urlsplit(self.services.url).netloc}"
+
+                def urlopen(request, **kwargs):
+                    if "/oidc" in request.full_url:
+                        raise raised
+                    return real(request, **kwargs)
+                with mock.patch.object(urllib.request, "urlopen", urlopen):
+                    self.assertEqual(self.call("--sign-in"), (1, f"The sign-in failed: CheckError: {failed}. {KEPT}\n"))
+                stored = self.services.objects["acme/model/1-1.json"]["sign_in"]
+                self.assertTrue(stored.startswith(f"CheckError: {failed}: ") and MARK in stored, stored)
+
+    def test_an_error_of_the_sign_in_that_is_no_check_error_logs_its_name_alone(self):
+        """The sign-in's log of an error that is no CheckError gets its name alone, and the reason its
+        text: a file of tokens that cannot be made, whose error holds its path, and an exchange that fails in Python."""
+        self.env["RUNNER_TEMP"] = os.path.join(self.dir, "missing")
+        self.assertEqual(self.run_step("--sign-in"), (1, "", f"The sign-in failed: FileNotFoundError. {KEPT}\n"))
+        self.assertRegex(self.services.objects["acme/model/1-1.json"]["sign_in"], r"\AFileNotFoundError: .*missing")
+        self.fresh()
+        fault = mock.Mock(side_effect=RuntimeError(MARK))
+        with mock.patch.dict(screen.EXCHANGES, claude=(screen.EXCHANGES["claude"][0], fault)):
+            self.assertEqual(self.call("--sign-in"), (1, f"The sign-in failed: RuntimeError. {KEPT}\n"))
+        self.assertIn(MARK, self.services.objects["acme/model/1-1.json"]["sign_in"])
 
     def test_an_exchange_that_answers_no_http_status_line_logs_none_of_its_text(self):
         """R10 (decision 8): the log of a failed sign-in gets the HTTP status and the error code alone, never the
