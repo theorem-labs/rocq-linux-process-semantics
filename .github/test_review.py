@@ -15,7 +15,8 @@ also tested on its own). An export pull request gets no task from the trust job 
 The review job's two sign-ins to Anthropic and its fresh reader (.github/review/trim.py), which
 trims the review and adds back each listed item that the trim left out, run against a stand-in on 127.0.0.1, and so
 does the soundness rule of an outside pull request's proof (.github/review/rules.py soundness), on a pull request that
-the gather job's step reads from git. The draft of the reply to an outside issue becomes a file of the runner's
+the gather job's step reads from git. The reader's waits between its tries and its deadline run against a stand-in
+clock. The draft of the reply to an outside issue becomes a file of the runner's
 temporary directory, which the review job uploads as the artifact of its run, and nothing else holds it. A review, an
 answer or a fix that the fresh reader refuses posts nothing, and the item waits on Theorem. The reply that Sami approved
 posts byte for byte, once. The post job's steps approve a first-time contributor's held runs against the
@@ -34,9 +35,13 @@ No network is used but 127.0.0.1. Needs python3, bash, curl, git, jq and yq (mik
 Exits non-zero on any failure.
 """
 
+import contextlib
 import datetime
+import email.message
 import html
+import http.client
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -50,6 +55,7 @@ import threading
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflows", "review.yml")
 CI_WORKFLOW = os.path.join(os.path.dirname(WORKFLOW), "ci.yml")
@@ -6548,6 +6554,464 @@ class ReviewSignInTest(Runner):
         self.assertIn("this job can get no identity token", out)
 
 
+class HttpRetryTest(unittest.TestCase):
+    """trim.py's tries of one request (http) and the one deadline of all requests of a command (main), against a
+    stand-in clock and a stand-in urlopen: no network and no wall-clock time. A 429 waits the seconds of its Retry-After
+    header when the time left holds the wait and 60 s for a try after it; any other try is waited for 2, 4 and 8
+    seconds. No try of the requests of one command starts once 840 s have passed since the start of main, and each try's
+    timeout is at most the time left when it starts. The stand-in urlopen charges a try at most its timeout. A real
+    server that keeps sending, however slowly, can hold a try past 840 s, as urlopen's timeout bounds each wait on the
+    socket and not the whole try: these tests do not show that. Of the 15 minutes of the step, the 60 s outside the
+    840 s (OUTPUT_MARGIN) hold the step's work before main and after the last request. The numbers are written out, so
+    that a trim.py that keeps other numbers fails here by what it does."""
+
+    URL = "https://reader.example/v1/messages?credential=PRIVATE-QUERY"
+    HOST = "reader.example"
+    # The public form of a 429 of the reader's own request.
+    RATE = "HTTP 429 from reader.example, error code rate_limit_error"
+    # What no public form and no line of standard error may hold: the stand-in services' answers, reasons, exception
+    # texts and header values hold each of them.
+    PRIVATE = ("PRIVATE-", "##[", "::error::")
+
+    def setUp(self):
+        self.now = 10_000.0
+        self.calls, self.waits, self.outcomes = [], [], []
+        patches = contextlib.ExitStack()
+        self.addCleanup(patches.close)
+        # trim.py's own binding of time, not the time module that the stand-in servers of the other tests use.
+        self.clock = patches.enter_context(mock.patch.object(trim, "time"))
+        self.clock.monotonic.side_effect = lambda: self.now
+        self.clock.sleep.side_effect = self.sleep
+        patches.enter_context(mock.patch.object(trim.urllib.request, "urlopen", side_effect=self.urlopen))
+        # A command sets trim.TOKEN from the sign-in's file; each test leaves it as it was.
+        patches.enter_context(mock.patch.object(trim, "TOKEN", trim.TOKEN))
+        self.stderr = patches.enter_context(contextlib.redirect_stderr(io.StringIO()))
+
+    def queue(self, *outcomes):
+        """The requests to come, in order, each (the seconds that it takes, or None for all of its timeout, and its
+        JSON answer or the exception that it raises). The requests, the waits and standard error so far are
+        forgotten."""
+        self.outcomes = list(outcomes)
+        self.calls.clear()
+        self.waits.clear()
+        self.stderr.seek(0)
+        self.stderr.truncate()
+
+    def urlopen(self, request, timeout):
+        self.calls.append({"request": request, "timeout": timeout, "at": self.now})
+        self.assertTrue(self.outcomes, "a request that the test did not queue")
+        elapsed, answer = self.outcomes.pop(0)
+        self.now += timeout if elapsed is None else elapsed
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps(answer).encode())
+
+    def sleep(self, seconds):
+        self.assertGreaterEqual(seconds, 0)
+        self.waits.append(seconds)
+        self.now += seconds
+
+    def failure(self, status, headers=None, kind="rate_limit_error", message=None):
+        """An HTTPError of status, whose answer is Anthropic's error object of type kind. Its headers are an
+        email.message.Message, the type that urllib gives, whose lookup of a name ignores the name's case, as a
+        dict's does not."""
+        fields = email.message.Message()
+        for name, value in (headers or {}).items():
+            fields[name] = value
+        answer = {"type": "error", "error": {"type": kind, "message": "PRIVATE-BODY\n##[set-output name=v;]x ::error::y"
+                                             if message is None else message}}
+        return trim.urllib.error.HTTPError(self.URL, status, "PRIVATE-REASON ##[", fields,
+                                           io.BytesIO(json.dumps(answer).encode()))
+
+    def fetch(self, code=True):
+        """http's request to URL: the reader's own (code), or a sign-in's."""
+        return trim.http("POST", self.URL, {"text": "PRIVATE-REQUEST"}, {"Authorization": "Bearer PRIVATE-TOKEN"},
+                         code=code)
+
+    def stopped(self, code=True):
+        """The ReaderError of a fetch whose tries ended. Neither its public form nor standard error holds a private
+        text."""
+        with self.assertRaises(trim.ReaderError) as caught:
+            self.fetch(code)
+        self.assertNothingPrivate(caught.exception.public)
+        return caught.exception
+
+    def timeouts(self):
+        return [c["timeout"] for c in self.calls]
+
+    def assertNothingPrivate(self, public=""):
+        for text in (public, self.stderr.getvalue()):
+            for private in self.PRIVATE:
+                self.assertNotIn(private, text)
+
+    def assertWaits(self, *seconds, header=False):
+        """The waits before the tries after the first: seconds, each on a line of standard error with its length and
+        its source, the Retry-After header or the default backoff, and nothing else there."""
+        source = "Retry-After header" if header else "default backoff"
+        self.assertEqual(self.waits, list(seconds))
+        self.assertEqual(self.stderr.getvalue(),
+                         "".join(f"trim.py: waiting {s} seconds before retry ({source})\n" for s in seconds))
+
+    def assertEndsAtOnce(self, first, value):
+        """A first try of first seconds that gets a 429 with Retry-After value ends the tries at once: no wait, no
+        other try and nothing on standard error, and the public form says why."""
+        self.queue((first, self.failure(429, {"retry-after": value})))
+        error = self.stopped()
+        self.assertEqual(len(self.calls), 1)
+        self.assertWaits()
+        self.assertEqual(error.public, self.RATE + "; retry time past time left")
+
+    def test_a_429_waits_the_seconds_of_its_retry_after_header_and_the_next_try_gets_the_time_left(self):
+        """A 429 with Retry-After 30 waits 30 seconds, as the service asks, and the next try gets the answer: it may
+        wait for it 600 s, the most, as 810 s of 840 are left. Servers send the name in lower case."""
+        for name in ("retry-after", "Retry-After"):
+            with self.subTest(name=name):
+                self.queue((0, self.failure(429, {name: "30"})), (0, {"ok": True}))
+                self.assertEqual(self.fetch(), {"ok": True})
+                self.assertWaits(30, header=True)
+                self.assertEqual(self.calls[1]["at"] - self.calls[0]["at"], 30)
+                self.assertEqual(self.timeouts(), [600, min(600, 840 - 30)])
+                self.assertNothingPrivate()
+
+    def test_a_retry_after_of_301_seconds_is_waited_only_when_60_seconds_are_left_after_it(self):
+        """A Retry-After of 301 s at the start leaves 539 s of 840: the next try waits for it, and may wait 539 s for
+        its answer. After a first try of 500 s, the wait would leave 39 s, less than the 60 s that a try needs: the
+        tries end at once, with no wait, and the public form says why. A wait that leaves 60 s is taken, and one that
+        leaves 59 s is not."""
+        self.queue((0, self.failure(429, {"retry-after": "301"})), (0, {"ok": True}))
+        self.assertEqual(self.fetch(), {"ok": True})
+        self.assertWaits(301, header=True)
+        self.assertEqual(self.timeouts(), [600, 539])
+        self.assertEndsAtOnce(500, "301")
+        for first, value in ((0, "780"), (500, "280")):
+            with self.subTest(first=first, value=value):
+                self.queue((first, self.failure(429, {"retry-after": value})), (0, {}))
+                self.assertEqual(self.fetch(), {})
+                self.assertWaits(int(value), header=True)
+                self.assertEqual(self.timeouts(), [600, 60])
+        for first, value in ((0, "781"), (500, "281")):
+            with self.subTest(first=first, value=value):
+                self.assertEndsAtOnce(first, value)
+
+    def test_a_429_with_no_whole_number_of_seconds_in_retry_after_waits_2_4_and_8_seconds(self):
+        """A 429 with no Retry-After, or with one that is no whole number of seconds in ASCII digits (empty, signed, a
+        fraction, with a word, a date, a digit of another script, two lines), waits 2, 4 and 8 seconds, the default
+        backoff, and its tries end after the fourth."""
+        for value in (None, "", "-1", "+5", "1.5", "5 seconds", "Wed, 21 Oct 2015 07:28:00 GMT", "\u0665",
+                      "5\nPRIVATE-HEADER"):
+            with self.subTest(value=value):
+                headers = {} if value is None else {"retry-after": value}
+                self.queue(*[(0, self.failure(429, headers)) for _ in range(4)])
+                error = self.stopped()
+                self.assertEqual(len(self.calls), 4)
+                self.assertWaits(2, 4, 8)
+                self.assertEqual(error.public, self.RATE + "; tries spent")
+
+    def test_a_slow_429_and_a_slow_try_after_it_end_at_the_deadline_and_not_past_it(self):
+        """A first try of 500 s that gets a 429 with Retry-After 30 waits 30 s, and the next try may then wait for its
+        answer only the 310 s left of 840. When it uses all of them, the tries end at 840 s exactly (deadline
+        reached), with no third try and no other wait."""
+        start = self.now
+        self.queue((500, self.failure(429, {"retry-after": "30"})), (None, TimeoutError("PRIVATE-TIMEOUT")))
+        error = self.stopped()
+        self.assertEqual(self.timeouts(), [600, 310])
+        self.assertWaits(30, header=True)
+        self.assertEqual(self.now, start + 840)
+        self.assertEqual(error.public, f"TimeoutError reaching {self.HOST}; deadline reached")
+
+    def test_a_4xx_other_than_429_is_tried_once_with_no_wait_also_with_a_retry_after_header(self):
+        """A 4xx other than 429 is a refusal that the same request would get again: one try, no wait and nothing on
+        standard error, also when it has a Retry-After header. Its public form names Anthropic's error code and
+        message."""
+        for status, kind in ((400, "invalid_request_error"), (401, "authentication_error"), (403, "permission_error"),
+                             (404, "not_found_error"), (413, "request_too_large")):
+            for headers in ({}, {"retry-after": "30"}):
+                with self.subTest(status=status, headers=headers):
+                    self.queue((0, self.failure(status, headers, kind, "The request was refused.")))
+                    with self.assertRaises(trim.ReaderError) as refused:
+                        self.fetch()
+                    self.assertEqual(len(self.calls), 1)
+                    self.assertWaits()
+                    self.assertEqual(refused.exception.public, f"HTTP {status} from {self.HOST}, error code {kind}, "
+                                                               "message: The request was refused.")
+
+    def test_a_request_that_python_refuses_to_send_is_tried_once_and_its_error_holds_none_of_the_header(self):
+        """urlopen raises ValueError for a header with a line break that no space or tab follows, which a token with
+        such a line break makes, and the text of that error holds the header. It raises http.client.InvalidURL, an
+        HTTPException, for an address that is not valid (a space or a control character in it, a port that is not a
+        number), and the text of that error holds the address. Python refuses the same request again: one try, no wait
+        and nothing on standard error, for either error, for the reader's own request and for a sign-in's. The error
+        names the host alone, and none of the header or of the rest of the address."""
+        for raised in (ValueError("Invalid header value b'Bearer PRIVATE-TOKEN\\nX: y'"),
+                       http.client.InvalidURL("URL can't contain control characters. 'PRIVATE-PATH a b'")):
+            for code in (True, False):
+                with self.subTest(raised=type(raised).__name__, code=code):
+                    # A trim.py that tries the request again gets the same error on each try.
+                    self.queue(*[(0, raised)] * 4)
+                    error = self.stopped(code)
+                    self.assertEqual(len(self.calls), 1)
+                    self.assertWaits()
+                    self.assertEqual(error.public, f"a request to {self.HOST}, or a redirect of it, that Python "
+                                                   "refused to send: a header or an address is not valid")
+                    self.assertNotIn("PRIVATE-", str(error))
+
+    def test_each_step_that_runs_trim_py_has_the_minutes_of_its_budget_and_its_margin(self):
+        """GitHub stops a step at its timeout-minutes. trim.py's requests start no try after BUDGET, counted from the
+        start of main, and OUTPUT_MARGIN is kept for the step's work outside BUDGET, before main and after the last
+        request: so each step that runs trim.py has STEP_TIMEOUT. While each try ends by its socket timeout, at most the
+        time left when it starts, the step's own limit stops no trim.py before it logs why its tries ended. A server
+        that keeps sending, however slowly, can hold a try past BUDGET, and the limit can then stop trim.py first. A
+        Retry-After wait leaves MIN_REQUEST_BUDGET of BUDGET for a try."""
+        names = [ReaderRunner.SIGN_IN, ReaderRunner.STEP, AnswerFixTest.ANSWER, DraftReplyTest.DRAFTED,
+                 AnswerFixTest.FIX_SIGN_IN, AnswerFixTest.FIXED]
+        steps = [s for job in JOBS.values() for s in job.get("steps", ())
+                 if ".github/review/trim.py" in s.get("run", "")]
+        self.assertEqual([s.get("name") for s in steps], names)
+        for s in steps:
+            with self.subTest(step=s.get("name")):
+                minutes = s.get("timeout-minutes")
+                self.assertIsInstance(minutes, int, "the step has no timeout-minutes")
+                self.assertEqual(minutes * 60, trim.STEP_TIMEOUT)
+        self.assertLess(trim.MIN_REQUEST_BUDGET, trim.BUDGET)
+
+    def test_a_5xx_or_a_failed_connection_waits_2_4_and_8_seconds_and_its_public_form_holds_none_of_its_text(self):
+        """A 5xx, whose Retry-After is not read (only a 429's is), and a connection that fails are tried four times,
+        after waits of 2, 4 and 8 seconds. The public form names the status and the error code, or the failure, and
+        the host, and none of the failure's text: a proxy's refusal, for one, holds the proxy's text. The message
+        keeps that text for the caller."""
+        failures = [(lambda status=status, kind=kind: self.failure(status, {"retry-after": "301"}, kind),
+                     f"HTTP {status} from {self.HOST}, error code {kind}")
+                    for status, kind in ((500, "api_error"), (503, "overloaded_error"), (529, "overloaded_error"))]
+        failures += [
+            (lambda: trim.urllib.error.URLError(ConnectionResetError("PRIVATE-RESET ##[")),
+             f"ConnectionResetError reaching {self.HOST}"),
+            (lambda: trim.urllib.error.URLError("PRIVATE-PROXY ::error::"), f"URLError reaching {self.HOST}"),
+            (lambda: TimeoutError("PRIVATE-TIMEOUT"), f"TimeoutError reaching {self.HOST}"),
+            (lambda: ConnectionError("PRIVATE-CONNECTION"), f"ConnectionError reaching {self.HOST}")]
+        for fail, public in failures:
+            with self.subTest(public=public):
+                self.queue(*[(0, fail()) for _ in range(4)])
+                error = self.stopped()
+                self.assertEqual(len(self.calls), 4)
+                self.assertWaits(2, 4, 8)
+                self.assertEqual(error.public, public + "; tries spent")
+                self.assertIn("PRIVATE-", str(error))
+
+    def test_an_answer_that_is_no_whole_http_answer_is_tried_again_the_same_way(self):
+        """An answer with no HTTP status line, one cut short, and a connection closed before any answer are tried
+        again after 2, 4 and 8 seconds. The public form names the kind of failure and the host, never the line that
+        the service sent. A connection closed so is a ConnectionResetError too, and is named as a connection that
+        failed."""
+        failures = ((lambda: http.client.BadStatusLine("PRIVATE-LINE ##["), f"BadStatusLine from {self.HOST}"),
+                    (lambda: http.client.IncompleteRead(b"PRIVATE-PART"), f"IncompleteRead from {self.HOST}"),
+                    (lambda: http.client.RemoteDisconnected("PRIVATE-CLOSED"),
+                     f"RemoteDisconnected reaching {self.HOST}"))
+        for fail, public in failures:
+            with self.subTest(public=public):
+                self.queue(*[(0, fail()) for _ in range(4)])
+                error = self.stopped()
+                self.assertEqual(len(self.calls), 4)
+                self.assertWaits(2, 4, 8)
+                self.assertEqual(error.public, public + "; tries spent")
+
+    def test_a_5xx_or_a_failed_connection_can_recover_on_the_next_try(self):
+        """One failed try (a 5xx, a timeout, a reset connection, an answer with no status line), then an answer: one
+        wait of 2 seconds, and the answer."""
+        for failure in (self.failure(503, kind="overloaded_error"), TimeoutError("PRIVATE-TIMEOUT"),
+                        trim.urllib.error.URLError(ConnectionResetError("PRIVATE-RESET")),
+                        http.client.BadStatusLine("PRIVATE-LINE")):
+            with self.subTest(failure=type(failure).__name__):
+                self.queue((0, failure), (0, {"ok": True}))
+                self.assertEqual(self.fetch(), {"ok": True})
+                self.assertEqual(len(self.calls), 2)
+                self.assertWaits(2)
+
+    def test_zero_and_leading_zeros_are_whole_numbers_of_seconds(self):
+        """Retry-After 0 waits no time, and spaces around the digits and leading zeros, however many, leave the
+        number as it is."""
+        for value, seconds in (("0", 0), (" 005 ", 5), ("0" * 5000 + "5", 5)):
+            with self.subTest(value=value[:8]):
+                self.queue((0, self.failure(429, {"retry-after": value})), (0, {}))
+                self.assertEqual(self.fetch(), {})
+                self.assertWaits(seconds, header=True)
+
+    def test_a_retry_after_past_the_time_left_ends_the_tries_with_no_wait_and_no_other_try(self):
+        """A Retry-After longer than the 840 s of the request, also one of more digits than int() reads, ends the
+        tries at once: no wait, no other try and nothing on standard error."""
+        for value in ("1000", "9" * 5000):
+            with self.subTest(value=value[:8]):
+                self.assertEndsAtOnce(0, value)
+
+    def test_a_retry_after_of_0_still_needs_60_seconds_left_for_the_next_try(self):
+        """A try of 600 s, a wait of 2 s and a try of 179 s leave 59 s: a 429 with Retry-After 0 then ends the tries,
+        as the next try would have less than 60 s."""
+        self.queue((600, self.failure(503, kind="overloaded_error")), (179, self.failure(429, {"retry-after": "0"})))
+        error = self.stopped()
+        self.assertEqual(len(self.calls), 2)
+        self.assertWaits(2)
+        self.assertEqual(error.public, self.RATE + "; retry time past time left")
+
+    def test_the_last_try_never_waits(self):
+        """Four 429s with Retry-After 5: three waits of 5 seconds, between the tries, and none after the fourth."""
+        self.queue(*[(0, self.failure(429, {"retry-after": "5"})) for _ in range(4)])
+        error = self.stopped()
+        self.assertEqual(len(self.calls), 4)
+        self.assertWaits(5, 5, 5, header=True)
+        self.assertEqual(error.public, self.RATE + "; tries spent")
+
+    def test_the_time_of_each_try_and_wait_shortens_the_timeout_of_the_next(self):
+        """A try of 550 s, a wait of 2 s, a try of 100 s and a Retry-After wait of 5 s leave the third try 183 s of
+        840 to wait for its answer."""
+        self.queue((550, self.failure(503, kind="overloaded_error")), (100, self.failure(429, {"retry-after": "5"})),
+                   (0, {}))
+        self.assertEqual(self.fetch(), {})
+        self.assertEqual(self.timeouts(), [600, 288, 183])
+        self.assertEqual(self.waits, [2, 5])
+        self.assertEqual(self.stderr.getvalue(), "trim.py: waiting 2 seconds before retry (default backoff)\n"
+                                                 "trim.py: waiting 5 seconds before retry (Retry-After header)\n")
+
+    def test_a_try_that_uses_the_time_left_ends_the_tries_with_no_wait(self):
+        """A try that times out after 600 s, a wait of 2 s and a try of 238 s reach 840 s: the tries end there
+        (deadline reached), with no other wait."""
+        self.queue((600, TimeoutError("PRIVATE-TIMEOUT")), (238, self.failure(503, kind="overloaded_error")))
+        error = self.stopped()
+        self.assertEqual(self.timeouts(), [600, 238])
+        self.assertWaits(2)
+        self.assertEqual(error.public, f"HTTP 503 from {self.HOST}, error code overloaded_error; deadline reached")
+
+    def test_the_default_backoff_never_waits_past_the_deadline(self):
+        """After tries of 600 s and 237 s and a wait of 2 s, 1 s is left: a wait of 4 s would pass the deadline, so
+        the tries end with no wait."""
+        self.queue((600, self.failure(503, kind="overloaded_error")), (237, self.failure(503, kind="overloaded_error")))
+        error = self.stopped()
+        self.assertEqual(self.timeouts(), [600, 238])
+        self.assertWaits(2)
+        self.assertEqual(error.public,
+                         f"HTTP 503 from {self.HOST}, error code overloaded_error; retry time past time left")
+
+    def test_the_deadline_is_read_again_after_a_wait(self):
+        """A sleep can take longer than it was asked to. When the wait of 5 s ends past the deadline, no try starts."""
+        self.clock.sleep.side_effect = lambda seconds: self.sleep(seconds + 840)
+        self.queue((0, self.failure(429, {"retry-after": "5"})))
+        error = self.stopped()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.clock.sleep.call_args_list, [mock.call(5)])
+        self.assertEqual(error.public, self.RATE + "; deadline reached")
+
+    def test_no_try_starts_with_no_time_left(self):
+        """A request of a command whose deadline has come sends nothing, and says why."""
+        with mock.patch.object(trim, "_deadline", self.now), self.assertRaises(trim.ReaderError) as stopped:
+            self.fetch()
+        self.assertEqual(self.calls, [])
+        self.assertWaits()
+        self.assertEqual(stopped.exception.public, f"a request to {self.HOST}; deadline reached")
+
+    def test_a_sign_in_request_whose_tries_end_names_no_error_code(self):
+        """A sign-in's request (no code) whose four tries got a 429 names the status, the host and why its tries
+        ended, and not the error code that the service chose."""
+        self.queue(*[(0, self.failure(429)) for _ in range(4)])
+        error = self.stopped(code=False)
+        self.assertWaits(2, 4, 8)
+        self.assertEqual(error.public, f"HTTP 429 from {self.HOST}; tries spent")
+
+    def test_a_sign_in_counts_both_of_its_requests_against_one_deadline(self):
+        """trim.py sign-in: the identity token took 500 s, so a Retry-After of 301 on the exchange would leave 39 s of
+        the command's 840. The sign-in fails at once, with no wait, writes no token's file, and logs the status, the
+        host and why its tries ended, and none of the answers. After main, http has a deadline of its own again."""
+        with tempfile.TemporaryDirectory(prefix="review-test-") as temp:
+            env = dict(ANTHROPIC, ANTHROPIC_URL="https://anthropic.example", RUNNER_TEMP=temp,
+                       ACTIONS_ID_TOKEN_REQUEST_URL="https://identity.example/oidc?api-version=2.0",
+                       ACTIONS_ID_TOKEN_REQUEST_TOKEN="PRIVATE-REQUEST-TOKEN")
+            self.queue((500, {"value": "PRIVATE-IDENTITY"}), (0, self.failure(429, {"retry-after": "301"})))
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = trim.main(["sign-in"])
+            self.assertEqual((rc, stdout.getvalue(), os.listdir(temp)), (1, "", []))
+        self.assertEqual([urllib.parse.urlsplit(c["request"].full_url).path for c in self.calls],
+                         ["/oidc", "/v1/oauth/token"])
+        self.assertEqual(self.timeouts(), [600, 340])
+        self.assertEqual(self.waits, [])
+        self.assertEqual(self.stderr.getvalue(), "trim.py: the sign-in failed: HTTP 429 from anthropic.example; "
+                                                 "retry time past time left\n")
+        self.queue((0, {}))
+        self.assertEqual(self.fetch(), {})
+        self.assertEqual(self.timeouts(), [600])
+
+    def test_every_request_of_a_fix_counts_against_the_same_deadline(self):
+        """trim.py fix sends the summary and then each why to the reader. The summary's request took 500 s, so the
+        why's may wait 340 s for its answer, and a Retry-After of 301 on it would leave 39 s: the fix fails at once,
+        with no wait, and writes nothing to standard output, so nothing posts."""
+        fix = {"summary": "The summary of the fix.", "suggestions": [
+            {"path": "theories/A.v", "start_line": 1, "line": 1, "replacement": "x\n", "why": "Why it changes."}]}
+        with tempfile.TemporaryDirectory(prefix="review-test-") as temp:
+            path = os.path.join(temp, "fix.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(fix, f)
+            with open(os.path.join(temp, trim.TOKEN_FILE), "w", encoding="utf-8") as f:
+                f.write("PRIVATE-TOKEN")
+            self.queue((500, ReaderRunner.answer("Short.")), (0, self.failure(429, {"retry-after": "301"})))
+            with mock.patch.dict(os.environ, {"RUNNER_TEMP": temp, "ANTHROPIC_URL": "https://anthropic.example"}), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = trim.main(["fix", "--fix", path, "--commit", HEAD])
+        self.assertEqual((rc, stdout.getvalue()), (1, ""))
+        self.assertEqual([urllib.parse.urlsplit(c["request"].full_url).path for c in self.calls],
+                         ["/v1/messages", "/v1/messages"])
+        self.assertEqual(self.timeouts(), [600, 340])
+        self.assertEqual(self.waits, [])
+        self.assertEqual(self.stderr.getvalue(), "trim.py: no text: HTTP 429 from anthropic.example, error code "
+                                                 "rate_limit_error; retry time past time left\n")
+
+    def test_each_command_has_a_deadline_of_its_own_that_counts_its_local_work(self):
+        """The deadline counts from the start of main, so an answer that takes 300 s to read before its request leaves
+        the request 540 s. Each command has a deadline of its own: a second answer, after the first used 800 s of its
+        840, leaves its request 540 s too. After main, a call of http may wait 600 s for its answer again."""
+        def text_of(_path):
+            self.now += 300
+            return "The answer before the trim."
+        with tempfile.TemporaryDirectory(prefix="review-test-") as temp, \
+                mock.patch.dict(os.environ, {"RUNNER_TEMP": temp, "ANTHROPIC_URL": "https://anthropic.example"}), \
+                mock.patch.object(trim, "text_of", side_effect=text_of):
+            for _ in range(2):
+                with open(os.path.join(temp, trim.TOKEN_FILE), "w", encoding="utf-8") as f:
+                    f.write("PRIVATE-TOKEN")
+                self.queue((500, ReaderRunner.answer("Short.")))
+                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    rc = trim.main(["answer", "--text", "answer.md"])
+                self.assertEqual(rc, 0, self.stderr.getvalue())
+                self.assertIn("Short.", stdout.getvalue())
+                self.assertEqual((self.timeouts(), self.waits), ([540], []))
+        self.queue((0, {}))
+        self.assertEqual(self.fetch(), {})
+        self.assertEqual(self.timeouts(), [600])
+
+    def test_a_call_of_http_outside_main_has_a_deadline_of_its_own(self):
+        """Importing trim.py starts no clock: a call of http outside main, however late, may wait 600 s for its
+        answer."""
+        for _ in range(2):
+            self.now += 10 ** 12
+            self.queue((0, {}))
+            self.assertEqual(self.fetch(), {})
+            self.assertEqual(self.timeouts(), [600])
+
+
+class HttpRefusedAddressTest(unittest.TestCase):
+    """trim.py's http with Python's own urlopen and no server. Only trim.py's own binding of time is a stand-in, whose
+    sleep waits no time."""
+
+    def test_an_address_with_a_space_in_it_is_tried_once_with_no_wait(self):
+        """http.client refuses to send an address with a space in its path: it raises InvalidURL, an HTTPException.
+        http tries the request once, with no wait and nothing on standard error, and its error names the host
+        alone."""
+        monotonic, waits = trim.time.monotonic, []
+        with mock.patch.object(trim, "time") as clock, contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(trim.ReaderError) as caught:
+            clock.monotonic.side_effect = monotonic
+            clock.sleep.side_effect = waits.append
+            trim.http("GET", "http://127.0.0.1:9/a b")
+        self.assertEqual((waits, stderr.getvalue()), ([], ""))
+        self.assertEqual(caught.exception.public, "a request to 127.0.0.1:9, or a redirect of it, that Python refused "
+                                                  "to send: a header or an address is not valid")
+
+
 class ReaderRunner(Runner):
     """The review job's step "Sign in to Anthropic for the fresh reader" and the step after it, which makes the
     comment, against a stand-in of GitHub's identity token service and of Anthropic."""
@@ -7404,8 +7868,8 @@ class FreshReaderTest(ReaderRunner):
         `## [`, and cut at 300 characters. Each `##[` shows as `## [`, so no part of the message acts as a `##[`
         command of the runner, which the runner finds anywhere in a line. The line starts with `trim.py:`, so no part
         of it acts as a `::` command, which the runner reads only at the start of a line. A request that gets a 429
-        or a 5xx on each try logs its status and error code alone, as before. The log line of a refused sign-in holds
-        no part of Anthropic's answer."""
+        or a 5xx on each try logs its status, its error code and the reason that its tries ended, and no message. The
+        log line of a refused sign-in holds no part of Anthropic's answer."""
         message = ("Service-text-4e1f: line one\nline two\r\n\ttabbed \x1b[0m end\u2028sep\x85nel \u202eflipped\x7f "
                    + "##[set-output name=verdict;]blocking " + "x" * 300 + "Past-the-cut-9b2c")
         # The message as the log line shows it: each control character a space, each `##[` as `## [`, then its first
@@ -7433,9 +7897,11 @@ class FreshReaderTest(ReaderRunner):
                     self.assertRegex(out, "(?m)^" + line + ", message: " + re.escape(shown) + "$")
                     self.assertNotIn("##[", out)
                     self.assertNotIn("Past-the-cut-9b2c", out)
-                else:   # tried again after 2, 4 and 8 seconds, and no message on the line
+                else:   # tried again after 2, 4 and 8 seconds, each wait on a line of the log, and no message
                     self.assertEqual((len(self.readings()), self.sleeps()), (4, ["2", "4", "8"]))
-                    self.assertRegex(out, "(?m)^" + line + "$")
+                    self.assertRegex(out, "(?m)^" + line + "; tries spent$")
+                    for seconds in (2, 4, 8):
+                        self.assertIn(f"trim.py: waiting {seconds} seconds before retry (default backoff)\n", out)
                     for text in ("Service-text-4e1f", "message"):
                         self.assertNotIn(text, out)
         with self.subTest(step=self.SIGN_IN):
@@ -7498,8 +7964,8 @@ class FreshReaderTest(ReaderRunner):
     def test_a_sign_in_answer_with_no_http_status_line_logs_none_of_its_text_and_no_traceback(self):
         """trim.py's sign-in: an exchange whose answer is no HTTP answer (its first line is no HTTP status line) fails
         the step after its tries, and writes no file. The waits between the tries (2, 4 and 8 seconds) go to a stand-in
-        sleep. The log names the kind of answer and the service, and holds none of the answer's text and no
-        traceback."""
+        sleep. The log names the kind of answer, the service and that the tries were spent, and holds none of the
+        answer's text and no traceback."""
         mark = "Not-an-HTTP-answer-7c1e"
 
         class NotHttp(BaseHTTPRequestHandler):
@@ -7517,11 +7983,48 @@ class FreshReaderTest(ReaderRunner):
         rc, out, got = self.run_script(s["run"], **dict(ANTHROPIC,
                                                         ANTHROPIC_URL=f"http://127.0.0.1:{server.server_port}"))
         self.assertEqual((rc, got), (1, {}), out)
-        self.assertIn("the sign-in failed: BadStatusLine from 127.0.0.1:", out)
+        self.assertRegex(out, r"(?m)^trim\.py: the sign-in failed: BadStatusLine from 127\.0\.0\.1:[0-9]+"
+                              r"; tries spent$")
         self.assertNotIn(mark, out)
         self.assertNotIn("Traceback", out)
         self.assertFalse(os.path.exists(self.token_file))
         self.assertEqual(self.sleeps(), ["2", "4", "8"])
+
+    def test_a_reader_token_with_a_line_break_fails_the_comment_with_one_line_that_holds_none_of_it(self):
+        """An access token with a line break that no space or tab follows, from the sign-in's exchange, makes a header
+        of the reader's request that Python refuses to send, and Python's text of that error holds the header, with the
+        token. The comment step fails with no request to the reader, and posts nothing. Its log names the host, and
+        holds no part of the token and no traceback."""
+        self.exchange = (200, {"access_token": self.TOKEN + "\nX-Injected: 1", "token_type": "Bearer",
+                               "expires_in": 3600})
+        rc, out, got = self.post("A review of `theories/A.v`.", [], verdict="pass")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("The fresh reader gave no trimmed text. Nothing posts.", out)
+        self.assertEqual({k: got[k] for k in got if k != "head"}, {})
+        self.assertEqual(os.path.getsize(self.summary), 0)
+        self.assertEqual(self.readings(), [])
+        host = re.escape(urllib.parse.urlsplit(self.url).netloc)
+        self.assertRegex(out, rf"(?m)^trim\.py: no text: a request to {host}, or a redirect of it, that Python refused "
+                              r"to send: a header or an address is not valid$")
+        for text in (self.TOKEN, "X-Injected", "Traceback"):
+            self.assertNotIn(text, out)
+        self.assertFalse(os.path.exists(self.token_file))
+
+    def test_a_request_token_with_a_line_break_fails_the_sign_in_with_one_line_that_holds_none_of_it(self):
+        """An ACTIONS_ID_TOKEN_REQUEST_TOKEN with a line break that no space or tab follows makes a header of the
+        identity token's request that Python refuses to send, and Python's text of that error holds the header, with the
+        token. The sign-in fails with no request to GitHub's identity token service, and writes no token's file. Its log
+        names the host, and holds no part of that token and no traceback."""
+        self.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "Request-token-3f9a\nX-Injected: 1"
+        rc, out, got = self.sign_in()
+        self.assertEqual((rc, got), (1, {}), out)
+        self.assertEqual(self.requests, [])
+        host = re.escape(urllib.parse.urlsplit(self.url).netloc)
+        self.assertRegex(out, rf"(?m)^trim\.py: the sign-in failed: a request to {host}, or a redirect of it, that "
+                              r"Python refused to send: a header or an address is not valid$")
+        for text in ("Request-token-3f9a", "X-Injected", "Traceback"):
+            self.assertNotIn(text, out)
+        self.assertFalse(os.path.exists(self.token_file))
 
     def test_an_answer_or_a_file_that_nests_too_deep_to_read_fails_the_reader_with_one_line_and_no_traceback(self):
         """json.loads raises RecursionError, which is no ValueError, for JSON that nests deeper than Python reads, and
