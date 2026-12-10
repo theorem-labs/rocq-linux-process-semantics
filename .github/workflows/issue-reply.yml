@@ -52,5 +52,9 @@ jobs:
             | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --input -
           labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --jq '.[].name')
           if grep -Fqx waits-on-theorem <<< "$labels"; then
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem"
+            # A review run or a person can take the label off after the read; GitHub then answers 404, no error.
+            if ! err=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem" \
+                --silent 2>&1); then
+              grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
+            fi
           fi

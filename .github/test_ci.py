@@ -72,14 +72,15 @@ safe_outputs ends so, the runner applies the add_labels and remove_labels items 
 item's labels at its place, as gh-aw does after detection accepted the output. It runs each `run:` step under `bash
 --noprofile --norc -eo pipefail`, with its env filled in by the evaluator, GitHub's variables, runner.temp, files of its
 own for GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and GITHUB_ENV (whose variables the steps after it get), and a stand-in `gh`
-first on PATH. The stand-in answers each endpoint from the case, fails each call that the case marks to fail, keeps the
-labels of each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and, for a label that
-the item does not carry, fails with gh's 404), and records each call's method as gh sends it, endpoint, fields, --input
-body and GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
+first on PATH. The stand-in answers each endpoint from the case, fails each call that the case marks to fail, and each
+that it marks gone with gh's 404 (as GitHub answers a DELETE of a label that vanished after the read), keeps the labels
+of each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and, for a label that the item
+does not carry, fails with gh's 404), and records each call's method as gh sends it, endpoint, fields, --input body and
+GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
 actions/upload-artifact and the download of the agent's output (the case's raw safeoutputs.jsonl and validated
 agent_output.json, F11); any other `uses:` step in a job that runs fails the row.
 
-issue-reply.yml (I1 to I5), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
+issue-reply.yml (I1 to I6), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
 - I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), a double and a single quote and two
   lines posts as one comment, byte for byte and with the workflow's token; then one DELETE takes the label off, and no
   other call writes.
@@ -89,6 +90,9 @@ issue-reply.yml (I1 to I5), run with GITHUB_REPOSITORY set to this repository an
 - I5: the file starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is `reply #7`
   for number 7; its permissions are issues: write at the top and no job sets its own; it names no `secrets.`, no
   anthropic and no claude; and its one token is github.token.
+- I6: on issue 7, which carries waits-on-theorem, the DELETE of that label answers 404 as gh does when a review run or a
+  person took it off after the read: one comment posts, the DELETE is tried once, the step exits 0 and the job succeeds;
+  where that DELETE fails with another error, the step fails after the comment and shows the error.
 
 review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a file that it reads does not exist:
 - W1: one line for each value of review.md's frontmatter that plan task review-workflow lists (name, run-name, on with
@@ -230,7 +234,7 @@ DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
 # `if:` and `run-name` may not name schedule.
 SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
 REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
-# I1 to I5: the workflow that posts an approved reply.
+# I1 to I6: the workflow that posts an approved reply.
 ISSUE_REPLY = "issue-reply.yml"
 # W1 to W6: the review workflow, the lock file that gh-aw v1.4.8 compiles from it, and the events it starts on.
 REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
@@ -300,6 +304,9 @@ AGENT_OUTPUT_PATTERN = "{agent,agent-output-fallback}"
 AGENT_OUTPUT_FILES = ("safeoutputs.jsonl", "agent_output.json")
 # The answer of an endpoint whose call of the stand-in gh fails.
 GH_FAIL = object()
+# The answer of an endpoint whose call of the stand-in gh fails as gh does for a label that vanished after the step read
+# the labels: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr.
+GH_GONE = object()
 # The variables that GitHub sets for each step, and the context that each one comes from.
 RUNNER_VARIABLES = (
     ("GITHUB_REPOSITORY", "github.repository"),
@@ -459,10 +466,12 @@ exit 9
 # object a line: the method that gh sends (`how`: the one that the call names, else POST when it has fields or an
 # --input, else GET), the endpoint, the fields (-f and -F, each as [flag, "name=value"]), the --input body (null without
 # --input) and GH_TOKEN (null when it is not set). Then it answers from $STAND_IN_GH_API: the file <sha256 of the
-# endpoint>.fail makes the call fail, and <sha256>.json is its answer, printed as gh prints it (with --jq, the filter's
-# output). A call that writes and has no answer of its own gets {}; a read with no answer fails, so that a case names
-# each endpoint that is read. It keeps the labels of each item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a
-# list of names: a GET of issues/<n>/labels answers them in the shape of F9 (`gh api
+# endpoint>.fail makes the call fail; <sha256>.gone makes it fail as gh does for a label that another run or a person
+# took off after the step read the labels (exit 1 with `gh: Label does not exist (HTTP 404)` on stderr), whatever
+# labels the case gives; and <sha256>.json is its answer, printed as gh prints it (with --jq, the filter's output). A
+# call that writes and has no answer of its own gets {}; a read with no answer fails, so that a case names each endpoint
+# that is read. It keeps the labels of each item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of
+# names: a GET of issues/<n>/labels answers them in the shape of F9 (`gh api
 # repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels` on 2026-12-10, trimmed to `name`, the one field
 # that the steps read; waits-on-theorem and waits-on-author are not labels of the repository yet, so their entries are
 # that shape with those names), a POST adds the labels of its --input {"labels": [...]}, a DELETE of
@@ -514,6 +523,10 @@ key=$(printf '%s' "$endpoint" | sha256sum)
 key=${key%% *}
 if [ -e "$STAND_IN_GH_API/$key.fail" ]; then
   echo "stand-in gh: the call of $endpoint fails, as the case asks" >&2
+  exit 1
+fi
+if [ -e "$STAND_IN_GH_API/$key.gone" ]; then
+  echo "gh: Label does not exist (HTTP 404)" >&2
   exit 1
 fi
 answer=$STAND_IN_GH_API/$key.json
@@ -1016,7 +1029,9 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_
     filled in by the evaluator, files of its own for GITHUB_OUTPUT and GITHUB_STEP_SUMMARY, and the stand-in gh first on
     PATH. The job's `outputs:`, filled in, feed the jobs after it.
 
-    API maps each endpoint to the stand-in gh's answer, which it gets as JSON, or to GH_FAIL, which makes the call fail.
+    API maps each endpoint to the stand-in gh's answer, which it gets as JSON; to GH_FAIL, which makes the call fail; or
+    to GH_GONE, which makes it fail as gh does for a label that another run or a person took off after the step read the
+    labels (exit 1 with `gh: Label does not exist (HTTP 404)` on stderr), whatever LABELS gives.
     AGENT_OUTPUT maps each name of AGENT_OUTPUT_FILES to the text that gh-aw's download of the agent's output puts in
     place. LABELS maps the number of each item whose labels the stand-in gh keeps to the names of its labels when the
     run starts. Where safe_outputs ends as a stand-in, its `if:` holding, the runner applies the label items of the
@@ -1041,6 +1056,8 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_
             key = os.path.join(api_dir, hashlib.sha256(endpoint.encode()).hexdigest())
             if answer is GH_FAIL:
                 open(key + ".fail", "w").close()
+            elif answer is GH_GONE:
+                open(key + ".gone", "w").close()
             else:
                 with open(key + ".json", "w", encoding="utf-8") as f:
                     json.dump(answer, f)
@@ -2239,13 +2256,13 @@ I1_REPLY = "Thanks for the \"quick\" report: the fix is on `main`, and $(id) sta
 I2_REPLY = "@octocat Thanks, this is fixed on main.\n"
 
 
-def run_issue_reply(wf, number, reply, labels):
+def run_issue_reply(wf, number, reply, labels, api=None):
     """Run issue-reply.yml, WF, on workflow_dispatch with the inputs NUMBER and REPLY, for an issue that carries
-    LABELS."""
+    LABELS, with the stand-in gh's answers API (run_jobs)."""
     ctx = {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main", "github.ref_name": "main",
            "github.repository": REPO, "github.token": WORKFLOW_TOKEN, "inputs.number": number,
            "inputs.reply": reply}
-    return run_jobs(wf, ctx, labels={number: labels})
+    return run_jobs(wf, ctx, api=api, labels={number: labels})
 
 
 def reply_outcome(run):
@@ -2358,6 +2375,33 @@ def check_i5(report, wf):
         f" reply), run-name {run_name!r} for number 7 (wanted 'reply #7'), permissions {top!r} (wanted issues: write),"
         f" jobs that set permissions {widened} (wanted none), names {named} (wanted none of secrets., anthropic and"
         f" claude), tokens {tokens} (wanted ['github.token'])",
+    )
+
+
+def check_i6(report, wf):
+    """I6: on issue 7, which carries waits-on-theorem, the DELETE of that label answers 404 as gh does when a review run
+    or a person took it off after the read: one comment posts, the DELETE is tried once, the step exits 0 and the job
+    succeeds. Where that DELETE fails with another error, the step fails after the comment and shows the error."""
+    if wf is None:
+        report(False, f"I6     {ISSUE_REPLY} does not exist")
+        return
+    deleted = f"repos/{REPO}/issues/7/labels/waits-on-theorem"
+    want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", deleted)]
+    got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"], {deleted: GH_GONE}))
+    report(
+        got["writes"] == want and got["exits"] == [0] and set(got["jobs"].values()) == {"success"},
+        f"I6     issue 7 with waits-on-theorem, the DELETE of that label answering 404: writes {got['writes']} (wanted"
+        f" {want}), step exits {got['exits']} (wanted [0]), jobs {got['jobs']}"
+        + (f", failed steps: {got['failed']}" if got["failed"] else ""),
+    )
+    got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"], {deleted: GH_FAIL}))
+    error = f"stand-in gh: the call of {deleted} fails, as the case asks"
+    shown = [error in stderr for stderr in got["failed"]]
+    report(
+        got["writes"] == want and set(got["jobs"].values()) == {"failure"} and shown == [True],
+        f"I6     issue 7 with waits-on-theorem, the DELETE of that label failing with another error than 404: writes"
+        f" {got['writes']} (wanted {want}), jobs {got['jobs']} (wanted failure), failed steps that show the error"
+        f" {shown} (wanted [True]); stderr {got['failed']}",
     )
 
 
@@ -3888,7 +3932,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5, W1 to W6, R1 to R17, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W6, R1 to R17, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
     # the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
@@ -3908,6 +3952,7 @@ def main():
             ("I3", lambda: check_i3(report, workflows.get(ISSUE_REPLY))),
             ("I4", lambda: check_i4(report, workflows.get(ISSUE_REPLY))),
             ("I5", lambda: check_i5(report, workflows.get(ISSUE_REPLY))),
+            ("I6", lambda: check_i6(report, workflows.get(ISSUE_REPLY))),
             ("W1", lambda: check_w1(report, review)),
             ("W2", lambda: check_w2(report, review)),
             ("W3", lambda: check_w3(report, review)),
