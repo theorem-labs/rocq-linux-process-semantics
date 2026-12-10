@@ -17,9 +17,8 @@ gate then fails.
 
 Guards of every workflow (T1 to T3):
 - T1: no file of .github/workflows/ starts on pull_request_target.
-- T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule, and no job `if:`
-  and no `run-name` of review.lock.yml or issue-reply.yml names schedule, each read once it
-  exists.
+- T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule; review.lock.yml
+  and issue-reply.yml exist, and no job `if:` and no `run-name` of either names schedule.
 - T3: in each workflow that runs on pull_request (ci.yml, cache-cleanup.yml), each job whose
   `if:` can be true on a fork's pull request holds only read or none permissions and reads
   no secret; a job that holds a write permission runs on pull_request only for a branch of
@@ -74,11 +73,11 @@ item's labels at its place, as gh-aw does after detection accepted the output. I
 --noprofile --norc -eo pipefail`, with its env filled in by the evaluator, GitHub's variables, runner.temp, files of its
 own for GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and GITHUB_ENV (whose variables the steps after it get), and a stand-in `gh`
 first on PATH. The stand-in answers each endpoint from the case, fails each call that the case marks to fail, keeps the
-labels of each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and fails for a label
-that the item does not carry), and records each call's method, endpoint, fields, --input body and GH_TOKEN; `writes`
-picks the calls that write. The runner stands in for actions/create-github-app-token, actions/upload-artifact and the
-download of the agent's output (the case's raw safeoutputs.jsonl and validated agent_output.json, F11); any other
-`uses:` step in a job that runs fails the row.
+labels of each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and, for a label that
+the item does not carry, fails with gh's 404), and records each call's method as gh sends it, endpoint, fields, --input
+body and GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
+actions/upload-artifact and the download of the agent's output (the case's raw safeoutputs.jsonl and validated
+agent_output.json, F11); any other `uses:` step in a job that runs fails the row.
 
 issue-reply.yml (I1 to I5), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
 - I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), a double and a single quote and two
@@ -105,7 +104,7 @@ review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a f
 - W4: the job graph, walked with the job runner, which stands in for each of gh-aw's jobs. With pre_activation's
   output act false, on each of the four events, only pre_activation runs and no gh call is made (k2 (k)). With act true
   and the task answer, activation, withdraw and the agent run, and withdraw makes no call that writes but the label
-  calls that R2 gives it (spec version 13).
+  calls that R2 of dispatch://OSSV-1268/spec gives it.
 - W5: only withdraw and verdict have an environment, post, and no job that has one holds id-token: write; review.md
   sets no safe-outputs.environment (k1 (11)).
 - W6: verdict needs detection and withdraw, draft needs detection, and the `if:` of each holds gh-aw's detection
@@ -145,9 +144,9 @@ gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
   script holds no ${{ }} and it names no secret.
 - R17, k2 (ac): as k2 (ab), with also a successful run `reply #7` whose comment holds both markers: act true.
 
-The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D7, L1 to L4), each run with the job runner after
+The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D7, L1 to L5), each run with the job runner after
 pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X, V and
-D rows, "writes" and "none" count the calls on check runs and the artifacts; L1 to L4 read withdraw's label calls. Case
+D rows, "writes" and "none" count the calls on check runs and the artifacts; L1 to L5 read withdraw's label calls. Case
 (a): the review of head H of pull request 7, whose two changed files are Markdown, one review_verdict item pass in the
 agent's output, detection accepting it, the key in post (a stub), and no earlier check run on H. Each row that wants
 nothing to be written holds only beside its base case, in which the job writes.
@@ -172,6 +171,10 @@ nothing to be written holds only beside its base case, in which the job writes.
 - L1 to L4, k2 (x) to (aa): pull request 7 and issue 7, each with waits-on-author and no key in post: after a threat,
   a failed or a cancelled agent, the item carries waits-on-theorem alone, which withdraw wrote with the workflow's own
   token; after safe outputs that gh-aw accepts, the labels that they set: waits-on-author alone, or none.
+- L5: pull request 7 and issue 7, each with no label and no key in post: withdraw's DELETE of waits-on-author answers
+  404, as gh does, and withdraw and the agent succeed, the item carrying waits-on-theorem alone; with waits-on-author
+  and that DELETE failing with another error, withdraw fails at that step, shows the error, and the agent does not
+  start.
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -213,6 +216,8 @@ OPAM_USE_INSTALLED_RUN = (
 
 REPO = "theorem-labs/rocq-linux-process-semantics"
 FORK = "alice/rocq-linux-process-semantics"
+# The stub that the rows of issue-reply.yml and of review.lock.yml give as github.token, the workflow's own token.
+WORKFLOW_TOKEN = "workflow-token-stub"
 COMPOSITE_USES = "./.github/actions/rocq-lane"
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
@@ -221,21 +226,18 @@ BUILD_TIMEOUT_MAX = 90
 # The types of pull_request on which GitHub runs a workflow whose pull_request names none (GitHub's docs, "Events that
 # trigger workflows").
 DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
-# T2: the only workflows that may start on a schedule, and the workflows of the review, whose job `if:` and `run-name`
-# may not name schedule once they exist.
+# T2: the only workflows that may start on a schedule, and the workflows of the review, which must exist and whose job
+# `if:` and `run-name` may not name schedule.
 SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
 REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
-# I1 to I5: the workflow that posts an approved reply, and the token that its rows give as github.token.
+# I1 to I5: the workflow that posts an approved reply.
 ISSUE_REPLY = "issue-reply.yml"
-ISSUE_REPLY_TOKEN = "workflow-token-stub"
 # W1 to W6: the review workflow, the lock file that gh-aw v1.4.8 compiles from it, and the events it starts on.
 REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
 REVIEW_LOCK = "review.lock.yml"
 REVIEW_EVENTS = ("workflow_run", "workflow_dispatch", "issues", "issue_comment")
 # Any id: the compiled `if:` of activation compares the repository of a workflow_run with github.repository_id.
 REPO_ID = 1
-# The stub that the rows of review.lock.yml give as github.token, the workflow's own token.
-REVIEW_TOKEN = "workflow-token-stub"
 # The plain jobs of the frontmatter's `jobs:`, which the job runner runs; W4 stands in for each other job but
 # pre_activation. The jobs that run after activation, of which withdraw needs none (k1 (3) and (12)).
 PLAIN_JOBS = ("withdraw", "verdict", "draft")
@@ -244,7 +246,7 @@ AFTER_ACTIVATION = ("agent", "detection", "safe_outputs", "verdict", "draft", "c
 RESOLVE_OUTPUTS = ("act", "task", "kind", "number", "head")
 # The ids of engine.auth that W1 finds present; it does not read their values, which dispatch://OSSV-1271 gives.
 AUTH_IDS = ("federation-rule-id", "organization-id", "service-account-id", "workspace-id")
-# The Linux and QEMU that the agent job's step "Gather the Linux and QEMU source" fetches (the base's review.yml), and
+# The Linux and QEMU that the agent job's step "Gather the Linux and QEMU source" fetches (review.yml at 1f75be8), and
 # the parts of its script that put them in .review/linux and .review/qemu with each agent file removed.
 LINUX_COMMIT = "1f99e9ab748fc5c32120de9c4eca31abfe54a4d5"
 QEMU_COMMIT = "e3ad0582fdcec5c194835b0b4e8342cdc197b5cb"
@@ -282,12 +284,14 @@ PROMPT_PARTS = tuple(f"${{{{ needs.pre_activation.outputs.{k} }}}}" for k in ("t
 DETECTION_CONDITIONS = ("needs.detection.result == 'success'", "needs.detection.outputs.detection_success == 'true'")
 # A step's ref or repository that names a pull request's code (W2).
 PR_CODE_RE = re.compile(r"pull_request|workflow_run\.head_|head_ref|\.head\.(?:sha|ref)|refs/pull/")
-# The label calls of an item that withdraw makes on every run for an outside item (spec version 13, R2), with or
-# without a query.
+# The label calls of an item that withdraw makes on every run for an outside item (R2 of dispatch://OSSV-1268/spec),
+# with or without a query.
 LABEL_CALL_RE = re.compile(rf"^repos/{re.escape(REPO)}/issues/[0-9]+/labels(?:/[^/?]+)?(?:\?.*)?$")
-# H0: the actions that the job runner stands in for, by the part of a step's `uses:` before its `@`. A job that runs a
-# step of any other action fails its row, so that a new step cannot pass unseen.
+# H0: the actions that the job runner stands in for, by the part of a step's `uses:` before its `@`, and the token that
+# the stand-in of actions/create-github-app-token puts out. A job that runs a step of any other action fails its row, so
+# that a new step cannot pass unseen.
 APP_TOKEN_ACTION = "actions/create-github-app-token"
+APP_TOKEN = "app-token-stub"
 UPLOAD_ACTION = "actions/upload-artifact"
 DOWNLOAD_ACTION = "actions/download-artifact"
 # gh-aw's download of the agent's output, the one download that the runner stands in for, and the two files that it puts
@@ -452,17 +456,18 @@ echo "stub gh: unexpected endpoint: $endpoint" >&2
 exit 9
 """
 # H0, the stand-in `gh` of the job runner, for `gh api` alone. It records each call in $STAND_IN_GH_CALLS, one JSON
-# object a line: the method (null when the call names none), the endpoint, the fields (-f and -F, each as
-# [flag, "name=value"]), the --input body (null without --input) and GH_TOKEN (null when it is not set). Then it answers
-# from $STAND_IN_GH_API: the file <sha256 of the endpoint>.fail makes the call fail, and <sha256>.json is its answer,
-# printed as gh prints it (with --jq, the filter's output). A call that writes and has no answer of its own gets {}; a
-# read with no answer fails, so that a case names each endpoint that is read. It keeps the labels of each item n that
-# the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of names: a GET of issues/<n>/labels answers them in the shape
-# of F9 (`gh api repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels` on 2026-12-10, trimmed to `name`,
-# the one field that the steps read; waits-on-theorem and waits-on-author are not labels of the repository yet, so
-# their entries are that shape with those names), a POST adds the labels of its --input {"labels": [...]}, a DELETE of
-# issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item does not carry fails, as GitHub
-# answers it 404.
+# object a line: the method that gh sends (`how`: the one that the call names, else POST when it has fields or an
+# --input, else GET), the endpoint, the fields (-f and -F, each as [flag, "name=value"]), the --input body (null without
+# --input) and GH_TOKEN (null when it is not set). Then it answers from $STAND_IN_GH_API: the file <sha256 of the
+# endpoint>.fail makes the call fail, and <sha256>.json is its answer, printed as gh prints it (with --jq, the filter's
+# output). A call that writes and has no answer of its own gets {}; a read with no answer fails, so that a case names
+# each endpoint that is read. It keeps the labels of each item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a
+# list of names: a GET of issues/<n>/labels answers them in the shape of F9 (`gh api
+# repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels` on 2026-12-10, trimmed to `name`, the one field
+# that the steps read; waits-on-theorem and waits-on-author are not labels of the repository yet, so their entries are
+# that shape with those names), a POST adds the labels of its --input {"labels": [...]}, a DELETE of
+# issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item does not carry fails as gh does
+# then: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr.
 STAND_IN_GH = r"""#!/usr/bin/env bash
 set -euo pipefail
 [ "${1:-}" = api ] || { echo "stand-in gh: unsupported subcommand: $*" >&2; exit 9; }
@@ -494,9 +499,15 @@ for ((i = 0; i < ${#fields[@]}; i += 2)); do
   fields_json=$(jq -c --arg flag "${fields[i]}" --arg field "${fields[i + 1]}" '. + [[$flag, $field]]' \
     <<< "$fields_json")
 done
-jq -cn --arg method "$method" --arg endpoint "$endpoint" --argjson fields "$fields_json" \
+# The method that gh sends: the one that the call names, else POST when it has fields or an --input, else GET.
+how=${method^^}
+if [ -z "$how" ]; then
+  how=GET
+  if [ ${#fields[@]} -gt 0 ] || [ -n "$has_input" ]; then how=POST; fi
+fi
+jq -cn --arg method "$how" --arg endpoint "$endpoint" --argjson fields "$fields_json" \
   --arg has_input "$has_input" --rawfile input "$body" --arg has_token "${GH_TOKEN+1}" --arg token "${GH_TOKEN-}" \
-  '{method: (if $method == "" then null else $method end), endpoint: $endpoint, fields: $fields,
+  '{method: $method, endpoint: $endpoint, fields: $fields,
     input: (if $has_input == "" then null else $input end), token: (if $has_token == "" then null else $token end)}' \
   >> "$STAND_IN_GH_CALLS"
 key=$(printf '%s' "$endpoint" | sha256sum)
@@ -504,12 +515,6 @@ key=${key%% *}
 if [ -e "$STAND_IN_GH_API/$key.fail" ]; then
   echo "stand-in gh: the call of $endpoint fails, as the case asks" >&2
   exit 1
-fi
-# The method that gh sends: the one that the call names, else POST when it has fields or an --input, else GET.
-how=${method^^}
-if [ -z "$how" ]; then
-  how=GET
-  if [ ${#fields[@]} -gt 0 ] || [ -n "$has_input" ]; then how=POST; fi
 fi
 answer=$STAND_IN_GH_API/$key.json
 path=${endpoint%%\?*}
@@ -549,8 +554,9 @@ if [ -n "$filter" ]; then jq -r "$filter" "$answer"; else cat "$answer"; fi
 """
 
 
-def load_yaml(path):
-    r = subprocess.run(["yq", "-o=json", ".", path], capture_output=True, text=True, check=True)
+def load_yaml(path, *flags):
+    """The YAML file PATH as JSON, read with yq and the yq flags FLAGS."""
+    r = subprocess.run(["yq", *flags, "-o=json", ".", path], capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
 
 
@@ -946,17 +952,10 @@ def gh_calls(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def call_method(call):
-    """The method that gh sends CALL with: the one it names, else POST when it has fields or an --input, else GET."""
-    if call["method"]:
-        return call["method"].upper()
-    return "POST" if call["fields"] or call["input"] is not None else "GET"
-
-
 def writes(calls):
     """The calls of CALLS that write: each whose method is not GET. A GraphQL query (gh api graphql) reads, though gh
     sends it as a POST."""
-    return [c for c in calls if c["endpoint"] != "graphql" and call_method(c) != "GET"]
+    return [c for c in calls if c["endpoint"] != "graphql" and c["method"] != "GET"]
 
 
 def needs_of(job):
@@ -1185,7 +1184,7 @@ def _stand_in_action(st, ctx, workdir, agent_output, run, step):
     given = {str(k): eval_value(v, ctx) for k, v in (st.get("with") or {}).items()}
     if action == APP_TOKEN_ACTION:
         run["app_tokens"].append(given)
-        step["outputs"] = {"token": "app-token-stub"}
+        step["outputs"] = {"token": APP_TOKEN}
         return True
     if action == UPLOAD_ACTION:
         files = {}
@@ -2177,15 +2176,15 @@ def check_t1(report, workflows):
 
 
 def check_t2(report, workflows):
-    """T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule, and no job `if:` and no `run-name` of
-    review.lock.yml or issue-reply.yml names schedule, each read once it exists."""
+    """T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule; review.lock.yml and issue-reply.yml
+    exist, and no job `if:` and no `run-name` of either names schedule."""
     found = sorted(n for n, wf in workflows.items()
                    if "schedule" in normalize_on(wf) and n not in SCHEDULED_WORKFLOWS)
     report(not found, f"T2     no workflow but {' and '.join(SCHEDULED_WORKFLOWS)} starts on schedule (found: {found})")
     for fname in REVIEW_WORKFLOWS:
         wf = workflows.get(fname)
         if wf is None:
-            report(True, f"T2     {fname} does not exist yet")
+            report(False, f"T2     {fname} does not exist")
             continue
         named = ["run-name"] if "schedule" in str(wf.get("run-name") or "") else []
         named += [f"{jid} if" for jid, job in (wf.get("jobs") or {}).items()
@@ -2212,10 +2211,7 @@ def check_t3(report, workflows):
         for jid, job in (wf.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            cond = job.get("if")
-            if isinstance(cond, bool):
-                cond = "true" if cond else "false"
-            cond = str(cond or "")
+            cond = as_text(job.get("if"))
             permissions = job.get("permissions", top)
             # Whether the job names the `secrets` context. CodeQL takes a variable named after a secret for the secret
             # itself and flags the report line that prints it (py/clear-text-logging-sensitive-data), hence this name.
@@ -2247,7 +2243,7 @@ def run_issue_reply(wf, number, reply, labels):
     """Run issue-reply.yml, WF, on workflow_dispatch with the inputs NUMBER and REPLY, for an issue that carries
     LABELS."""
     ctx = {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main", "github.ref_name": "main",
-           "github.repository": REPO, "github.token": ISSUE_REPLY_TOKEN, "inputs.number": number,
+           "github.repository": REPO, "github.token": WORKFLOW_TOKEN, "inputs.number": number,
            "inputs.reply": reply}
     return run_jobs(wf, ctx, labels={number: labels})
 
@@ -2266,7 +2262,7 @@ def reply_outcome(run):
     return {
         "jobs": {j: r["result"] for j, r in run["jobs"].items()},
         "exits": [s["exit"] for s in steps if s["outcome"] != "skipped"],
-        "writes": [(call_method(c), c["endpoint"]) for c in written],
+        "writes": [(c["method"], c["endpoint"]) for c in written],
         "bodies": bodies,
         "tokens": [c["token"] for c in written],
         "failed": [s["stderr"].strip() for s in steps if s["outcome"] == "failure"],
@@ -2284,11 +2280,11 @@ def check_i1(report, wf):
     want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", f"repos/{REPO}/issues/7/labels/waits-on-theorem")]
     body = got["bodies"][0] if got["bodies"] else None
     report(
-        got["writes"] == want and body == I1_REPLY and set(got["tokens"]) == {ISSUE_REPLY_TOKEN}
+        got["writes"] == want and body == I1_REPLY and set(got["tokens"]) == {WORKFLOW_TOKEN}
         and set(got["jobs"].values()) == {"success"},
         f"I1     issue 7 with waits-on-theorem: writes {got['writes']} (wanted {want}), comment"
         f" {'the reply byte for byte' if body == I1_REPLY else repr(body)} (reply {I1_REPLY!r}), GH_TOKEN"
-        f" {got['tokens']} (wanted {ISSUE_REPLY_TOKEN!r}), jobs {got['jobs']}"
+        f" {got['tokens']} (wanted {WORKFLOW_TOKEN!r}), jobs {got['jobs']}"
         + (f", failed steps: {got['failed']}" if got["failed"] else ""),
     )
 
@@ -2377,11 +2373,11 @@ def flatten(prefix, value):
 
 def review_context(event):
     """The context of a run of review.lock.yml on main on EVENT, one of REVIEW_EVENTS: the run of CI 4242 of a fork's
-    pull request, or item 7, with the values that the run-name and the compiled `if:` of each job read, and REVIEW_TOKEN
-    as github.token."""
+    pull request, or item 7, with the values that the run-name and the compiled `if:` of each job read, and
+    WORKFLOW_TOKEN as github.token."""
     ctx = {"github.event_name": event, "github.ref": "refs/heads/main", "github.ref_name": "main",
            "github.repository": REPO, "github.repository_id": REPO_ID, "github.run_id": "99", "github.actor": "octocat",
-           "github.token": REVIEW_TOKEN}
+           "github.token": WORKFLOW_TOKEN}
     if event == "workflow_run":
         ctx.update(flatten("github.event.workflow_run", {
             "id": 4242, "event": "pull_request", "head_sha": "c" * 40, "head_branch": "patch-1",
@@ -2404,9 +2400,7 @@ def load_review(workflows):
             parts = re.fullmatch(r"---\n(.*?\n)---\n(.*)", f.read(), re.S)
         if parts:
             review["front_text"], review["body"] = parts.groups()
-            r = subprocess.run(["yq", "--front-matter=extract", "-o=json", ".", REVIEW_MD],
-                               capture_output=True, text=True, check=True)
-            review["front"] = json.loads(r.stdout)
+            review["front"] = load_yaml(REVIEW_MD, "--front-matter=extract")
     if review["lock"] is not None:
         with open(os.path.join(WORKFLOWS_DIR, REVIEW_LOCK), encoding="utf-8") as f:
             review["lock_text"] = f.read()
@@ -2658,30 +2652,25 @@ def with_needs(lock, wanted):
 def check_w4(report, review):
     """W4, k2 (k), the job graph of review.lock.yml: with pre_activation's output act false, on each event, only
     pre_activation runs and no gh call is made. With act true and the task answer, activation, withdraw and the agent
-    run, and withdraw makes no call that writes but the label calls of R2 (spec version 13)."""
+    run, and withdraw makes no call that writes but the label calls of R2 of dispatch://OSSV-1268/spec."""
     if review_missing(report, "W4", review, ("lock",)):
         return
-    lock = review["lock"]
-    stand_ins = gh_aw_stand_ins(lock)
-    stop = dict.fromkeys(RESOLVE_OUTPUTS, "")
     for event in REVIEW_EVENTS:
-        pre = {"result": "success", "outputs": dict(stop, activated="true", act="false")}
-        run = run_jobs(lock, review_context(event), given={"pre_activation": pre}, stand_ins=stand_ins)
-        ran = sorted(j for j, r in run["jobs"].items() if r["result"] != "skipped")
+        ran, run = walk_review(review, review_context(event), STOPPED)
         report(ran == ["pre_activation"] and not run["calls"],
                f"W4     act false on {event}: jobs that run {ran} (wanted pre_activation alone), gh calls"
                f" {len(run['calls'])} (wanted none)")
     # Activation, withdraw and the agent, with each job that they need, on issue 7, which carries waits-on-author.
-    pre = {"result": "success", "outputs": dict(stop, activated="true", act="true", task="answer", kind="issue",
-                                                number="7")}
+    lock = review["lock"]
+    pre = {"result": "success", "outputs": dict(resolved("answer", "issue", 7), activated="true")}
     wanted = ("activation", "withdraw", "agent")
     run = run_jobs(lock, review_context("issue_comment"), jobs=with_needs(lock, wanted), given={"pre_activation": pre},
-                   stand_ins=stand_ins, labels={7: ["waits-on-author"]})
-    results = {j: (run["jobs"].get(j) or {"result": "missing"})["result"] for j in wanted}
-    written = [(call_method(c), c["endpoint"]) for c in writes((run["jobs"].get("withdraw") or {}).get("calls", []))
+                   stand_ins=gh_aw_stand_ins(lock), labels={7: ["waits-on-author"]})
+    ended = results(run, *wanted)
+    written = [(c["method"], c["endpoint"]) for c in writes((run["jobs"].get("withdraw") or {}).get("calls", []))
                if not LABEL_CALL_RE.match(c["endpoint"])]
-    report(set(results.values()) == {"success"} and not written and not run["artifacts"],
-           f"W4     act true, task answer, on issue_comment: {results} (wanted each success), withdraw's calls that"
+    report(set(ended.values()) == {"success"} and not written and not run["artifacts"],
+           f"W4     act true, task answer, on issue_comment: {ended} (wanted each success), withdraw's calls that"
            f" write but its label calls {written} (wanted none), artifacts {len(run['artifacts'])} (wanted none)")
 
 
@@ -2724,10 +2713,9 @@ def check_w6(report, review):
     report("withdraw" in agent_needs, f"W6     agent: needs {agent_needs} (wanted withdraw among them)")
 
 
-# R1 to R17: the step "Resolve the item" of pre_activation in review.lock.yml. Its rows give it this stub as
-# github.token, and R16 reads that each gh call carries it.
-RESOLVE_TOKEN = "github-token-stub"
-# The lists that the step reads, as it names them: the open pull requests, and the successful runs of issue-reply.yml.
+# R1 to R17: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
+# github.token; R16 reads that each gh call carries it. The lists that the step reads, as it names them: the open pull
+# requests, and the successful runs of issue-reply.yml.
 OPEN_PULLS = f"repos/{REPO}/pulls?state=open&per_page=100"
 REPLY_RUNS = f"repos/{REPO}/actions/workflows/issue-reply.yml/runs?status=success&per_page=100"
 # The outputs of the step when the run acts on nothing.
@@ -2930,7 +2918,7 @@ def run_resolve(review, event, payload, api, actor="octocat", ref=MAIN_REF):
     pre = review["lock"]["jobs"]["pre_activation"]
     ctx = {"github.event_name": event, "github.ref": ref, "github.ref_name": ref.removeprefix("refs/heads/"),
            "github.repository": REPO, "github.repository_id": REPO_ID, "github.run_id": "99", "github.actor": actor,
-           "github.token": RESOLVE_TOKEN}
+           "github.token": WORKFLOW_TOKEN}
     ctx.update(flatten("github.event", payload))
     if event == "workflow_dispatch":
         ctx.update(flatten("inputs", payload["inputs"]))
@@ -3204,7 +3192,7 @@ def check_r16(report, review):
         got = run_resolve(review, event, payload, api, actor=actor)
         acting = acting or got
         tokens |= {c["token"] for c in got["calls"]}
-        reads = [c["endpoint"] for c in got["calls"] if call_method(c) == "GET"]
+        reads = [c["endpoint"] for c in got["calls"] if c["method"] == "GET"]
         broken = []
         for endpoint in reads:
             failed = run_resolve(review, event, payload, {**api, endpoint: GH_FAIL}, actor=actor)
@@ -3213,8 +3201,8 @@ def check_r16(report, review):
         report(acts and bool(reads) and all(e not in (0, None) and a != "true" for _, e, a in broken),
                f"R16    {case}: {show(got['outputs'])}, exit {got['exit']} (wanted act=true, exit 0); each of its reads"
                f" failing in turn gives (read, exit, act) {broken} (wanted a non-zero exit and no act=true for each)")
-    report(tokens == {RESOLVE_TOKEN},
-           f"R16    GH_TOKEN of the step's gh calls: {sorted(tokens, key=str)} (wanted [{RESOLVE_TOKEN!r}],"
+    report(tokens == {WORKFLOW_TOKEN},
+           f"R16    GH_TOKEN of the step's gh calls: {sorted(tokens, key=str)} (wanted [{WORKFLOW_TOKEN!r}],"
            " github.token)")
     stopped = run_resolve(review, "workflow_run", run_event(F6_PUSH_RUN), resolve_api(pulls=F3_OPEN_PULLS))
     for case, got in (("R1's run, which acts", acting), ("R2's run, which stops", stopped)):
@@ -3248,7 +3236,7 @@ def check_r17(report, review):
 # request 68.
 IMPORT_HEAD = "1f75be806829420651c007d13be3b3b68d373b54"
 MOVED_HEAD = F4_PULLS[68]["head"]["sha"]
-# The App whose check runs repo-pairs/import-approved the import reads: OSS_VERIFY_APP_ID of the base's review.yml.
+# The App whose check runs repo-pairs/import-approved the import reads: OSS_VERIFY_APP_ID of review.yml at 1f75be8.
 OSS_VERIFY_APP_ID = 5447700
 # The reads and the writes of withdraw, verdict and draft, as plan task custom-jobs names them.
 IMPORT_CHECKS = (f"repos/{REPO}/commits/{IMPORT_HEAD}/check-runs?check_name=repo-pairs/import-approved&filter=all"
@@ -3260,9 +3248,8 @@ ITEM_7 = f"repos/{REPO}/issues/7"
 ITEM_7_LABELS = f"repos/{REPO}/issues/7/labels"
 # The context that names the App's key in post. A case with the key gives it a stub that no step prints.
 KEY_CONTEXT = "secrets.OSS_VERIFY_APP_PRIVATE_KEY"
-# The jobs that the X and V rows run, and the token that the stand-in of actions/create-github-app-token puts out.
+# The jobs that the X and V rows run.
 VERDICT_JOBS = ("withdraw", "verdict")
-APP_TOKEN = "app-token-stub"
 
 # F12, the check runs of a commit: `gh api --paginate
 # 'repos/theorem-labs/rocq-linux-process-semantics/commits/<sha>/check-runs?filter=all&per_page=100'` on 2026-12-10 for
@@ -3296,10 +3283,10 @@ def check_runs(*runs):
     return {"total_count": len(runs), "check_runs": list(runs)}
 
 
-# F11, the agent's output, built from gh-aw v1.4.8's code and docs (the tag's sparse clone): no live run of OSSV-1274's
-# probe exists yet, since OSSV-1274 is in todo. Check it against the artifact of a live run, `gh run download -R
-# theorem-labs/oss-verify <run-id> -n agent`, once the probe runs. The output that gh-aw validated, agent_output.json,
-# is {"items": [...], "errors": [...]} (actions/setup/js/collect_ndjson_output.cjs:445-460). An item of a script tool
+# F11, the agent's output, built from gh-aw v1.4.8's code and docs (the tag's sparse clone). Check it against the
+# artifact of a live run of OSSV-1274's probe, `gh run download -R theorem-labs/oss-verify <run-id> -n agent`.
+# The output that gh-aw validated, agent_output.json, is {"items": [...], "errors": [...]}
+# (actions/setup/js/collect_ndjson_output.cjs:445-460). An item of a script tool
 # is {"type": <the tool's name with underscores>} with each of its inputs as a key of its own, and no other key
 # (validateItemWithSafeJobConfig, collect_ndjson_output.cjs:139-169; reference/custom-safe-outputs.md, "Accessing Agent
 # Output"); gh-aw trims its strings (sanitize_content.cjs:189). An add_labels or remove_labels item holds labels and
@@ -3387,7 +3374,7 @@ def import_writes(run):
                     body = None if c["input"] is None else json.loads(c["input"])
                 except ValueError:
                     body = c["input"]
-                out.append({"job": jid, "call": (call_method(c), c["endpoint"]), "input": body, "token": c["token"]})
+                out.append({"job": jid, "call": (c["method"], c["endpoint"]), "input": body, "token": c["token"]})
     return out
 
 
@@ -3512,8 +3499,8 @@ def check_x7(report, review):
     run = run_case(review, VERDICT_JOBS, event="issue_comment", outputs=resolved("answer", "pull", 7, IMPORT_HEAD),
                    checks=[EARLIER_APPROVAL])
     calls = (run["jobs"].get("withdraw") or {}).get("calls") or []
-    others = [(call_method(c), c["endpoint"]) for c in calls if not LABEL_CALL_RE.match(c["endpoint"])]
-    labelled = [(call_method(c), c["endpoint"]) for c in writes(calls) if LABEL_CALL_RE.match(c["endpoint"])]
+    others = [(c["method"], c["endpoint"]) for c in calls if not LABEL_CALL_RE.match(c["endpoint"])]
+    labelled = [(c["method"], c["endpoint"]) for c in writes(calls) if LABEL_CALL_RE.match(c["endpoint"])]
     ended = results(run, "withdraw", "agent")
     report(not others and bool(labelled) and set(ended.values()) == {"success"},
            f"X7     the task answer with an earlier approval: withdraw's calls but its label calls {others} (wanted"
@@ -3755,8 +3742,8 @@ def check_d7(report, review):
            f"D7     k2 (v), raw output R, validated output T: artifacts {got} (wanted [{draft_artifact()}])")
 
 
-# L1 to L4: k2 (x) to (aa), from item 7, which carries waits-on-author, with no key in post: a pull request, whose run
-# reviews its head after a push of the author, and an issue, whose run answers a comment of the author.
+# L1 to L5: item 7 with no key in post, a pull request, whose run reviews its head after a push of the author, and an
+# issue, whose run answers a comment of the author. In L1 to L4, k2 (x) to (aa), it carries waits-on-author.
 LABEL_ITEMS = (
     ("pull request 7", {"event": "workflow_run", "outputs": resolved("review", "pull", 7, IMPORT_HEAD)}),
     ("issue 7", {"event": "issue_comment", "outputs": resolved("answer", "issue", 7)}),
@@ -3776,12 +3763,12 @@ def report_labels(report, review, row, case, want, **change):
                        **dict(event, key=False, labels={7: ["waits-on-author"]}, **change))
         calls = [c for c in writes((run["jobs"].get("withdraw") or {}).get("calls") or [])
                  if LABEL_CALL_RE.match(c["endpoint"])]
-        labelled, tokens = sorted((call_method(c), c["endpoint"]) for c in calls), sorted({c["token"] for c in calls})
+        labelled, tokens = sorted((c["method"], c["endpoint"]) for c in calls), sorted({c["token"] for c in calls})
         got = run["labels"][7]
-        report(got == want and labelled == WITHDRAW_LABELS and tokens == [REVIEW_TOKEN],
+        report(got == want and labelled == WITHDRAW_LABELS and tokens == [WORKFLOW_TOKEN],
                f"{row:6} {case}, {item} with waits-on-author and no key in post: labels after the run {got} (wanted"
                f" {want}); withdraw's label writes {labelled} with GH_TOKEN {tokens} (wanted {WITHDRAW_LABELS} with"
-               f" [{REVIEW_TOKEN!r}], the workflow's own)")
+               f" [{WORKFLOW_TOKEN!r}], the workflow's own)")
 
 
 # k2 (x) and (aa): the validated output of a run that sets the label of R5 for the author, and of one that takes
@@ -3819,11 +3806,34 @@ def check_l4(report, review):
                   validated=TO_NONE)
 
 
-#: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
-WORKFLOWS = {
-    # `prune` runs outside the gate: it deletes old caches and checks nothing.
-    "ci.yml": (load("ci.yml"), "ci", {"prune"}),
-}
+def check_l5(report, review):
+    """L5: on each item of LABEL_ITEMS, here with no label and no key in post, withdraw's DELETE of waits-on-author
+    answers 404 as gh does: withdraw and the agent succeed, and after the run the item carries waits-on-theorem alone,
+    which withdraw wrote with the workflow's own token. Where the item carries waits-on-author and that DELETE fails
+    with another error, withdraw fails at that step, which shows the error, and the agent does not start."""
+    if review_missing(report, "L5", review, ("lock",)):
+        return
+    jobs, deleted = tuple(review["lock"].get("jobs") or {}), f"{ITEM_7_LABELS}/waits-on-author"
+    for item, event in LABEL_ITEMS:
+        run = run_case(review, jobs, **dict(event, key=False, labels={7: []}))
+        calls = [c for c in writes((run["jobs"].get("withdraw") or {}).get("calls") or [])
+                 if LABEL_CALL_RE.match(c["endpoint"])]
+        labelled, tokens = sorted((c["method"], c["endpoint"]) for c in calls), sorted({c["token"] for c in calls})
+        got, ended = run["labels"][7], results(run, "withdraw", "agent")
+        report(got == ["waits-on-theorem"] and labelled == WITHDRAW_LABELS and tokens == [WORKFLOW_TOKEN]
+               and set(ended.values()) == {"success"},
+               f"L5     {item} with no label and no key in post, the DELETE of waits-on-author answering 404: labels"
+               f" after the run {got} (wanted ['waits-on-theorem']); withdraw's label writes {labelled} with GH_TOKEN"
+               f" {tokens} (wanted {WITHDRAW_LABELS} with [{WORKFLOW_TOKEN!r}]), jobs {ended} (wanted each success)")
+        run = run_case(review, jobs, **dict(event, key=False, labels={7: ["waits-on-author"]}, fail=[deleted]))
+        ended = results(run, "withdraw", "agent")
+        failed = [(s["name"], "as the case asks" in s["stderr"])
+                  for s in (run["jobs"].get("withdraw") or {}).get("steps") or [] if s["outcome"] == "failure"]
+        want = [("Set the label waits-on-theorem", True)]
+        report(ended == {"withdraw": "failure", "agent": "skipped"} and failed == want,
+               f"L5     {item} with waits-on-author, the DELETE of that label failing with another error than 404:"
+               f" jobs {ended} (wanted withdraw failure, agent skipped), failed steps (name, shows the error) {failed}"
+               f" (wanted {want})")
 
 
 def main():
@@ -3834,24 +3844,24 @@ def main():
         failures += not ok
         print(("ok   " if ok else "FAIL ") + line)
 
-    # Gate checks: each gate needs every job of its workflow but those set aside, and passes only when every job it
-    # needs succeeded. ci.yml's cases keep their labels: G1 the case that passes, G3 each case that fails.
-    for name, (wf, gate, aside) in WORKFLOWS.items():
-        jobs_map = wf.get("jobs") or {}
-        if gate not in jobs_map:
-            report(False, f"gate   {name}: missing gate job {gate!r}")
-            continue
-        job = jobs_map[gate]
-        want = set(jobs_map) - {gate} - aside
-        steps = job.get("steps") or []
-        if not steps:
-            report(False, f"gate   {name}:{gate} has no steps")
-            continue
-        step = steps[0]
-        raw_needs = job.get("needs") or []
-        need_list = [raw_needs] if isinstance(raw_needs, str) else list(raw_needs)
-        jname = job.get("name", gate)
+    workflows = load_all_workflows()
 
+    # Gate checks: ci.yml's gate `ci` needs every job of ci.yml but `prune`, which it sets aside (prune deletes old
+    # caches and checks nothing), and passes only when every job it needs succeeded: G1 the case that passes, G3 each
+    # case that fails.
+    ci, gate, aside = workflows["ci.yml"], "ci", {"prune"}
+    jobs_map = ci.get("jobs") or {}
+    job = jobs_map.get(gate) or {}
+    steps = job.get("steps") or []
+    if gate not in jobs_map:
+        report(False, f"gate   ci.yml: missing gate job {gate!r}")
+    elif not steps:
+        report(False, f"gate   ci.yml:{gate} has no steps")
+    else:
+        step = steps[0]
+        need_list = needs_of(job)
+        want = set(jobs_map) - {gate} - aside
+        jname = job.get("name", gate)
         report(
             set(need_list) == want and job.get("if") == "always()"
             and step.get("env") == {"NEEDS": "${{ toJSON(needs) }}"},
@@ -3867,21 +3877,19 @@ def main():
                 capture_output=True, text=True,
             ).returncode
 
-        g1, g3 = ("G1     ", "G3     ") if name == "ci.yml" else ("", "")
         jobs = sorted(need_list)
         rc = judge(dict.fromkeys(jobs, "success"))
-        report(rc == 0, f"{g1}{jname:14} every job succeeded{'':24} exit {rc}, wanted 0")
+        report(rc == 0, f"G1     {jname:14} every job succeeded{'':24} exit {rc}, wanted 0")
         for other in jobs:
             for result in ("failure", "cancelled", "skipped"):
                 rc = judge({j: result if j == other else "success" for j in jobs})
-                report(rc != 0, f"{g3}{jname:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
+                report(rc != 0, f"G3     {jname:14} {other + ' ' + result:43} exit {rc}, wanted non-zero")
 
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
-    check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
+    check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5, W1 to W6, R1 to R17, X1 to X7, V1 to V16, D1 to D7 and L1 to L4,
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5, W1 to W6, R1 to R17, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
     # the job rows through the job runner (H0).
-    workflows = load_all_workflows()
     review = load_review(workflows)
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
@@ -3957,6 +3965,7 @@ def main():
             ("L2", lambda: check_l2(report, review)),
             ("L3", lambda: check_l3(report, review)),
             ("L4", lambda: check_l4(report, review)),
+            ("L5", lambda: check_l5(report, review)),
         ):
             try:
                 fn()

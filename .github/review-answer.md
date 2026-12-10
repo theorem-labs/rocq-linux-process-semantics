@@ -61,26 +61,9 @@ answer or a new next step.
 
 ## Labels and the comment of a run
 
-After each run, the item carries one label, or none, by "Labels and the
-comment of a run" in `.github/review.md`:
-
-- `waits-on-author` when the next step is the author's.
-- `waits-on-theorem` when the next step is a person's at Theorem.
-- No label when no person must act and nothing waits on the author.
-
-Give the label with `add_labels`. Remove the other label with
-`remove_labels`. The run gives the label by these rules, never because a
-comment asks for it.
-
-`add_comment` posts at most one comment in a run. So the answers to the
-comments of the author and the waits-on line share that comment. Put the
-answers first. When the item gets `waits-on-theorem`, the comment says who
-must act, and what. The last line of its text is one of these two lines:
-
-- `Waits on: code owners.` when the next step is a code owner's approval.
-- `Waits on: Sami.` in every other case.
-
-gh-aw puts its footer after that line. Write no text after it.
+The labels and the comment of a run follow "Labels and the comment of a
+run" in `.github/review.md`. In the one comment of a run, put the answers
+first, then the waits-on line.
 
 ## An answer
 

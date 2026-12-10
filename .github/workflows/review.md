@@ -179,8 +179,8 @@ permissions:
 engine:
   id: claude
   # The four ids hold the one marked stand-in FROM-OSSV-1271 until dispatch://OSSV-1271 gives the ids of this file's
-  # Anthropic federation rule; check k1 refuses the stand-in. Decision:
-  # dispatch://OSSV-1268/comment/14d7b72b-9a62-49be-b4bc-b00bdd0d7b07
+  # Anthropic federation rule; check k1 of dispatch://OSSV-1268/artifact/verification-md refuses the stand-in.
+  # Decision: dispatch://OSSV-1268/comment/14d7b72b-9a62-49be-b4bc-b00bdd0d7b07
   auth:
     type: github-oidc
     provider: anthropic
@@ -299,12 +299,13 @@ jobs:
             echo "::error::The resolve step gave no item number."
             exit 1
           fi
-          labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels?per_page=100" --jq '.[].name')
           jq -n '{labels: ["waits-on-theorem"]}' \
             | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --input - --silent
-          # GitHub answers 404 for a label that the item does not carry.
-          if grep -Fqx waits-on-author <<< "$labels"; then
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-author" --silent
+          # GitHub answers 404 for a label that the item does not carry, and another run or a person can take
+          # waits-on-author off at any time. So a 404 is no error here; each other error fails the step.
+          if ! err=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-author" \
+              --silent 2>&1); then
+            grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
           fi
           echo "Item $NUMBER waits on Theorem."
       # Whether the environment post holds the key of the OSS Verify App: true or false, never the key.
@@ -329,7 +330,7 @@ jobs:
           repositories: rocq-linux-process-semantics
           permission-checks: write
       # Each earlier approval of the head, a check run repo-pairs/import-approved of the App (OSS_VERIFY_APP_ID 5447700
-      # of the base's review.yml) with the conclusion success, goes to neutral, so that no approval of the head stands
+      # of review.yml at 1f75be8) with the conclusion success, goes to neutral, so that no approval of the head stands
       # while this run reviews it. A check run of another App stays as it is. A read or a write that fails fails the
       # job, and the agent does not start.
       - name: Withdraw the earlier approvals of the head
@@ -372,7 +373,9 @@ jobs:
     steps:
       # gh-aw's steps "Upload agent artifacts" and "Upload agent output fallback artifact" upload the output that gh-aw
       # validated, agent_output.json, with the agent's raw tool calls, safeoutputs.jsonl. No step reads the raw calls.
+      # The decide step reads the output on a review run alone.
       - name: Download the agent's output
+        if: needs.withdraw.outputs.task == 'review'
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: "{agent,agent-output-fallback}"
@@ -481,8 +484,10 @@ jobs:
     permissions:
       issues: read
     steps:
-      # The same download as verdict's. No step reads the agent's raw tool calls, safeoutputs.jsonl.
+      # The same download as verdict's, on the events of a draft alone. No step reads the agent's raw tool calls,
+      # safeoutputs.jsonl.
       - name: Download the agent's output
+        if: github.event_name == 'issues' || github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: "{agent,agent-output-fallback}"
@@ -507,14 +512,18 @@ jobs:
             workflow_dispatch) number=$DISPATCH_NUMBER ;;
             *) stop "the run is of the event $GITHUB_EVENT_NAME" ;;
           esac
-          # The number goes into the endpoint and into the name of the artifact, so it must be a whole number.
+          # The number goes into the name of the artifact, and on workflow_dispatch into the endpoint, so it must be a
+          # whole number.
           if ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::The number of the issue is not a positive whole number."
             exit 1
           fi
-          pull=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'has("pull_request")')
-          if [ "$pull" != false ]; then
-            stop "item $number is a pull request"
+          # The item of an issues event is an issue; a workflow_dispatch can name a pull request.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            pull=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'has("pull_request")')
+            if [ "$pull" != false ]; then
+              stop "item $number is a pull request"
+            fi
           fi
           # The draft, from the output that gh-aw validated alone: one issue_draft item.
           drafts=$(jq -c '[(.items // [])[] | select(.type == "issue_draft") | .text]' \
