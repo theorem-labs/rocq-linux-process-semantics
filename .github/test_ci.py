@@ -2,13 +2,12 @@
 """Tests of the workflows under .github/workflows/ and the composite action
 .github/actions/rocq-lane/action.yml, run as committed.
 
-Gate jobs:
-- review-tests.yml (`Review tests`) and ci.yml (`CI`): each runs always, needs every job of
-  its workflow but those set aside (ci.yml's `prune`), reads their results, passes when every
-  job it needs succeeded and fails when any failed, was cancelled or was skipped. The gate of
-  ci.yml reads no event, so a push to main and a pull request are judged alike; its cases
-  carry labels: G1, every needed job succeeded, passes; G3, each failure, cancellation or
-  skip of each needed job, fails.
+Gate job:
+- ci.yml (`CI`): runs always, needs every job of its workflow but `prune`, which it sets
+  aside, reads their results, passes when every job it needs succeeded and fails when any
+  failed, was cancelled or was skipped. It reads no event, so a push to main and a pull
+  request are judged alike; its cases carry labels: G1, every needed job succeeded, passes;
+  G3, each failure, cancellation or skip of each needed job, fails.
 
 Ceiling of ci.yml's lanes:
 `ceiling` reads `timeout-minutes` of ci.yml `build`, one value for both lanes, and fails
@@ -16,13 +15,16 @@ when it is missing, is not an integer (a matrix expression or a string fails) or
 90. GitHub cancels a lane that reaches it, and G3's `build cancelled` case shows that the
 gate then fails.
 
-Shard runner of review-tests.yml:
-The job of test_review.py runs in 2 shards, each its tests in parallel processes
-(.github/parallel_tests.py). Its step runs here in each shard with a test file of four
-tests in the place of test_review.py. Together the shards must run each test once. A
-shard's step must pass when none of its tests fails. When a test fails, that step must fail
-and list each of its tests that failed, whichever process ran it, and every other test must
-still run.
+Guards of every workflow (T1 to T3):
+- T1: no file of .github/workflows/ starts on pull_request_target.
+- T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule, and no job `if:`
+  and no `run-name` of review.lock.yml or issue-reply.yml names schedule, each read once it
+  exists.
+- T3: in each workflow that runs on pull_request (ci.yml, cache-cleanup.yml), each job whose
+  `if:` can be true on a fork's pull request holds only read or none permissions and reads
+  no secret; a job that holds a write permission runs on pull_request only for a branch of
+  this repository, and reads no secret and holds no id-token there. ci.yml `build` runs on
+  a fork's pull request and `prune` does not.
 
 Caching and scheduling rows (C0 to C4):
 - C0 (R1 inventory): reads every workflow under .github/workflows/ and
@@ -67,7 +69,6 @@ ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 No network is used. Needs python3, bash, git, jq and yq (mikefarah's, as GitHub's runners have).
 """
 import fnmatch
-import importlib.util
 import itertools
 import json
 import os
@@ -83,32 +84,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WORKFLOWS_DIR = os.path.join(HERE, "workflows")
 ACTION_PATH = os.path.join(HERE, "actions", "rocq-lane", "action.yml")
-
-# A test file of the tests test_a to test_d: each test whose letter the variable FAILING names fails.
-SAMPLE = '''import os
-import unittest
-
-
-class T(unittest.TestCase):
-    def check(self, letter):
-        self.assertNotIn(letter, os.environ["FAILING"].split(","), "named in FAILING")
-
-    def test_a(self):
-        self.check("a")
-
-    def test_b(self):
-        self.check("b")
-
-    def test_c(self):
-        self.check("c")
-
-    def test_d(self):
-        self.check("d")
-
-
-if __name__ == "__main__":
-    unittest.main()
-'''
 
 # Literal text of `Use the installed packages` in ci.yml at 42659b1 (lines 341-352).
 OPAM_USE_INSTALLED_RUN = (
@@ -131,6 +106,13 @@ DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
 # The most minutes that ci.yml `build` may set as its `timeout-minutes`.
 BUILD_TIMEOUT_MAX = 90
+# The types of pull_request on which GitHub runs a workflow whose pull_request names none (GitHub's docs, "Events that
+# trigger workflows").
+DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
+# T2: the only workflows that may start on a schedule, and the workflows of the review, whose job `if:` and `run-name`
+# may not name schedule once they exist.
+SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
+REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
     r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?)\b"
@@ -318,42 +300,108 @@ def load_all_workflows():
     return out
 
 
-def _load_module(path, name):
-    """A sibling Python file as a module, with no bytecode written beside it."""
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-# Reuse test_review.py's GitHub Actions expression evaluator and its reader of GITHUB_OUTPUT rather than maintaining
-# second copies.
-_EVAL_ERR = None
-try:
-    _TEST_REVIEW = _load_module(os.path.join(HERE, "test_review.py"), "_test_review_eval")
-except Exception as exc:  # pragma: no cover - surfaced as a clean FAIL in expression rows
-    _TEST_REVIEW = None
-    _EVAL_ERR = f"could not import evaluator from .github/test_review.py: {exc}"
-
-
-def _test_review():
-    """test_review.py as a module; a RuntimeError that says why when it could not be imported."""
-    if _TEST_REVIEW is None:
-        raise RuntimeError(_EVAL_ERR)
-    return _TEST_REVIEW
+def truthy(v):
+    return v not in (None, False, "", 0)
 
 
 def evaluate(expression, ctx):
-    return _test_review().evaluate(expression, ctx)
+    """A GitHub Actions expression, with or without ${{ }}, as GitHub evaluates it for what these tests need: string,
+    whole number, boolean and null literals, contexts looked up whole in ctx (a missing one is null), == and !=
+    (strings compared without case), !, && and || (which give an operand, not a boolean), parentheses, and the
+    functions endsWith, format, cancelled, failure and always. ctx["cancelled"] is cancelled()'s answer and
+    ctx["failure"] is failure()'s (each False when absent)."""
+    text = expression.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    tokens = re.findall(r"\s*('(?:[^']|'')*'|&&|\|\||==|!=|!|\(|\)|,|[0-9]+(?![A-Za-z_])|[A-Za-z_][A-Za-z0-9_.\-]*)", text)
+    assert "".join(tokens).replace(" ", "") == re.sub(r"\s+", "", text), text
+    toks = [t.strip() for t in tokens]
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+
+    def take(want=None):
+        t = toks[pos[0]]
+        assert want is None or t == want, (t, want, text)
+        pos[0] += 1
+        return t
+
+    def eq(a, b):
+        a = "" if a is None else a
+        b = "" if b is None else b
+        if isinstance(a, str) and isinstance(b, str):
+            return a.lower() == b.lower()
+        return a == b
+
+    def primary():
+        t = take()
+        if t == "(":
+            v = disjunction()
+            take(")")
+            return v
+        if t == "!":
+            return not truthy(primary())
+        if t.startswith("'"):
+            return t[1:-1].replace("''", "'")
+        if t.isdigit():
+            return int(t)
+        if t in ("true", "false"):
+            return t == "true"
+        if t == "null":
+            return None
+        if peek() == "(":
+            take("(")
+            args = []
+            while peek() != ")":
+                args.append(disjunction())
+                if peek() == ",":
+                    take(",")
+            take(")")
+            if t == "endsWith":
+                return str(args[0] or "").lower().endswith(str(args[1]).lower())
+            if t == "format":
+                return re.sub(r"\{(\d+)\}", lambda m: "" if args[1 + int(m.group(1))] is None
+                              else str(args[1 + int(m.group(1))]), args[0])
+            if t in ("cancelled", "failure"):
+                return bool(ctx.get(t, False))
+            if t == "always":
+                return True
+            raise AssertionError("no such function here: " + t)
+        return ctx.get(t)
+
+    def comparison():
+        v = primary()
+        while peek() in ("==", "!="):
+            op = take()
+            w = primary()
+            v = eq(v, w) if op == "==" else not eq(v, w)
+        return v
+
+    def conjunction():
+        v = comparison()
+        while peek() == "&&":
+            take()
+            w = comparison()
+            v = w if truthy(v) else v
+        return v
+
+    def disjunction():
+        v = conjunction()
+        while peek() == "||":
+            take()
+            w = conjunction()
+            v = v if truthy(v) else w
+        return v
+
+    v = disjunction()
+    assert pos[0] == len(toks), (toks[pos[0]:], text)
+    return v
 
 
 def interpolate(text, ctx):
-    return _test_review().interpolate(text, ctx)
-
-
-def truthy(v):
-    return v not in (None, False, "", 0)
+    """A string with ${{ }} expressions in it, as GitHub fills it in (a concurrency group, say): a null is empty."""
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: "" if (v := evaluate(m.group(1), ctx)) is None else str(v), text)
 
 
 def eval_if(expr, ctx):
@@ -436,6 +484,30 @@ def workflow_starts(wf, event_ctx):
     return True
 
 
+def pull_request_types(wf):
+    """The types of pull_request on which WF runs, whichever form its `on:` has: an empty set when it does not run on
+    pull_request, and GitHub's default when its pull_request names no types."""
+    on = normalize_on(wf)
+    if "pull_request" not in on:
+        return set()
+    types = (on["pull_request"] or {}).get("types", DEFAULT_PULL_REQUEST_TYPES)
+    return {types} if isinstance(types, str) else set(types)
+
+
+def can_be_true(cond, github):
+    """Whether the `if:` COND can be true for the GITHUB context and some result and outputs of the jobs it needs: each
+    of those takes each word COND compares with, and the results GitHub gives; cancelled() both ways."""
+    names = sorted(set(re.findall(r"\bneeds\.[A-Za-z0-9_-]+\.(?:outputs\.[A-Za-z0-9_-]+|result)\b", cond)))
+    words = sorted(set(re.findall(r"'([^']*)'", cond)) | {"", "success", "failure", "skipped", "cancelled"})
+    for values in itertools.product(words, repeat=len(names)):
+        for cancelled in (False, True):
+            ctx = dict(github, cancelled=cancelled)
+            ctx.update(zip(names, values))
+            if truthy(evaluate(cond, ctx)):
+                return True
+    return False
+
+
 def matrix_entries(job):
     """Expand a job's strategy.matrix into a list of dicts (or [{}] if no matrix)."""
     matrix = ((job.get("strategy") or {}).get("matrix")) or {}
@@ -500,6 +572,26 @@ def make_scratch_repo():
     return tmp, t1, t2
 
 
+def outputs(path):
+    """The name=value and name<<delimiter pairs a step wrote to GITHUB_OUTPUT."""
+    with open(path) as f:
+        got, lines = {}, f.read().split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if "<<" in line and "=" not in line.split("<<")[0]:
+            name, delim = line.split("<<", 1)
+            j = lines.index(delim, i + 1)
+            got[name] = "\n".join(lines[i + 1:j])
+            i = j + 1
+            continue
+        if "=" in line:
+            name, value = line.split("=", 1)
+            got[name] = value
+        i += 1
+    return got
+
+
 def run_step_for_outputs(step, ctx, repo_dir, event_name, digest=DIGEST_A):
     """Run a bash step in REPO_DIR with interpolated env and script; return its GITHUB_OUTPUT dict."""
     stub_dir = tempfile.mkdtemp(prefix="test-ci-step-")
@@ -534,7 +626,7 @@ def run_step_for_outputs(step, ctx, repo_dir, event_name, digest=DIGEST_A):
                 f"step {step.get('id') or step.get('name')!r} exited {r.returncode}: "
                 f"{(r.stderr or r.stdout).strip()}"
             )
-        return _test_review().outputs(out_path)
+        return outputs(out_path)
     finally:
         shutil.rmtree(stub_dir)
 
@@ -1486,11 +1578,74 @@ def check_build_ceiling(report, ci):
     )
 
 
+def check_t1(report, workflows):
+    """T1: no workflow under .github/workflows/ starts on pull_request_target."""
+    found = sorted(n for n, wf in workflows.items() if "pull_request_target" in normalize_on(wf))
+    report(not found, f"T1     none of {len(workflows)} workflows starts on pull_request_target (found: {found})")
+
+
+def check_t2(report, workflows):
+    """T2: no workflow but rocq-dev.yml and opam-install.yml starts on schedule, and no job `if:` and no `run-name` of
+    review.lock.yml or issue-reply.yml names schedule, each read once it exists."""
+    found = sorted(n for n, wf in workflows.items()
+                   if "schedule" in normalize_on(wf) and n not in SCHEDULED_WORKFLOWS)
+    report(not found, f"T2     no workflow but {' and '.join(SCHEDULED_WORKFLOWS)} starts on schedule (found: {found})")
+    for fname in REVIEW_WORKFLOWS:
+        wf = workflows.get(fname)
+        if wf is None:
+            report(True, f"T2     {fname} does not exist yet")
+            continue
+        named = ["run-name"] if "schedule" in str(wf.get("run-name") or "") else []
+        named += [f"{jid} if" for jid, job in (wf.get("jobs") or {}).items()
+                  if isinstance(job, dict) and "schedule" in str(job.get("if") or "")]
+        report(not named, f"T2     {fname}: no job if and no run-name names schedule (found: {named})")
+
+
+def check_t3(report, workflows):
+    """T3: in each workflow that runs on pull_request, each job whose `if:` can be true on a fork's pull request holds
+    only read or none permissions and reads no secret; a job whose `if:` can be true only on the pull request of a
+    branch of this repository (one with a write permission) reads no secret and holds no id-token there."""
+    fork = {"github.event_name": "pull_request", "github.ref": "refs/pull/7/merge", "github.repository": REPO,
+            "github.event.pull_request.head.repo.full_name": FORK}
+    own = dict(fork, **{"github.event.pull_request.head.repo.full_name": REPO})
+    on_pull_request = {n: wf for n, wf in workflows.items() if pull_request_types(wf)}
+    report({"ci.yml", "cache-cleanup.yml"} <= set(on_pull_request),
+           f"T3     on pull_request: {sorted(on_pull_request)} (wanted ci.yml and cache-cleanup.yml among them)")
+    ran = {}
+    for fname, wf in on_pull_request.items():
+        outside = json.dumps({k: v for k, v in wf.items() if k != "jobs"})
+        report("secrets" not in outside, f"T3     {fname} reads no secret outside its jobs")
+        top = wf.get("permissions")
+        ran[fname] = set()
+        for jid, job in (wf.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            cond = job.get("if")
+            if isinstance(cond, bool):
+                cond = "true" if cond else "false"
+            cond = str(cond or "")
+            permissions = job.get("permissions", top)
+            secret = "secrets" in json.dumps(job)
+            if not cond or can_be_true(cond, fork):
+                ran[fname].add(jid)
+                read_only = isinstance(permissions, dict) and all(v in ("read", "none") for v in permissions.values())
+                report(read_only and not secret,
+                       f"T3     {fname}:{jid} can run on a fork's pull request: permissions {permissions!r} (wanted"
+                       f" read or none), reads a secret: {secret}")
+            elif can_be_true(cond, own):
+                id_token = "id-token" in json.dumps(permissions)
+                report(not secret and not id_token,
+                       f"T3     {fname}:{jid} runs on a pull request of a branch of this repository alone: permissions"
+                       f" {permissions!r}, reads a secret: {secret}, id-token: {id_token}")
+    ci_ran = sorted(ran.get("ci.yml", ()))
+    report("build" in ci_ran and "prune" not in ci_ran,
+           f"T3     ci.yml on a fork's pull request runs build and not prune (runs {ci_ran})")
+
+
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
     # `prune` runs outside the gate: it deletes old caches and checks nothing.
     "ci.yml": (load("ci.yml"), "ci", {"prune"}),
-    "review-tests.yml": (load("review-tests.yml"), "gate", set()),
 }
 
 
@@ -1547,49 +1702,15 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
 
-    # The step of the job of test_review.py, run from the root of the checkout, as GitHub runs it, with SAMPLE in the
-    # place of test_review.py, once in each shard of the job's matrix with the env of the step for that shard.
-    review = WORKFLOWS["review-tests.yml"][0]["jobs"]["review-workflow-review"]
-    step = review["steps"][-1]
-    run = step["run"]
-    report(run.count(".github/test_review.py") == 1, f"runner the step names .github/test_review.py once: {run!r}")
-    shards = review["strategy"]["matrix"]["shard"]
-    envs = [{k: str(v).replace("${{ matrix.shard }}", str(s)) for k, v in (step.get("env") or {}).items()}
-            for s in shards]
-    with tempfile.TemporaryDirectory(prefix="test-ci-") as folder:
-        sample = os.path.join(folder, "test_sample.py")
-        with open(sample, "w", encoding="utf-8") as f:
-            f.write(SAMPLE)
-        script = run.replace(".github/test_review.py", shlex.quote(sample))
-        for failing in ("", "a,d", "d", "a,b,c,d"):
-            want = sorted(failing.split(",")) if failing else []
-            listed, ran, codes = [], 0, []
-            for env in envs:
-                r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-                                   cwd=os.path.dirname(HERE), env=dict(os.environ, FAILING=failing, **env),
-                                   capture_output=True, text=True)
-                out = r.stdout + r.stderr
-                # The list after the output of the processes: each line ends with the process that ran the test.
-                mine = sorted(re.findall(r"^FAIL: test_([a-d]) .*\[process [0-9]+\]$", out, re.M))
-                listed += mine
-                codes.append(r.returncode)
-                # Each process ends with "Ran <n> tests": together they ran every test of the shard, the ones after a
-                # failure too.
-                ran += sum(int(n) for n in re.findall(r"^Ran ([0-9]+) tests? in ", out, re.M))
-                report((r.returncode == 0) == (not mine),
-                       f"runner {'failing ' + (failing or 'none'):30} shard {env or 'none'} exit {r.returncode},"
-                       f" listed {mine}")
-            # The shards together run each test once, and list each test that failed once.
-            report(sorted(listed) == want and ran == 4 and all(c == 0 for c in codes) == (not want),
-                   f"runner {'failing ' + (failing or 'none'):30} {len(envs)} shards listed {sorted(listed)} (wanted"
-                   f" {want}), ran {ran} of the 4 tests")
-
-    # Rows C0, C1, C2, C3, C4.
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4.
     workflows = load_all_workflows()
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
     try:
         for label, fn in (
+            ("T1", lambda: check_t1(report, workflows)),
+            ("T2", lambda: check_t2(report, workflows)),
+            ("T3", lambda: check_t3(report, workflows)),
             ("C0", lambda: check_c0(report, workflows, action, repo_dir, (t1, t2))),
             ("C1", lambda: check_c1(report, workflows, action, repo_dir, (t1, t2))),
             ("C2", lambda: check_c2(report, workflows, action, repo_dir, t1, t2)),
