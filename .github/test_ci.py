@@ -130,8 +130,9 @@ gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
   no gh call is made.
 - R7, k2 (j): workflow_dispatch that an admin starts for a pull request whose author reads read: act true, and
   activation runs.
-- R8, k2 (k): workflow_dispatch that an account with read starts for a pull request whose author reads write: act false,
-  and no later job runs or makes a gh call, a label call included.
+- R8, k2 (k), in two forms, a pull request and an issue whose author reads write, on workflow_dispatch that an account
+  with read starts and, for the issue, on issue_comment by its author: act false, and no later job runs, makes a gh
+  call, a label call included, or uploads an artifact.
 - R9: the author is a GitHub App (type Bot, permission none), of a pull request or of an opened issue: act false.
 - R10: issue_comment by the author of an open outside pull request: act true, task answer, and its head.
 - R11: issue_comment by another account, by an App, or by an App on its own pull request: act false.
@@ -3123,18 +3124,29 @@ def check_r7(report, review):
 
 
 def check_r8(report, review):
-    """R8, k2 (k): workflow_dispatch that octocat, who reads read, starts for pull request 59 when its author, a-writer,
-    reads write: act false; and with those outputs no job after pre_activation runs and no gh call is made, a label
-    call included."""
+    """R8, k2 (k), in two forms: a run for an item whose author, a-writer, reads write. The pull request form:
+    workflow_dispatch that octocat, who reads read, starts for pull request 59. The issue form: issue 7, whose first
+    reply posted, so that the author's permission alone stops the run, on issue_comment by a-writer and on
+    workflow_dispatch that octocat starts. Each: act false; and with those outputs no job after pre_activation runs, no
+    gh call is made, a label call included, and no artifact is uploaded."""
     if review_missing(report, "R8", review, ("lock",)):
         return
-    got = run_resolve(review, "workflow_dispatch", dispatch_event(59), resolve_api(items=[by(PULL_59, "a-writer")]),
-                      actor="octocat")
-    ran, run = walk_review(review, got["ctx"], got["outputs"])
-    report_resolve(report, "R8", "k2 (k), workflow_dispatch that octocat (read) starts for pull request 59, whose"
-                   " author a-writer reads write", got, STOPPED, ran == ["pre_activation"] and not run["calls"],
-                   f"; then jobs that run {ran} (wanted pre_activation alone), gh calls {len(run['calls'])} (wanted"
-                   " none)")
+    issue = by(OPEN_ISSUE_7, "a-writer")
+    issue_api = resolve_api(items=[issue], comments=GH_AW_ONLY + [PLAIN_REPLY])
+    for case, event, payload, api, actor in (
+            ("the pull request form, workflow_dispatch that octocat (read) starts for pull request 59",
+             "workflow_dispatch", dispatch_event(59), resolve_api(items=[by(PULL_59, "a-writer")]), "octocat"),
+            ("the issue form, issue_comment by a-writer on issue 7 (first reply posted)", "issue_comment",
+             comment_event(issue, "a-writer"), issue_api, "a-writer"),
+            ("the issue form, workflow_dispatch that octocat (read) starts for issue 7 (first reply posted)",
+             "workflow_dispatch", dispatch_event(7), issue_api, "octocat"),
+    ):
+        got = run_resolve(review, event, payload, api, actor=actor)
+        ran, run = walk_review(review, got["ctx"], got["outputs"])
+        report_resolve(report, "R8", f"k2 (k), {case}, whose author a-writer reads write", got, STOPPED,
+                       ran == ["pre_activation"] and not run["calls"] and not run["artifacts"],
+                       f"; then jobs that run {ran} (wanted pre_activation alone), gh calls {len(run['calls'])}"
+                       f" (wanted none), artifacts {len(run['artifacts'])} (wanted none)")
 
 
 def check_r9(report, review):
