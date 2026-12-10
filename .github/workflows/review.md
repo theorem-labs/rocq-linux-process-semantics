@@ -490,18 +490,21 @@ jobs:
           echo "The environment post holds no key of the OSS Verify App, so this job recorded no import check run." \
             >> "$GITHUB_STEP_SUMMARY"
   # The draft of the first reply to a new issue, as an artifact that the OSSV controller reads: only on a run that
-  # detection accepted, and only from the agent's output as gh-aw validated it.
+  # detection accepted, only on the task draft, and only from the agent's output as gh-aw validated it. The number of
+  # the issue and the task come from the step that resolves the item, never from the event or the model
+  # (dispatch://OSSV-1268/comment/507b97a0-4fb3-4902-8b5f-1fd738a3043e). It needs activation as well: gh-aw v1.4.8
+  # puts each job that needs pre_activation and not activation before activation (pkg/workflow/compiler_jobs.go,
+  # getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a cycle.
   draft:
-    needs: [agent, detection]
+    needs: [pre_activation, activation, agent, detection]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      issues: read
+    permissions: {}
     steps:
-      # The same download as verdict's, on the events of a draft alone. No step reads the agent's raw tool calls,
+      # The same download as verdict's, on the task draft alone. No step reads the agent's raw tool calls,
       # safeoutputs.jsonl.
       - name: Download the agent's output
-        if: github.event_name == 'issues' || github.event_name == 'workflow_dispatch'
+        if: needs.pre_activation.outputs.task == 'draft'
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: "{agent,agent-output-fallback}"
@@ -510,9 +513,8 @@ jobs:
       - name: Write the draft
         id: text
         env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          DISPATCH_NUMBER: ${{ inputs.number }}
+          NUMBER: ${{ needs.pre_activation.outputs.number }}
+          TASK: ${{ needs.pre_activation.outputs.task }}
         run: |
           set -euo pipefail
           # stop <why>: no draft: say why and end 0, with no output number.
@@ -520,24 +522,14 @@ jobs:
             echo "No draft: $1."
             exit 0
           }
-          # The number of the issue comes from the event, never from the model.
-          case $GITHUB_EVENT_NAME in
-            issues) number=$ISSUE_NUMBER ;;
-            workflow_dispatch) number=$DISPATCH_NUMBER ;;
-            *) stop "the run is of the event $GITHUB_EVENT_NAME" ;;
-          esac
-          # The number goes into the name of the artifact, and on workflow_dispatch into the endpoint, so it must be a
-          # whole number.
-          if ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::The number of the issue is not a positive whole number."
-            exit 1
+          # The resolve step gives the task draft only for an issue, which it read from the API.
+          if [ "$TASK" != draft ]; then
+            stop "the task is $TASK, not draft"
           fi
-          # The item of an issues event is an issue; a workflow_dispatch can name a pull request.
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            pull=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'has("pull_request")')
-            if [ "$pull" != false ]; then
-              stop "item $number is a pull request"
-            fi
+          # The number goes into the name of the artifact, so it must be a whole number.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The resolve step gave no issue number."
+            exit 1
           fi
           # The draft, from the output that gh-aw validated alone: one issue_draft item.
           drafts=$(jq -c '[(.items // [])[] | select(.type == "issue_draft") | .text]' \
@@ -548,10 +540,10 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/issue-draft"
           {
-            printf 'issue: %s\nrun: %s\n---\n' "$number" "$GITHUB_RUN_ID"
+            printf 'issue: %s\nrun: %s\n---\n' "$NUMBER" "$GITHUB_RUN_ID"
             jq -j '.[0] | if type == "string" then . else error("the draft is not text") end' <<< "$drafts"
           } > "$RUNNER_TEMP/issue-draft/issue-draft.txt"
-          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
       - name: Upload the draft
         if: steps.text.outputs.number != ''
         uses: actions/upload-artifact@v7.0.2

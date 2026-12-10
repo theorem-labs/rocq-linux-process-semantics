@@ -111,9 +111,9 @@ review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a f
   calls that R2 of dispatch://OSSV-1268/spec gives it.
 - W5: only withdraw and verdict have an environment, post, and no job that has one holds id-token: write; review.md
   sets no safe-outputs.environment (k1 (11)).
-- W6: verdict needs detection and withdraw, draft needs detection, and the `if:` of each holds gh-aw's detection
-  condition; withdraw needs no job that runs after activation and its `if:` holds no detection condition; each of the
-  three has timeout-minutes 10; and the agent needs withdraw (k1 (12)).
+- W6: verdict needs detection and withdraw, draft needs pre_activation, agent and detection, and the `if:` of each holds
+  gh-aw's detection condition; withdraw needs no job that runs after activation and its `if:` holds no detection
+  condition; each of the three has timeout-minutes 10; and the agent needs withdraw (k1 (12)).
 
 The step that resolves the item (R1 to R18), the step with the id resolve of pre_activation in review.lock.yml, run by
 the job runner as pre_activation with that step alone, on an event as GitHub gives it (the github context, and
@@ -152,7 +152,7 @@ gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
   runs and no gh call is made; a fork's pull request from its branch release/x by an author who reads read: act true,
   task review, and withdraw makes its label calls.
 
-The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D7, L1 to L5), each run with the job runner after
+The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D9, L1 to L5), each run with the job runner after
 pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X, V and
 D rows, "writes" and "none" count the calls on check runs and the artifacts; L1 to L5 read withdraw's label calls. Case
 (a): the review of head H of pull request 7, whose two changed files are Markdown, one review_verdict item pass in the
@@ -172,10 +172,12 @@ nothing to be written holds only beside its base case, in which the job writes.
   none; an item that names item_number 8: the check run still names 7:H; the read of the files failing: verdict fails.
 - V13, k2 (r): from H with an earlier approval: withdraw's PATCH to neutral, then verdict's POST.
 - V14 to V16, k2 (s), (t) and (w): raw and validated output that differ: verdict reads the validated output alone.
-- D1, k2 (h): issues of issue 7 in run 99 with the draft T (a backtick, $(id), a line --- and a last newline): one
-  artifact issue-draft-7 with issue-draft.txt, `issue: 7`, `run: 99`, `---`, then T byte for byte. D2 to D5: a threat
-  (draft's compiled `if:` false), item_number 8 (still 7), workflow_dispatch of a pull request, two drafts or none.
-  D6 and D7, k2 (u) and (v): raw and validated output that differ: draft reads the validated output alone.
+- D1, k2 (h): draft for issue 7 in run 99, where the resolve step gives the number 7 and the task draft, with the draft
+  T (a backtick, $(id), a line --- and a last newline): one artifact issue-draft-7 with issue-draft.txt, `issue: 7`,
+  `run: 99`, `---`, then T byte for byte. D2, D4 and D5, as k2 (h): a threat (draft's compiled `if:` false), the task
+  review of a pull request by hand, two drafts or none. D3, k2 (ah): the item names item_number 8: still 7. D6 and D7,
+  k2 (u) and (v): raw and validated output that differ: draft reads the validated output alone. D8, k2 (ai): the task
+  answer, with one draft: no artifact. D9, as k2 (h): the resolve step gives 12 while the event names 7: issue-draft-12.
 - L1 to L4, k2 (x) to (aa): pull request 7 and issue 7, each with waits-on-author and no key in post: after a threat,
   a failed or a cancelled agent, the item carries waits-on-theorem alone, which withdraw wrote with the workflow's own
   token; after safe outputs that gh-aw accepts, the labels that they set: waits-on-author alone, or none.
@@ -2537,13 +2539,16 @@ def check_w1(report, review):
     lock_outputs = (ljobs.get("pre_activation") or {}).get("outputs") or {}
     value("those outputs of pre_activation in the lock file", {k: lock_outputs.get(k) for k in RESOLVE_OUTPUTS},
           want_outputs)
+    # draft needs activation as well: gh-aw v1.4.8 puts a job that needs pre_activation and not activation before
+    # activation (getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a cycle. It calls no
+    # API, so it holds no permission.
     want_jobs = {
         "withdraw": {"needs": ["activation", "pre_activation"], "runs-on": "ubuntu-latest", "environment": "post",
                      "timeout-minutes": 10, "permissions": {"checks": "read", "issues": "write"}},
         "verdict": {"needs": ["agent", "detection", "withdraw"], "runs-on": "ubuntu-latest", "environment": "post",
                     "timeout-minutes": 10, "permissions": {"pull-requests": "read"}},
-        "draft": {"needs": ["agent", "detection"], "runs-on": "ubuntu-latest", "environment": None,
-                  "timeout-minutes": 10, "permissions": {"issues": "read"}},
+        "draft": {"needs": ["activation", "agent", "detection", "pre_activation"], "runs-on": "ubuntu-latest",
+                  "environment": None, "timeout-minutes": 10, "permissions": {}},
     }
     for jid, want in want_jobs.items():
         job = fjobs.get(jid) or {}
@@ -2556,11 +2561,11 @@ def check_w1(report, review):
            f"W1     jobs.withdraw.outputs: {withdraw_outputs} (wanted number, head and task from"
            " needs.pre_activation.outputs, and import_key from a step)")
     needs = {j: set(needs_of(fjobs.get(j) or {})) for j in PLAIN_JOBS}
-    report({"detection", "withdraw"} <= needs["verdict"] and "detection" in needs["draft"]
+    report({"detection", "withdraw"} <= needs["verdict"] and {"pre_activation", "agent", "detection"} <= needs["draft"]
            and not needs["withdraw"] & set(AFTER_ACTIVATION),
            f"W1     frontmatter needs: verdict {sorted(needs['verdict'])} (wanted detection and withdraw among them),"
-           f" draft {sorted(needs['draft'])} (wanted detection among them), withdraw {sorted(needs['withdraw'])}"
-           " (wanted no job that runs after activation)")
+           f" draft {sorted(needs['draft'])} (wanted pre_activation, agent and detection among them), withdraw"
+           f" {sorted(needs['withdraw'])} (wanted no job that runs after activation)")
     value("if", front.get("if"), "needs.pre_activation.outputs.act == 'true'")
     value("concurrency", front.get("concurrency"), {
         "group": "review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}",
@@ -2738,13 +2743,14 @@ def check_w5(report, review):
 
 
 def check_w6(report, review):
-    """W6, k1 (12), in review.lock.yml: verdict needs detection and withdraw, draft needs detection, and the `if:` of
-    each holds gh-aw's detection condition; withdraw needs no job that runs after activation and its `if:` holds no
-    detection condition; each of the three has timeout-minutes 10; the agent needs withdraw."""
+    """W6, k1 (12), in review.lock.yml: verdict needs detection and withdraw, draft needs pre_activation, agent and
+    detection, and the `if:` of each holds gh-aw's detection condition; withdraw needs no job that runs after activation
+    and its `if:` holds no detection condition; each of the three has timeout-minutes 10; the agent needs withdraw."""
     if review_missing(report, "W6", review, ("lock",)):
         return
     jobs = review["lock"].get("jobs") or {}
-    for jid, want_needs, guarded in (("verdict", {"detection", "withdraw"}, True), ("draft", {"detection"}, True),
+    for jid, want_needs, guarded in (("verdict", {"detection", "withdraw"}, True),
+                                     ("draft", {"pre_activation", "agent", "detection"}, True),
                                      ("withdraw", set(), False)):
         job = jobs.get(jid) or {}
         needs, cond = set(needs_of(job)), re.sub(r"\s+", " ", str(job.get("if") or ""))
@@ -3353,13 +3359,12 @@ IMPORT_HEAD = "1f75be806829420651c007d13be3b3b68d373b54"
 MOVED_HEAD = F4_PULLS[68]["head"]["sha"]
 # The App whose check runs repo-pairs/import-approved the import reads: OSS_VERIFY_APP_ID of review.yml at 1f75be8.
 OSS_VERIFY_APP_ID = 5447700
-# The reads and the writes of withdraw, verdict and draft, as plan task custom-jobs names them.
+# The reads and the writes of withdraw and verdict, as plan task custom-jobs names them; draft makes none.
 IMPORT_CHECKS = (f"repos/{REPO}/commits/{IMPORT_HEAD}/check-runs?check_name=repo-pairs/import-approved&filter=all"
                  "&per_page=100")
 CHECK_RUNS = f"repos/{REPO}/check-runs"
 PULL_7 = f"repos/{REPO}/pulls/7"
 PULL_7_FILES = f"repos/{REPO}/pulls/7/files?per_page=100"
-ITEM_7 = f"repos/{REPO}/issues/7"
 ITEM_7_LABELS = f"repos/{REPO}/issues/7/labels"
 # The context that names the App's key in post. A case with the key gives it a stub that no step prints.
 KEY_CONTEXT = "secrets.OSS_VERIFY_APP_PRIVATE_KEY"
@@ -3441,9 +3446,9 @@ IMPORT_CASE = {"event": "workflow_run", "outputs": resolved("review", "pull", 7,
                "validated": [verdict_item("pass")], "raw": None, "pull": IMPORT_PULL, "files": IMPORT_FILES,
                "checks": [], "api": {}, "fail": [], "key": True, "agent": "success", "detection": "true",
                "labels": {7: []}}
-# The draft of D1: issues of issue 7 opened, in run 99, with one issue_draft item, the text T.
-DRAFT_CASE = {"event": "issues", "outputs": resolved("draft", "issue", 7), "validated": [draft_item(DRAFT_T)],
-              "api": {ITEM_7: OPEN_ISSUE_7}}
+# The draft of k2 (h): the job draft for issue 7 in run 99, where the step that resolves the item gives the number 7 and
+# the task draft, with one issue_draft item, the text T, on the event of an opened issue. draft makes no gh call.
+DRAFT_CASE = {"event": "issues", "outputs": resolved("draft", "issue", 7), "validated": [draft_item(DRAFT_T)]}
 # The runs of the cases that the rows have made, each made once.
 CASE_RUNS = {}
 
@@ -3773,88 +3778,114 @@ def check_v16(report, review):
 
 
 def draft_run(review, **change):
-    """The run of draft, with each job that it needs, in D1's case with the changes CHANGE."""
+    """The run of draft, with each job that it needs, in the case of k2 (h) with the changes CHANGE."""
     return run_case(review, ("draft",), **dict(DRAFT_CASE, **change))
 
 
-def draft_artifact():
-    """The one artifact of k2 (h): issue-draft-7, with the file issue-draft.txt whose lines are `issue: 7`, `run: 99`
-    and `---`, then DRAFT_T byte for byte."""
-    return {"name": "issue-draft-7", "files": {"issue-draft.txt": f"issue: 7\nrun: 99\n---\n{DRAFT_T}".encode()}}
+def draft_artifact(number=7):
+    """The one artifact of k2 (h) for the issue NUMBER: issue-draft-<NUMBER>, with the file issue-draft.txt whose lines
+    are `issue: <NUMBER>`, `run: 99` and `---`, then DRAFT_T byte for byte."""
+    text = f"issue: {number}\nrun: 99\n---\n{DRAFT_T}"
+    return {"name": f"issue-draft-{number}", "files": {"issue-draft.txt": text.encode()}}
 
 
 def report_no_draft(report, review, row, case, **change):
-    """Report ROW for CASE, D1's case with the changes CHANGE: draft makes no artifact, beside D1's case, in which it
-    makes one."""
+    """Report ROW for CASE, the case of k2 (h) with the changes CHANGE: draft stops, succeeding with no artifact,
+    beside the case of k2 (h), in which it makes one."""
     if review_missing(report, row, review, ("lock",)):
         return
-    got, base = draft_run(review, **change)["artifacts"], draft_run(review)["artifacts"]
-    report(not got and base == [draft_artifact()],
-           f"{row:6} {case}: artifacts {[a['name'] for a in got]} (wanted none), beside D1's case, which makes"
-           f" {[a['name'] for a in base]} (wanted ['issue-draft-7'] with T)")
+    run, base = draft_run(review, **change), draft_run(review)["artifacts"]
+    ended, got = results(run, "draft")["draft"], run["artifacts"]
+    report(ended == "success" and not got and base == [draft_artifact()],
+           f"{row:6} {case}: draft {ended} (wanted success), artifacts {[a['name'] for a in got]} (wanted none),"
+           f" beside k2 (h), which makes {[a['name'] for a in base]} (wanted ['issue-draft-7'] with T)")
 
 
 def check_d1(report, review):
-    """D1, k2 (h): issues of issue 7 opened, in run 99, with one issue_draft item, the text T: one artifact
-    issue-draft-7 with one file issue-draft.txt, whose lines are `issue: 7`, `run: 99` and `---`, then T byte for
-    byte."""
+    """D1, k2 (h): draft for issue 7 in run 99, where the step that resolves the item gives the number 7 and the task
+    draft, with one issue_draft item, the text T: one artifact issue-draft-7 with one file issue-draft.txt, whose lines
+    are `issue: 7`, `run: 99` and `---`, then T byte for byte."""
     if review_missing(report, "D1", review, ("lock",)):
         return
     run = draft_run(review)
     report(run["artifacts"] == [draft_artifact()],
-           f"D1     k2 (h), the draft T of issue 7 in run 99: artifacts {run['artifacts']} (wanted"
-           f" [{draft_artifact()}]), jobs {results(run, 'draft')}")
+           f"D1     k2 (h), the resolve step giving the number 7 and the task draft, the draft T, run 99: artifacts"
+           f" {run['artifacts']} (wanted [{draft_artifact()}]), jobs {results(run, 'draft')}")
 
 
 def check_d2(report, review):
-    """D2: D1's case with a threat: the compiled `if:` of draft is false, and no artifact is made."""
+    """D2: as k2 (h), with a threat: the compiled `if:` of draft is false, and no artifact is made."""
     if review_missing(report, "D2", review, ("lock",)):
         return
     run = draft_run(review, detection="false")
     ran, base = results(run, "draft")["draft"], draft_run(review)["artifacts"]
     report(ran == "skipped" and not run["artifacts"] and base == [draft_artifact()],
-           f"D2     D1's case with a threat: draft {ran} (wanted skipped), artifacts"
-           f" {[a['name'] for a in run['artifacts']]} (wanted none), beside D1's case, which makes"
+           f"D2     as k2 (h), with a threat: draft {ran} (wanted skipped), artifacts"
+           f" {[a['name'] for a in run['artifacts']]} (wanted none), beside k2 (h), which makes"
            f" {[a['name'] for a in base]} (wanted ['issue-draft-7'] with T)")
 
 
 def check_d3(report, review):
-    """D3: D1's case where the item also names item_number 8: the artifact and its first line still name 7."""
+    """D3, k2 (ah): as k2 (h), where gh-aw's validated issue_draft item also names the issue 8 (item_number 8): one
+    artifact issue-draft-7 whose first line is `issue: 7`."""
     if review_missing(report, "D3", review, ("lock",)):
         return
     got = draft_run(review, validated=[draft_item(DRAFT_T, item_number=8)])["artifacts"]
     report(got == [draft_artifact()],
-           f"D3     D1's case with item_number 8 in the item: artifacts {got} (wanted [{draft_artifact()}])")
+           f"D3     k2 (ah), as k2 (h) with item_number 8 in the validated draft item: artifacts {got} (wanted"
+           f" [{draft_artifact()}])")
 
 
 def check_d4(report, review):
-    """D4: workflow_dispatch with inputs.number 7, where issues/7 holds the key pull_request: no artifact."""
-    report_no_draft(report, review, "D4", "workflow_dispatch of 7, a pull request", event="workflow_dispatch",
-                    outputs=resolved("review", "pull", 7, IMPORT_HEAD),
-                    api={ITEM_7: dict(OPEN_ISSUE_7, pull_request={"url": f"https://api.github.com/{PULL_7}"})})
+    """D4: as k2 (h), on a run by hand for pull request 7, for which the step that resolves the item gives the task
+    review: no artifact."""
+    report_no_draft(report, review, "D4", "as k2 (h), the task review of pull request 7 by hand",
+                    event="workflow_dispatch", outputs=resolved("review", "pull", 7, IMPORT_HEAD))
 
 
 def check_d5(report, review):
-    """D5: D1's case with two issue_draft items, or with none: no artifact."""
-    report_no_draft(report, review, "D5", "D1's case with two issue_draft items",
+    """D5: as k2 (h), with two issue_draft items, or with none: no artifact."""
+    report_no_draft(report, review, "D5", "as k2 (h), with two issue_draft items",
                     validated=[draft_item(DRAFT_T), draft_item(DRAFT_R)])
-    report_no_draft(report, review, "D5", "D1's case with no issue_draft item", validated=[])
+    report_no_draft(report, review, "D5", "as k2 (h), with no issue_draft item", validated=[])
 
 
 def check_d6(report, review):
-    """D6, k2 (u): D1's case where the raw output holds a draft R and the validated output holds none: no artifact."""
+    """D6, k2 (u): as k2 (h), where the raw output holds a draft R and the validated output holds none: no artifact."""
     report_no_draft(report, review, "D6", "k2 (u), raw output the draft R, validated output no draft", validated=[],
                     raw=[draft_item(DRAFT_R)])
 
 
 def check_d7(report, review):
-    """D7, k2 (v): D1's case where the raw output holds R and the validated output holds T: one artifact whose text is
-    T byte for byte."""
+    """D7, k2 (v): as k2 (h), where the raw output holds R and the validated output holds T: one artifact whose text
+    is T byte for byte."""
     if review_missing(report, "D7", review, ("lock",)):
         return
     got = draft_run(review, raw=[draft_item(DRAFT_R)])["artifacts"]
     report(got == [draft_artifact()],
            f"D7     k2 (v), raw output R, validated output T: artifacts {got} (wanted [{draft_artifact()}])")
+
+
+def check_d8(report, review):
+    """D8, k2 (ai): as k2 (h), where the step that resolves the item gives the task answer, as on a run by hand for
+    issue 7 after its first reply posted, and the validated output holds one issue_draft item: no artifact."""
+    report_no_draft(report, review, "D8", "k2 (ai), the task answer of issue 7 by hand, with one issue_draft item",
+                    event="workflow_dispatch", outputs=resolved("answer", "issue", 7))
+
+
+def check_d9(report, review):
+    """D9, k2 (h): as k2 (h), where the step that resolves the item gives the number 12 and the task draft while the
+    event still names issue 7 (github.event.issue.number on issues, inputs.number on workflow_dispatch): one artifact
+    issue-draft-12 whose first line is `issue: 12`, and no issue-draft-7, so draft reads no number of the event."""
+    if review_missing(report, "D9", review, ("lock",)):
+        return
+    for event in ("issues", "workflow_dispatch"):
+        got = draft_run(review, event=event, outputs=resolved("draft", "issue", 12))["artifacts"]
+        first = [a["files"].get("issue-draft.txt", b"").decode().partition("\n")[0] for a in got]
+        report(got == [draft_artifact(12)],
+               f"D9     k2 (h), the resolve step giving the number 12 and the task draft, the event {event} naming 7:"
+               f" artifacts {[a['name'] for a in got]} with first lines {first} (wanted ['issue-draft-12'] with"
+               " ['issue: 12'] and T, and no issue-draft-7)")
 
 
 # L1 to L5: item 7 with no key in post, a pull request, whose run reviews its head after a push of the author, and an
@@ -4003,7 +4034,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W6, R1 to R18, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W6, R1 to R18, X1 to X7, V1 to V16, D1 to D9 and L1 to L5,
     # the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
@@ -4078,6 +4109,8 @@ def main():
             ("D5", lambda: check_d5(report, review)),
             ("D6", lambda: check_d6(report, review)),
             ("D7", lambda: check_d7(report, review)),
+            ("D8", lambda: check_d8(report, review)),
+            ("D9", lambda: check_d9(report, review)),
             ("L1", lambda: check_l1(report, review)),
             ("L2", lambda: check_l2(report, review)),
             ("L3", lambda: check_l3(report, review)),
