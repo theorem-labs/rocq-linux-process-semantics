@@ -1,5 +1,5 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"a91f7fc45b4fbab1c15dc7982fde3604e9397fac7fb6090be98c3e1bf5de8455","body_hash":"7be11b41e214a4a8d5ed1fedf06d15a86d8ca17fd414aba37dcb74299c27dec2","compiler_version":"v1.4.8","strict":true,"agent_id":"claude","engine_versions":{"claude":"2.1.332"}}
-# gh-aw-manifest: {"version":1,"secrets":["COPILOT_GITHUB_TOKEN","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce","version":"v7.2.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"77d9990c6365a3aec005be071518ac236abafce5","version":"v1.4.8"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23","digest":"sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23@sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23","digest":"sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23@sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23","digest":"sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23@sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.17","digest":"sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"},{"image":"ghcr.io/github/github-mcp-server:v2.3.0","digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6","pinned_image":"ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"}],"mcp_servers":[{"name":"github","tools":["actions_get","actions_list","get_commit","get_file_contents","get_job_logs","get_latest_release","get_me","get_pull_request","get_pull_request_comments","get_pull_request_diff","get_pull_request_files","get_pull_request_review_comments","get_pull_request_reviews","get_pull_request_status","get_release_by_tag","get_tag","issue_read","list_branches","list_commits","list_issue_types","list_issues","list_pull_requests","list_releases","list_starred_repositories","list_tags","pull_request_read","search_code","search_issues","search_pull_requests","search_repositories"]},{"name":"safeoutputs","tools":["add_comment","add_labels","create_pull_request_review_comment","issue_draft","noop","remove_labels","report_incomplete","report_missing_data","report_missing_tool","review_verdict","submit_pull_request_review"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{}}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"f14c59a446c4b68c6731a30579ea0e6e43492f13579e5009687f82a44f1e767f","body_hash":"7be11b41e214a4a8d5ed1fedf06d15a86d8ca17fd414aba37dcb74299c27dec2","compiler_version":"v1.4.8","strict":true,"agent_id":"claude","engine_versions":{"claude":"2.1.332"}}
+# gh-aw-manifest: {"version":1,"secrets":["COPILOT_GITHUB_TOKEN","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN","OSS_VERIFY_APP_PRIVATE_KEY"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/create-github-app-token","sha":"64ab729a6294000f5aa4a4bc0b73d1f32bc45510","version":"v3.3.0"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce","version":"v7.2.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"77d9990c6365a3aec005be071518ac236abafce5","version":"v1.4.8"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23","digest":"sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23@sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23","digest":"sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23@sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23","digest":"sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23@sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.17","digest":"sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"},{"image":"ghcr.io/github/github-mcp-server:v2.3.0","digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6","pinned_image":"ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"}],"mcp_servers":[{"name":"github","tools":["actions_get","actions_list","get_commit","get_file_contents","get_job_logs","get_latest_release","get_me","get_pull_request","get_pull_request_comments","get_pull_request_diff","get_pull_request_files","get_pull_request_review_comments","get_pull_request_reviews","get_pull_request_status","get_release_by_tag","get_tag","issue_read","list_branches","list_commits","list_issue_types","list_issues","list_pull_requests","list_releases","list_starred_repositories","list_tags","pull_request_read","search_code","search_issues","search_pull_requests","search_repositories"]},{"name":"safeoutputs","tools":["add_comment","add_labels","create_pull_request_review_comment","issue_draft","noop","remove_labels","report_incomplete","report_missing_data","report_missing_tool","review_verdict","submit_pull_request_review"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{}}
 # This file was automatically generated by gh-aw (v1.4.8). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
 #    ___                   _   _
@@ -31,9 +31,11 @@
 #   - GH_AW_GITHUB_MCP_SERVER_TOKEN
 #   - GH_AW_GITHUB_TOKEN
 #   - GITHUB_TOKEN
+#   - OSS_VERIFY_APP_PRIVATE_KEY
 #
 # Custom actions used:
 #   - actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+#   - actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
 #   - actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
 #   - actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
 #   - actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2515,8 +2517,61 @@ jobs:
           GH_HOST="${GITHUB_SERVER_URL#https://}"
           GH_HOST="${GH_HOST#http://}"
           echo "GH_HOST=${GH_HOST}" >> "$GITHUB_ENV"
-      - name: The steps of draft
-        run: echo "Task custom-jobs writes the steps of this job."
+      - name: Download the agent's output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: ${{ runner.temp }}/agent-output
+          pattern: "{agent,agent-output-fallback}"
+      - name: Write the draft
+        id: text
+        run: |
+          set -euo pipefail
+          # stop <why>: no draft: say why and end 0, with no output number.
+          stop() {
+            echo "No draft: $1."
+            exit 0
+          }
+          # The number of the issue comes from the event, never from the model.
+          case $GITHUB_EVENT_NAME in
+            issues) number=$ISSUE_NUMBER ;;
+            workflow_dispatch) number=$DISPATCH_NUMBER ;;
+            *) stop "the run is of the event $GITHUB_EVENT_NAME" ;;
+          esac
+          # The number goes into the endpoint and into the name of the artifact, so it must be a whole number.
+          if ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The number of the issue is not a positive whole number."
+            exit 1
+          fi
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'has("pull_request")')
+          if [ "$pull" != false ]; then
+            stop "item $number is a pull request"
+          fi
+          # The draft, from the output that gh-aw validated alone: one issue_draft item.
+          drafts=$(jq -c '[(.items // [])[] | select(.type == "issue_draft") | .text]' \
+            "$RUNNER_TEMP/agent-output/agent_output.json")
+          count=$(jq length <<< "$drafts")
+          if [ "$count" != 1 ]; then
+            stop "the agent's output holds $count issue_draft items, not one"
+          fi
+          mkdir -p "$RUNNER_TEMP/issue-draft"
+          {
+            printf 'issue: %s\nrun: %s\n---\n' "$number" "$GITHUB_RUN_ID"
+            jq -j '.[0] | if type == "string" then . else error("the draft is not text") end' <<< "$drafts"
+          } > "$RUNNER_TEMP/issue-draft/issue-draft.txt"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+        env:
+          DISPATCH_NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+      - name: Upload the draft
+        if: steps.text.outputs.number != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: issue-draft-${{ steps.text.outputs.number }}
+          path: ${{ runner.temp }}/issue-draft/issue-draft.txt
+          retention-days: ${{ vars.GH_AW_DEFAULT_ARTIFACT_RETENTION_DAYS || '0' }}
 
   pre_activation:
     name: pre_activation
@@ -2892,8 +2947,105 @@ jobs:
           GH_HOST="${GITHUB_SERVER_URL#https://}"
           GH_HOST="${GH_HOST#http://}"
           echo "GH_HOST=${GH_HOST}" >> "$GITHUB_ENV"
-      - name: The steps of verdict
-        run: echo "Task custom-jobs writes the steps of this job."
+      - name: Download the agent's output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: ${{ runner.temp }}/agent-output
+          pattern: "{agent,agent-output-fallback}"
+      - name: Decide whether the head is approved for the import
+        id: decide
+        run: |
+          set -euo pipefail
+          # no <why>: the head is not approved for the import: say why, write record=false and end 0.
+          no() {
+            echo "No import check run: $1."
+            echo "record=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$TASK" != review ]; then
+            no "the task is $TASK, not review"
+          fi
+          # The number and the head go into each endpoint and into the check run.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ && $HEAD =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::withdraw gave no pull request number and head commit."
+            exit 1
+          fi
+          # The verdict, from the output that gh-aw validated alone: one review_verdict item, whose verdict is pass.
+          verdicts=$(jq -c '[(.items // [])[] | select(.type == "review_verdict") | .verdict]' \
+            "$RUNNER_TEMP/agent-output/agent_output.json")
+          count=$(jq length <<< "$verdicts")
+          if [ "$count" != 1 ]; then
+            no "the agent's output holds $count review_verdict items, not one"
+          fi
+          verdict=$(jq -r '.[0]' <<< "$verdicts")
+          if [ "$verdict" != pass ]; then
+            no "the verdict is $verdict, not pass"
+          fi
+          # The pull request and its changed files, from the GitHub API and not from the model.
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.sha, .changed_files] | @tsv')
+          IFS=$'\t' read -r state sha changed <<< "$pull"
+          if [ "$state" != open ]; then
+            no "pull request $NUMBER is $state"
+          fi
+          if [ "$sha" != "$HEAD" ]; then
+            no "the head of pull request $NUMBER is $sha now, not the reviewed head $HEAD"
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files?per_page=100" \
+            --jq '.[] | [.filename, .previous_filename // empty] | @json')
+          listed=$(jq -s length <<< "$files")
+          if [ "$listed" != "$changed" ]; then
+            no "GitHub lists $listed of the $changed changed files"
+          fi
+          # Each changed file, and each file that a rename takes away, is a Markdown file: its name ends with .md.
+          markdown=$(jq -s 'all(.[][]; endswith(".md"))' <<< "$files")
+          if [ "$markdown" != true ]; then
+            no "a changed file is not a Markdown file"
+          fi
+          echo "Pull request $NUMBER at $HEAD is approved for the import."
+          echo "record=true" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+          NUMBER: ${{ needs.withdraw.outputs.number }}
+          TASK: ${{ needs.withdraw.outputs.task }}
+      - name: Whether post holds the key
+        id: key
+        run: |
+          set -euo pipefail
+          present=false
+          if [ "$KEY_SET" = true ]; then
+            present=true
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+        env:
+          KEY_SET: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY != '' }}
+      - name: Sign in as the OSS Verify App
+        id: app
+        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23liAWPMahJZYsw3un
+          permission-checks: write
+          private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
+          repositories: rocq-linux-process-semantics
+      - name: Record the import check run
+        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          jq -n --arg number "$NUMBER" --arg head "$HEAD" '{name: "repo-pairs/import-approved", head_sha: $head,
+              external_id: "\($number):\($head)", status: "completed", conclusion: "success"}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
+          echo "Recorded repo-pairs/import-approved for pull request $NUMBER on $HEAD."
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+          NUMBER: ${{ needs.withdraw.outputs.number }}
+      - name: Say that post holds no key
+        if: steps.key.outputs.present != 'true'
+        run: |
+          echo "The environment post holds no key of the OSS Verify App, so this job recorded no import check run." \
+            >> "$GITHUB_STEP_SUMMARY"
 
   withdraw:
     name: withdraw
@@ -2909,7 +3061,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       head: "${{ needs.pre_activation.outputs.head }}"
-      import_key: "${{ steps.key.outputs.import_key }}"
+      import_key: "${{ steps.key.outputs.present }}"
       number: "${{ needs.pre_activation.outputs.number }}"
       task: "${{ needs.pre_activation.outputs.task }}"
     steps:
@@ -2922,8 +3074,70 @@ jobs:
           GH_HOST="${GITHUB_SERVER_URL#https://}"
           GH_HOST="${GH_HOST#http://}"
           echo "GH_HOST=${GH_HOST}" >> "$GITHUB_ENV"
-      - name: The steps of withdraw
+      - name: Set the label waits-on-theorem
+        run: |
+          set -euo pipefail
+          # The number goes into each endpoint, so it must be a whole number.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The resolve step gave no item number."
+            exit 1
+          fi
+          labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels?per_page=100" --jq '.[].name')
+          jq -n '{labels: ["waits-on-theorem"]}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --input - --silent
+          # GitHub answers 404 for a label that the item does not carry.
+          if grep -Fqx waits-on-author <<< "$labels"; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-author" --silent
+          fi
+          echo "Item $NUMBER waits on Theorem."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.pre_activation.outputs.number }}
+      - name: Whether post holds the key
         id: key
         run: |
-          echo "Task custom-jobs writes the steps of this job."
-          echo "import_key=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          present=false
+          if [ "$KEY_SET" = true ]; then
+            present=true
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+        env:
+          KEY_SET: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY != '' }}
+      - name: Sign in as the OSS Verify App
+        id: app
+        if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23liAWPMahJZYsw3un
+          permission-checks: write
+          private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
+          repositories: rocq-linux-process-semantics
+      - name: Withdraw the earlier approvals of the head
+        if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
+        run: |
+          set -euo pipefail
+          if ! [[ $HEAD =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The resolve step gave no head commit."
+            exit 1
+          fi
+          checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
+          ids=$(gh api --paginate "$checks?check_name=repo-pairs/import-approved&filter=all&per_page=100" --jq '
+            .check_runs[] | select(.name == "repo-pairs/import-approved" and .app.id == 5447700
+              and .conclusion == "success") | .id')
+          for id in $ids; do
+            jq -n --arg run "$GITHUB_RUN_ID" --arg head "$HEAD" '{conclusion: "neutral", output: {
+                title: "A new review run of this head started",
+                summary: "Review run \($run) of \($head) started, so this approval no longer stands."}}' \
+              | GH_TOKEN=$APP_TOKEN gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" --input - --silent
+            echo "Set the check run $id to neutral."
+          done
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ needs.pre_activation.outputs.head }}
+      - name: Say that post holds no key
+        if: steps.key.outputs.present != 'true'
+        run: |
+          echo "The environment post holds no key of the OSS Verify App, so this job withdrew no approval." \
+            >> "$GITHUB_STEP_SUMMARY"

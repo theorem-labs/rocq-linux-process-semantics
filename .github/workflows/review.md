@@ -269,6 +269,9 @@ jobs:
       kind: ${{ steps.resolve.outputs.kind }}
       number: ${{ steps.resolve.outputs.number }}
       head: ${{ steps.resolve.outputs.head }}
+  # Each run for an outside item starts with this job, which needs no job that runs after activation and so has no
+  # detection condition; the agent needs it (dispatch://OSSV-1268/spec, R2). Its steps take event values and the
+  # outputs of the jobs that it needs through env alone.
   withdraw:
     needs: [pre_activation, activation]
     runs-on: ubuntu-latest
@@ -281,13 +284,84 @@ jobs:
       number: ${{ needs.pre_activation.outputs.number }}
       head: ${{ needs.pre_activation.outputs.head }}
       task: ${{ needs.pre_activation.outputs.task }}
-      import_key: ${{ steps.key.outputs.import_key }}
+      import_key: ${{ steps.key.outputs.present }}
     steps:
-      - name: The steps of withdraw
-        id: key
+      # On every task, with the workflow's own token and no key: the item waits on Theorem until a run whose safe
+      # outputs gh-aw accepts sets the final label, so a flagged run or a run that does not end leaves it there.
+      - name: Set the label waits-on-theorem
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.pre_activation.outputs.number }}
         run: |
-          echo "Task custom-jobs writes the steps of this job."
-          echo "import_key=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # The number goes into each endpoint, so it must be a whole number.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The resolve step gave no item number."
+            exit 1
+          fi
+          labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels?per_page=100" --jq '.[].name')
+          jq -n '{labels: ["waits-on-theorem"]}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --input - --silent
+          # GitHub answers 404 for a label that the item does not carry.
+          if grep -Fqx waits-on-author <<< "$labels"; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-author" --silent
+          fi
+          echo "Item $NUMBER waits on Theorem."
+      # Whether the environment post holds the key of the OSS Verify App: true or false, never the key.
+      - name: Whether post holds the key
+        id: key
+        env:
+          KEY_SET: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          present=false
+          if [ "$KEY_SET" = true ]; then
+            present=true
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+      - name: Sign in as the OSS Verify App
+        id: app
+        if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
+        uses: actions/create-github-app-token@v3.3.0
+        with:
+          client-id: Iv23liAWPMahJZYsw3un
+          private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
+          repositories: rocq-linux-process-semantics
+          permission-checks: write
+      # Each earlier approval of the head, a check run repo-pairs/import-approved of the App (OSS_VERIFY_APP_ID 5447700
+      # of the base's review.yml) with the conclusion success, goes to neutral, so that no approval of the head stands
+      # while this run reviews it. A check run of another App stays as it is. A read or a write that fails fails the
+      # job, and the agent does not start.
+      - name: Withdraw the earlier approvals of the head
+        if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD: ${{ needs.pre_activation.outputs.head }}
+        run: |
+          set -euo pipefail
+          if ! [[ $HEAD =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The resolve step gave no head commit."
+            exit 1
+          fi
+          checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
+          ids=$(gh api --paginate "$checks?check_name=repo-pairs/import-approved&filter=all&per_page=100" --jq '
+            .check_runs[] | select(.name == "repo-pairs/import-approved" and .app.id == 5447700
+              and .conclusion == "success") | .id')
+          for id in $ids; do
+            jq -n --arg run "$GITHUB_RUN_ID" --arg head "$HEAD" '{conclusion: "neutral", output: {
+                title: "A new review run of this head started",
+                summary: "Review run \($run) of \($head) started, so this approval no longer stands."}}' \
+              | GH_TOKEN=$APP_TOKEN gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" --input - --silent
+            echo "Set the check run $id to neutral."
+          done
+      - name: Say that post holds no key
+        if: steps.key.outputs.present != 'true'
+        run: |
+          echo "The environment post holds no key of the OSS Verify App, so this job withdrew no approval." \
+            >> "$GITHUB_STEP_SUMMARY"
+  # The import check run of R2: only on a review run that detection accepted, only from the agent's output as gh-aw
+  # validated it, and only with the pull request number and the head that the resolve step read from the API.
   verdict:
     needs: [agent, detection, withdraw]
     runs-on: ubuntu-latest
@@ -296,8 +370,110 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - name: The steps of verdict
-        run: echo "Task custom-jobs writes the steps of this job."
+      # gh-aw's steps "Upload agent artifacts" and "Upload agent output fallback artifact" upload the output that gh-aw
+      # validated, agent_output.json, with the agent's raw tool calls, safeoutputs.jsonl. No step reads the raw calls.
+      - name: Download the agent's output
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: "{agent,agent-output-fallback}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/agent-output
+      - name: Decide whether the head is approved for the import
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.withdraw.outputs.number }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+          TASK: ${{ needs.withdraw.outputs.task }}
+        run: |
+          set -euo pipefail
+          # no <why>: the head is not approved for the import: say why, write record=false and end 0.
+          no() {
+            echo "No import check run: $1."
+            echo "record=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$TASK" != review ]; then
+            no "the task is $TASK, not review"
+          fi
+          # The number and the head go into each endpoint and into the check run.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ && $HEAD =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::withdraw gave no pull request number and head commit."
+            exit 1
+          fi
+          # The verdict, from the output that gh-aw validated alone: one review_verdict item, whose verdict is pass.
+          verdicts=$(jq -c '[(.items // [])[] | select(.type == "review_verdict") | .verdict]' \
+            "$RUNNER_TEMP/agent-output/agent_output.json")
+          count=$(jq length <<< "$verdicts")
+          if [ "$count" != 1 ]; then
+            no "the agent's output holds $count review_verdict items, not one"
+          fi
+          verdict=$(jq -r '.[0]' <<< "$verdicts")
+          if [ "$verdict" != pass ]; then
+            no "the verdict is $verdict, not pass"
+          fi
+          # The pull request and its changed files, from the GitHub API and not from the model.
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.sha, .changed_files] | @tsv')
+          IFS=$'\t' read -r state sha changed <<< "$pull"
+          if [ "$state" != open ]; then
+            no "pull request $NUMBER is $state"
+          fi
+          if [ "$sha" != "$HEAD" ]; then
+            no "the head of pull request $NUMBER is $sha now, not the reviewed head $HEAD"
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files?per_page=100" \
+            --jq '.[] | [.filename, .previous_filename // empty] | @json')
+          listed=$(jq -s length <<< "$files")
+          if [ "$listed" != "$changed" ]; then
+            no "GitHub lists $listed of the $changed changed files"
+          fi
+          # Each changed file, and each file that a rename takes away, is a Markdown file: its name ends with .md.
+          markdown=$(jq -s 'all(.[][]; endswith(".md"))' <<< "$files")
+          if [ "$markdown" != true ]; then
+            no "a changed file is not a Markdown file"
+          fi
+          echo "Pull request $NUMBER at $HEAD is approved for the import."
+          echo "record=true" >> "$GITHUB_OUTPUT"
+      # Whether the environment post holds the key of the OSS Verify App: true or false, never the key.
+      - name: Whether post holds the key
+        id: key
+        env:
+          KEY_SET: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          present=false
+          if [ "$KEY_SET" = true ]; then
+            present=true
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+      - name: Sign in as the OSS Verify App
+        id: app
+        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        uses: actions/create-github-app-token@v3.3.0
+        with:
+          client-id: Iv23liAWPMahJZYsw3un
+          private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
+          repositories: rocq-linux-process-semantics
+          permission-checks: write
+      - name: Record the import check run
+        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ needs.withdraw.outputs.number }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+        run: |
+          set -euo pipefail
+          jq -n --arg number "$NUMBER" --arg head "$HEAD" '{name: "repo-pairs/import-approved", head_sha: $head,
+              external_id: "\($number):\($head)", status: "completed", conclusion: "success"}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
+          echo "Recorded repo-pairs/import-approved for pull request $NUMBER on $HEAD."
+      - name: Say that post holds no key
+        if: steps.key.outputs.present != 'true'
+        run: |
+          echo "The environment post holds no key of the OSS Verify App, so this job recorded no import check run." \
+            >> "$GITHUB_STEP_SUMMARY"
+  # The draft of the first reply to a new issue, as an artifact that the OSSV controller reads: only on a run that
+  # detection accepted, and only from the agent's output as gh-aw validated it.
   draft:
     needs: [agent, detection]
     runs-on: ubuntu-latest
@@ -305,8 +481,61 @@ jobs:
     permissions:
       issues: read
     steps:
-      - name: The steps of draft
-        run: echo "Task custom-jobs writes the steps of this job."
+      # The same download as verdict's. No step reads the agent's raw tool calls, safeoutputs.jsonl.
+      - name: Download the agent's output
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: "{agent,agent-output-fallback}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/agent-output
+      - name: Write the draft
+        id: text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          DISPATCH_NUMBER: ${{ inputs.number }}
+        run: |
+          set -euo pipefail
+          # stop <why>: no draft: say why and end 0, with no output number.
+          stop() {
+            echo "No draft: $1."
+            exit 0
+          }
+          # The number of the issue comes from the event, never from the model.
+          case $GITHUB_EVENT_NAME in
+            issues) number=$ISSUE_NUMBER ;;
+            workflow_dispatch) number=$DISPATCH_NUMBER ;;
+            *) stop "the run is of the event $GITHUB_EVENT_NAME" ;;
+          esac
+          # The number goes into the endpoint and into the name of the artifact, so it must be a whole number.
+          if ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The number of the issue is not a positive whole number."
+            exit 1
+          fi
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq 'has("pull_request")')
+          if [ "$pull" != false ]; then
+            stop "item $number is a pull request"
+          fi
+          # The draft, from the output that gh-aw validated alone: one issue_draft item.
+          drafts=$(jq -c '[(.items // [])[] | select(.type == "issue_draft") | .text]' \
+            "$RUNNER_TEMP/agent-output/agent_output.json")
+          count=$(jq length <<< "$drafts")
+          if [ "$count" != 1 ]; then
+            stop "the agent's output holds $count issue_draft items, not one"
+          fi
+          mkdir -p "$RUNNER_TEMP/issue-draft"
+          {
+            printf 'issue: %s\nrun: %s\n---\n' "$number" "$GITHUB_RUN_ID"
+            jq -j '.[0] | if type == "string" then . else error("the draft is not text") end' <<< "$drafts"
+          } > "$RUNNER_TEMP/issue-draft/issue-draft.txt"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Upload the draft
+        if: steps.text.outputs.number != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue-draft-${{ steps.text.outputs.number }}
+          path: ${{ runner.temp }}/issue-draft/issue-draft.txt
+          if-no-files-found: error
 ---
 
 # Review
