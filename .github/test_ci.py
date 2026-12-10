@@ -62,6 +62,29 @@ Caching and scheduling rows (C0 to C4):
   `.github/cache-prune.sh`, pass the exact lane-and-kind prefixes (without the digest or
   tree) for keys ending in the tested tree.
 
+Job runner (H0), for the rows of issue-reply.yml and of review.lock.yml: `run_jobs` runs the jobs of a workflow that a
+case names, each after the jobs it needs, with the results and outputs that the case gives for the jobs it does not run.
+It evaluates each job's `if:` against the case's context with the results and outputs of the jobs it needs, and then
+each step's `if:` with the outputs of the steps before it; an `if:` that names no status function also needs each of
+those jobs, or each step before it, to have succeeded, as GitHub's implied success() does. It runs each `run:` step
+under `bash --noprofile --norc -eo pipefail`, with its env filled in by the evaluator, GitHub's variables, files of its
+own for GITHUB_OUTPUT and GITHUB_STEP_SUMMARY, and a stand-in `gh` first on PATH. The stand-in answers each endpoint
+from the case, fails each call that the case marks to fail, and records each call's method, endpoint, fields, --input
+body and GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
+actions/upload-artifact and gh-aw's download of the agent's output; any other `uses:` step in a job that runs fails
+the row.
+
+issue-reply.yml (I1 to I5), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
+- I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), a double and a single quote and two
+  lines posts as one comment, byte for byte and with the workflow's token; then one DELETE takes the label off, and no
+  other call writes.
+- I2: a reply that starts with @ and ends with a newline posts byte for byte, the newline included.
+- I3: on an issue without waits-on-theorem, one comment posts, no DELETE follows, and the step exits 0.
+- I4: the number `7; id`, `0` or an empty string fails the step before any call.
+- I5: the file starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is `reply #7`
+  for number 7; its permissions are issues: write at the top and no job sets its own; it names no `secrets.`, no
+  anthropic and no claude; and its one token is github.token.
+
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
     python3 .github/test_ci.py        from any directory; prints each case.
@@ -69,6 +92,7 @@ ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 No network is used. Needs python3, bash, git, jq and yq (mikefarah's, as GitHub's runners have).
 """
 import fnmatch
+import hashlib
 import itertools
 import json
 import os
@@ -113,6 +137,32 @@ DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
 # may not name schedule once they exist.
 SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
 REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
+# I1 to I5: the workflow that posts an approved reply, and the token that its rows give as github.token.
+ISSUE_REPLY = "issue-reply.yml"
+ISSUE_REPLY_TOKEN = "workflow-token-stub"
+# H0: the actions that the job runner stands in for, by the part of a step's `uses:` before its `@`. A job that runs a
+# step of any other action fails its row, so that a new step cannot pass unseen.
+APP_TOKEN_ACTION = "actions/create-github-app-token"
+UPLOAD_ACTION = "actions/upload-artifact"
+DOWNLOAD_ACTION = "actions/download-artifact"
+# gh-aw's download of the agent's output, the one download that the runner stands in for, and the two files that it puts
+# in place: the agent's raw tool calls and the output that gh-aw validated.
+AGENT_OUTPUT_PATTERN = "{agent,agent-output-fallback}"
+AGENT_OUTPUT_FILES = ("safeoutputs.jsonl", "agent_output.json")
+# The answer of an endpoint whose call of the stand-in gh fails.
+GH_FAIL = object()
+# The variables that GitHub sets for each step, and the context that each one comes from.
+RUNNER_VARIABLES = (
+    ("GITHUB_REPOSITORY", "github.repository"),
+    ("GITHUB_EVENT_NAME", "github.event_name"),
+    ("GITHUB_REF", "github.ref"),
+    ("GITHUB_REF_NAME", "github.ref_name"),
+    ("GITHUB_SHA", "github.sha"),
+    ("GITHUB_RUN_ID", "github.run_id"),
+    ("GITHUB_ACTOR", "github.actor"),
+)
+# A job's or a step's `if:` that names none of these functions is GitHub's success() && (if).
+STATUS_FUNCTION_RE = re.compile(r"\b(?:success|failure|cancelled|always)\s*\(")
 # Commands or actions that identify a job compiling Rocq (R1's class).
 COMPILE_RUN_RE = re.compile(
     r"\b(?:dune\s+build|dune\s+rules|opam\s+pin\s+add|rocq\s+c(?:ompile)?)\b"
@@ -256,6 +306,71 @@ fi
 echo "stub gh: unexpected endpoint: $endpoint" >&2
 exit 9
 """
+# H0, the stand-in `gh` of the job runner, for `gh api` alone. It records each call in $STAND_IN_GH_CALLS, one JSON
+# object a line: the method (null when the call names none), the endpoint, the fields (-f and -F, each as
+# [flag, "name=value"]), the --input body (null without --input) and GH_TOKEN (null when it is not set). Then it answers
+# from $STAND_IN_GH_API: the file <sha256 of the endpoint>.fail makes the call fail, and <sha256>.json is its answer,
+# printed as gh prints it (with --jq, the filter's output). A call that writes and has no answer of its own gets {}; a
+# read with no answer fails, so that a case names each endpoint that is read.
+STAND_IN_GH = r"""#!/usr/bin/env bash
+set -euo pipefail
+[ "${1:-}" = api ] || { echo "stand-in gh: unsupported subcommand: $*" >&2; exit 9; }
+shift
+method= endpoint= filter= has_input= input= silent=
+fields=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -X|--method) method=$2; shift 2 ;;
+    -f|--raw-field|-F|--field) fields+=("$1" "$2"); shift 2 ;;
+    --input) has_input=1; input=$2; shift 2 ;;
+    -q|--jq) filter=$2; shift 2 ;;
+    -H|--header) shift 2 ;;
+    --paginate) shift ;;
+    --silent) silent=1; shift ;;
+    -*) echo "stand-in gh: unsupported flag: $1" >&2; exit 9 ;;
+    *)
+      [ -z "$endpoint" ] || { echo "stand-in gh: a second endpoint: $1" >&2; exit 9; }
+      endpoint=$1; shift ;;
+  esac
+done
+[ -n "$endpoint" ] || { echo "stand-in gh: no endpoint" >&2; exit 9; }
+body=$(mktemp)
+if [ -n "$has_input" ]; then
+  if [ "$input" = - ]; then cat > "$body"; else cat -- "$input" > "$body"; fi
+fi
+fields_json='[]'
+for ((i = 0; i < ${#fields[@]}; i += 2)); do
+  fields_json=$(jq -c --arg flag "${fields[i]}" --arg field "${fields[i + 1]}" '. + [[$flag, $field]]' \
+    <<< "$fields_json")
+done
+jq -cn --arg method "$method" --arg endpoint "$endpoint" --argjson fields "$fields_json" \
+  --arg has_input "$has_input" --rawfile input "$body" --arg has_token "${GH_TOKEN+1}" --arg token "${GH_TOKEN-}" \
+  '{method: (if $method == "" then null else $method end), endpoint: $endpoint, fields: $fields,
+    input: (if $has_input == "" then null else $input end), token: (if $has_token == "" then null else $token end)}' \
+  >> "$STAND_IN_GH_CALLS"
+key=$(printf '%s' "$endpoint" | sha256sum)
+key=${key%% *}
+if [ -e "$STAND_IN_GH_API/$key.fail" ]; then
+  echo "stand-in gh: the call of $endpoint fails, as the case asks" >&2
+  exit 1
+fi
+answer=$STAND_IN_GH_API/$key.json
+if [ ! -e "$answer" ]; then
+  reads=1
+  if [ "$endpoint" != graphql ]; then
+    if [ -n "$method" ]; then
+      [ "${method^^}" = GET ] || reads=
+    elif [ ${#fields[@]} -gt 0 ] || [ -n "$has_input" ]; then
+      reads=
+    fi
+  fi
+  [ -z "$reads" ] || { echo "stand-in gh: the case gives no answer for $endpoint" >&2; exit 9; }
+  answer=$(mktemp)
+  printf '{}' > "$answer"
+fi
+[ -z "$silent" ] || exit 0
+if [ -n "$filter" ]; then jq -r "$filter" "$answer"; else cat "$answer"; fi
+"""
 
 
 def load_yaml(path):
@@ -304,12 +419,22 @@ def truthy(v):
     return v not in (None, False, "", 0)
 
 
+def as_text(value):
+    """VALUE as GitHub casts it to a string: null is empty, and a boolean is true or false."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def evaluate(expression, ctx):
     """A GitHub Actions expression, with or without ${{ }}, as GitHub evaluates it for what these tests need: string,
     whole number, boolean and null literals, contexts looked up whole in ctx (a missing one is null), == and !=
     (strings compared without case), !, && and || (which give an operand, not a boolean), parentheses, and the
-    functions endsWith, format, cancelled, failure and always. ctx["cancelled"] is cancelled()'s answer and
-    ctx["failure"] is failure()'s (each False when absent)."""
+    functions endsWith, contains, format, success, cancelled, failure and always. contains is GitHub's: without case, a
+    string in a string, or an item of a list. ctx["success"] is success()'s answer (True when absent), ctx["cancelled"]
+    is cancelled()'s and ctx["failure"] is failure()'s (each False when absent)."""
     text = expression.strip()
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2]
@@ -360,9 +485,16 @@ def evaluate(expression, ctx):
             take(")")
             if t == "endsWith":
                 return str(args[0] or "").lower().endswith(str(args[1]).lower())
+            if t == "contains":
+                search, item = args
+                if isinstance(search, list):
+                    return any(eq(x, item) for x in search)
+                return as_text(item).lower() in as_text(search).lower()
             if t == "format":
                 return re.sub(r"\{(\d+)\}", lambda m: "" if args[1 + int(m.group(1))] is None
                               else str(args[1 + int(m.group(1))]), args[0])
+            if t == "success":
+                return bool(ctx.get("success", True))
             if t in ("cancelled", "failure"):
                 return bool(ctx.get(t, False))
             if t == "always":
@@ -400,8 +532,9 @@ def evaluate(expression, ctx):
 
 
 def interpolate(text, ctx):
-    """A string with ${{ }} expressions in it, as GitHub fills it in (a concurrency group, say): a null is empty."""
-    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: "" if (v := evaluate(m.group(1), ctx)) is None else str(v), text)
+    """A string with ${{ }} expressions in it, as GitHub fills it in (a concurrency group, say): a null is empty, and a
+    boolean is true or false."""
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: as_text(evaluate(m.group(1), ctx)), text)
 
 
 def eval_if(expr, ctx):
@@ -629,6 +762,219 @@ def run_step_for_outputs(step, ctx, repo_dir, event_name, digest=DIGEST_A):
         return outputs(out_path)
     finally:
         shutil.rmtree(stub_dir)
+
+
+def gh_calls(path):
+    """The calls that the stand-in gh recorded in PATH, in order."""
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def call_method(call):
+    """The method that gh sends CALL with: the one it names, else POST when it has fields or an --input, else GET."""
+    if call["method"]:
+        return call["method"].upper()
+    return "POST" if call["fields"] or call["input"] is not None else "GET"
+
+
+def writes(calls):
+    """The calls of CALLS that write: each whose method is not GET. A GraphQL query (gh api graphql) reads, though gh
+    sends it as a POST."""
+    return [c for c in calls if c["endpoint"] != "graphql" and call_method(c) != "GET"]
+
+
+def needs_of(job):
+    """The jobs that JOB needs, as a list."""
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def condition_holds(cond, ctx):
+    """A job's or a step's `if:` COND as GitHub reads it: one that names no status function is success() && (COND)."""
+    named = isinstance(cond, str) and STATUS_FUNCTION_RE.search(cond)
+    return bool(named or ctx.get("success", True)) and eval_if(cond, ctx)
+
+
+def job_order(wf, jobs, given):
+    """The jobs JOBS of WF that GIVEN does not hold, each after the jobs it needs and otherwise in the file's order. A
+    job of GIVEN counts as done."""
+    unknown = sorted(set(jobs) - set(wf.get("jobs") or {}))
+    assert not unknown, f"the workflow has no jobs {unknown}"
+    pending = [j for j in wf["jobs"] if j in jobs and j not in given]
+    done, order = set(given), []
+    while pending:
+        ready = next((j for j in pending if set(needs_of(wf["jobs"][j])) <= done), None)
+        assert ready is not None, f"the jobs {pending} need a job that the case neither runs nor gives"
+        order.append(ready)
+        done.add(ready)
+        pending.remove(ready)
+    return order
+
+
+def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None):
+    """H0, the job runner: run the jobs JOBS of the workflow WF (when None, each of its jobs that GIVEN does not hold),
+    each after the jobs it needs, as GitHub runs them on the event that CTX describes. CTX holds the contexts that
+    evaluate looks up (github.*, inputs.*, secrets.*).
+
+    GIVEN maps each job that the case stands in for, one the runner does not run (gh-aw's agent, say), to its
+    {"result": ..., "outputs": {...}}. A job runs when its `if:` holds against CTX with needs.<job>.result and
+    needs.<job>.outputs.* of each job it needs, success() true when each of those succeeded and failure() true when one
+    failed; else it is skipped. In a job that runs, a step runs when its `if:` holds against the same context with env.*
+    of the workflow and the job, steps.<id>.outputs.* and steps.<id>.outcome of the steps before it, and success() true
+    while no step before it failed. A `run:` step runs in the job's own working directory under
+    `bash --noprofile --norc -eo pipefail`, with GitHub's variables that CTX gives (RUNNER_VARIABLES), the env of the
+    workflow, the job and the step filled in by the evaluator, files of its own for GITHUB_OUTPUT and
+    GITHUB_STEP_SUMMARY, and the stand-in gh first on PATH. The job's `outputs:`, filled in, feed the jobs after it.
+
+    API maps each endpoint to the stand-in gh's answer, which it gets as JSON, or to GH_FAIL, which makes the call fail.
+    AGENT_OUTPUT maps each name of AGENT_OUTPUT_FILES to the text that gh-aw's download of the agent's output puts in
+    place.
+
+    Returns {"jobs": {id: {"result", "outputs", "steps", "calls"}}, "calls", "app_tokens", "artifacts"}: each job of
+    GIVEN and of JOBS, with the steps and gh calls of each job that ran; every gh call, in order; the `with:` of each
+    app token step; and each artifact uploaded, as {"name", "files"}, with each file's bytes."""
+    given = given or {}
+    order = job_order(wf, list(wf.get("jobs") or {}) if jobs is None else jobs, given)
+    tmp = tempfile.mkdtemp(prefix="test-ci-jobs-")
+    try:
+        bindir = os.path.join(tmp, "bin")
+        api_dir = os.path.join(tmp, "api")
+        os.makedirs(bindir)
+        os.makedirs(api_dir)
+        gh_path = os.path.join(bindir, "gh")
+        with open(gh_path, "w", encoding="utf-8") as f:
+            f.write(STAND_IN_GH)
+        os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR)
+        for endpoint, answer in (api or {}).items():
+            key = os.path.join(api_dir, hashlib.sha256(endpoint.encode()).hexdigest())
+            if answer is GH_FAIL:
+                open(key + ".fail", "w").close()
+            else:
+                with open(key + ".json", "w", encoding="utf-8") as f:
+                    json.dump(answer, f)
+        run = {"jobs": {j: {"result": g["result"], "outputs": dict(g.get("outputs") or {})} for j, g in given.items()},
+               "calls": [], "app_tokens": [], "artifacts": []}
+        for jid in order:
+            job = wf["jobs"][jid]
+            jctx = dict(ctx)
+            results = []
+            for need in needs_of(job):
+                done = run["jobs"][need]
+                results.append(done["result"])
+                jctx[f"needs.{need}.result"] = done["result"]
+                jctx.update({f"needs.{need}.outputs.{k}": v for k, v in done["outputs"].items()})
+            jctx.update(success=all(r == "success" for r in results), failure="failure" in results, cancelled=False)
+            if condition_holds(job.get("if"), jctx):
+                ran = _run_job(wf, job, jid, jctx, os.path.join(tmp, "jobs", jid), bindir, api_dir, agent_output, run)
+                run["calls"] += ran["calls"]
+            else:
+                ran = {"result": "skipped", "outputs": {}, "steps": [], "calls": []}
+            run["jobs"][jid] = ran
+        return run
+    finally:
+        shutil.rmtree(tmp)
+
+
+def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, agent_output, run):
+    """Run the steps of JOB, the job JID of WF, in JOBDIR for run_jobs; return its result, outputs, steps and gh
+    calls."""
+    for st in job.get("steps") or []:
+        uses = str(st.get("uses") or "")
+        action = uses.split("@", 1)[0]
+        known = action in (APP_TOKEN_ACTION, UPLOAD_ACTION) or (
+            action == DOWNLOAD_ACTION and (st.get("with") or {}).get("pattern") == AGENT_OUTPUT_PATTERN)
+        assert not uses or known, f"job {jid}: the runner has no stand-in for the step {st.get('name') or uses!r}"
+    workdir, home, temp = (os.path.join(jobdir, d) for d in ("work", "home", "temp"))
+    for d in (workdir, home, temp):
+        os.makedirs(d)
+    calls_path = os.path.join(jobdir, "gh-calls.jsonl")
+    open(calls_path, "w").close()
+    ctx = dict(ctx)
+    env = {
+        "PATH": bindir + ":" + os.environ.get("PATH", ""),
+        "HOME": home,
+        "TMPDIR": temp,
+        "RUNNER_TEMP": temp,
+        "RUNNER_OS": "Linux",
+        "GITHUB_WORKSPACE": workdir,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "STAND_IN_GH_API": api_dir,
+        "STAND_IN_GH_CALLS": calls_path,
+    }
+    env.update({var: as_text(ctx[key]) for var, key in RUNNER_VARIABLES if key in ctx})
+    for scope in (wf.get("env"), job.get("env")):
+        for k, v in (scope or {}).items():
+            env[str(k)] = ctx[f"env.{k}"] = as_text(eval_value(v, ctx))
+    steps, failed = [], False
+    for n, st in enumerate(job.get("steps") or []):
+        ctx.update(success=not failed, failure=failed)
+        step = {"id": st.get("id"), "name": st.get("name") or st.get("uses") or "run", "outcome": "skipped",
+                "exit": None, "stdout": "", "stderr": "", "summary": "", "outputs": {}}
+        steps.append(step)
+        if condition_holds(st.get("if"), ctx):
+            if "run" in st:
+                out_path, summary_path = (os.path.join(temp, f"{name}-{n}") for name in ("output", "summary"))
+                for path in (out_path, summary_path):
+                    open(path, "w").close()
+                step_env = dict(env, GITHUB_OUTPUT=out_path, GITHUB_STEP_SUMMARY=summary_path)
+                step_env.update({str(k): as_text(eval_value(v, ctx)) for k, v in (st.get("env") or {}).items()})
+                r = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", interpolate(st["run"], ctx)],
+                    cwd=workdir, env=step_env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                )
+                with open(summary_path, encoding="utf-8") as f:
+                    step.update(exit=r.returncode, stdout=r.stdout, stderr=r.stderr, summary=f.read(),
+                                outputs=outputs(out_path))
+                ok = r.returncode == 0
+            else:
+                ok = _stand_in_action(st, ctx, workdir, agent_output, run, step)
+            step["outcome"] = "success" if ok else "failure"
+            failed = failed or not (ok or truthy(eval_value(st.get("continue-on-error"), ctx)))
+        if step["id"]:
+            ctx[f"steps.{step['id']}.outcome"] = step["outcome"]
+            ctx.update({f"steps.{step['id']}.outputs.{k}": v for k, v in step["outputs"].items()})
+    job_outputs = {str(k): interpolate(str(v), ctx) for k, v in (job.get("outputs") or {}).items()}
+    return {"result": "failure" if failed else "success", "outputs": job_outputs, "steps": steps,
+            "calls": gh_calls(calls_path)}
+
+
+def _stand_in_action(st, ctx, workdir, agent_output, run, step):
+    """Run the stand-in of the `uses:` step ST in WORKDIR for _run_job; return whether it succeeded."""
+    action = str(st["uses"]).split("@", 1)[0]
+    given = {str(k): eval_value(v, ctx) for k, v in (st.get("with") or {}).items()}
+    if action == APP_TOKEN_ACTION:
+        run["app_tokens"].append(given)
+        step["outputs"] = {"token": "app-token-stub"}
+        return True
+    if action == UPLOAD_ACTION:
+        files = {}
+        for line in as_text(given.get("path")).splitlines():
+            if not line.strip():
+                continue
+            path = os.path.join(workdir, line.strip())
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    files[os.path.basename(path)] = f.read()
+                continue
+            for root, _dirs, names in os.walk(path):
+                for name in names:
+                    with open(os.path.join(root, name), "rb") as f:
+                        files[os.path.relpath(os.path.join(root, name), path)] = f.read()
+        if files:
+            run["artifacts"].append({"name": as_text(given.get("name")), "files": files})
+        return bool(files) or as_text(given.get("if-no-files-found")) != "error"
+    # gh-aw's download of the agent's output: the case's two files.
+    if agent_output is None:
+        step["stderr"] = "the case gives no agent output to download"
+        return False
+    dest = os.path.join(workdir, as_text(given.get("path")))
+    os.makedirs(dest, exist_ok=True)
+    for name in AGENT_OUTPUT_FILES:
+        with open(os.path.join(dest, name), "w", encoding="utf-8") as f:
+            f.write(agent_output[name])
+    return True
+
 
 def _step_compiles_rocq(step, action):
     """True if STEP compiles Rocq directly or invokes an action that does."""
@@ -1625,21 +1971,157 @@ def check_t3(report, workflows):
                 cond = "true" if cond else "false"
             cond = str(cond or "")
             permissions = job.get("permissions", top)
-            secret = "secrets" in json.dumps(job)
+            # Whether the job names the `secrets` context. CodeQL takes a variable named after a secret for the secret
+            # itself and flags the report line that prints it (py/clear-text-logging-sensitive-data), hence this name.
+            reads_store = "secrets" in json.dumps(job)
             if not cond or can_be_true(cond, fork):
                 ran[fname].add(jid)
                 read_only = isinstance(permissions, dict) and all(v in ("read", "none") for v in permissions.values())
-                report(read_only and not secret,
+                report(read_only and not reads_store,
                        f"T3     {fname}:{jid} can run on a fork's pull request: permissions {permissions!r} (wanted"
-                       f" read or none), reads a secret: {secret}")
+                       f" read or none), reads a secret: {reads_store}")
             elif can_be_true(cond, own):
                 id_token = "id-token" in json.dumps(permissions)
-                report(not secret and not id_token,
+                report(not reads_store and not id_token,
                        f"T3     {fname}:{jid} runs on a pull request of a branch of this repository alone: permissions"
-                       f" {permissions!r}, reads a secret: {secret}, id-token: {id_token}")
+                       f" {permissions!r}, reads a secret: {reads_store}, id-token: {id_token}")
     ci_ran = sorted(ran.get("ci.yml", ()))
     report("build" in ci_ran and "prune" not in ci_ran,
            f"T3     ci.yml on a fork's pull request runs build and not prune (runs {ci_ran})")
+
+
+# I1: a reply with a backtick, $(id), a double and a single quote, and two lines. Written into the step's script in the
+# place of $REPLY, the shell runs $(id), and the comment differs from the reply (the control of k2 (i)).
+I1_REPLY = "Thanks for the \"quick\" report: the fix is on `main`, and $(id) stays text.\nIt's in #12."
+# I2: a reply that starts with @ and ends with a newline.
+I2_REPLY = "@octocat Thanks, this is fixed on main.\n"
+
+
+def run_issue_reply(wf, number, reply, labels):
+    """Run issue-reply.yml, WF, on workflow_dispatch with the inputs NUMBER and REPLY, for an issue that carries
+    LABELS."""
+    ctx = {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main", "github.ref_name": "main",
+           "github.repository": REPO, "github.token": ISSUE_REPLY_TOKEN, "inputs.number": number,
+           "inputs.reply": reply}
+    # F9, the labels of an issue: the shape of
+    # `gh api repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels` on 2026-12-10, trimmed to `name`, the
+    # one field that the step reads. waits-on-theorem is not a label of the repository yet, so its entry is that shape
+    # with that name.
+    api = {f"repos/{REPO}/issues/{number}/labels": [{"name": name} for name in labels]}
+    return run_jobs(wf, ctx, api=api)
+
+
+def reply_outcome(run):
+    """What the I rows read of RUN: each job's result, the exit code of each step that ran, each call that writes as
+    (method, endpoint) with the `body` of its --input and its GH_TOKEN, and the stderr of each step that failed."""
+    written = writes(run["calls"])
+    bodies = []
+    for c in written:
+        try:
+            bodies.append(json.loads(c["input"])["body"])
+        except (TypeError, ValueError, KeyError):
+            bodies.append(None)
+    steps = [s for job in run["jobs"].values() for s in job.get("steps", [])]
+    return {
+        "jobs": {j: r["result"] for j, r in run["jobs"].items()},
+        "exits": [s["exit"] for s in steps if s["outcome"] != "skipped"],
+        "writes": [(call_method(c), c["endpoint"]) for c in written],
+        "bodies": bodies,
+        "tokens": [c["token"] for c in written],
+        "failed": [s["stderr"].strip() for s in steps if s["outcome"] == "failure"],
+    }
+
+
+def check_i1(report, wf):
+    """I1, k2 (i): on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), quotes and two lines
+    posts as one comment, byte for byte and with the workflow's token; then one DELETE takes the label off, and no
+    other call writes."""
+    if wf is None:
+        report(False, f"I1     {ISSUE_REPLY} does not exist")
+        return
+    got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"]))
+    want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", f"repos/{REPO}/issues/7/labels/waits-on-theorem")]
+    body = got["bodies"][0] if got["bodies"] else None
+    report(
+        got["writes"] == want and body == I1_REPLY and set(got["tokens"]) == {ISSUE_REPLY_TOKEN}
+        and set(got["jobs"].values()) == {"success"},
+        f"I1     issue 7 with waits-on-theorem: writes {got['writes']} (wanted {want}), comment"
+        f" {'the reply byte for byte' if body == I1_REPLY else repr(body)} (reply {I1_REPLY!r}), GH_TOKEN"
+        f" {got['tokens']} (wanted {ISSUE_REPLY_TOKEN!r}), jobs {got['jobs']}"
+        + (f", failed steps: {got['failed']}" if got["failed"] else ""),
+    )
+
+
+def check_i2(report, wf):
+    """I2: a reply that starts with @ and ends with a newline posts byte for byte, the newline included."""
+    if wf is None:
+        report(False, f"I2     {ISSUE_REPLY} does not exist")
+        return
+    got = reply_outcome(run_issue_reply(wf, "7", I2_REPLY, ["waits-on-theorem"]))
+    comments = [b for w, b in zip(got["writes"], got["bodies"]) if w == ("POST", f"repos/{REPO}/issues/7/comments")]
+    report(
+        comments == [I2_REPLY] and set(got["jobs"].values()) == {"success"},
+        f"I2     a reply that starts with @ and ends with a newline: comments {comments!r} (wanted [{I2_REPLY!r}]),"
+        f" jobs {got['jobs']}" + (f", failed steps: {got['failed']}" if got["failed"] else ""),
+    )
+
+
+def check_i3(report, wf):
+    """I3: on an issue without waits-on-theorem, one comment posts, no DELETE follows, and the step exits 0."""
+    if wf is None:
+        report(False, f"I3     {ISSUE_REPLY} does not exist")
+        return
+    got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held"]))
+    want = [("POST", f"repos/{REPO}/issues/7/comments")]
+    report(
+        got["writes"] == want and got["exits"] == [0] and set(got["jobs"].values()) == {"success"},
+        f"I3     issue 7 without waits-on-theorem: writes {got['writes']} (wanted {want}), step exits {got['exits']}"
+        f" (wanted [0]), jobs {got['jobs']}" + (f", failed steps: {got['failed']}" if got["failed"] else ""),
+    )
+
+
+def check_i4(report, wf):
+    """I4: the number `7; id`, `0` or an empty string fails the step before any call."""
+    if wf is None:
+        report(False, f"I4     {ISSUE_REPLY} does not exist")
+        return
+    numbers = ("7; id", "0", "")
+    got = []
+    for number in numbers:
+        run = run_issue_reply(wf, number, I1_REPLY, ["waits-on-theorem"])
+        got.append((len(run["calls"]), sorted({r["result"] for r in run["jobs"].values()})))
+    report(
+        all(calls == 0 and results == ["failure"] for calls, results in got),
+        f"I4     the numbers {list(numbers)}: (gh calls, jobs' results) {got} (wanted no call and a failed job each)",
+    )
+
+
+def check_i5(report, wf):
+    """I5: issue-reply.yml starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is
+    `reply #7` for number 7; its permissions are issues: write at the top and no job sets its own; it names no
+    `secrets.`, no anthropic and no claude; and its one token is github.token."""
+    if wf is None:
+        report(False, f"I5     {ISSUE_REPLY} does not exist")
+        return
+    with open(os.path.join(WORKFLOWS_DIR, ISSUE_REPLY), encoding="utf-8") as f:
+        text = f.read()
+    on = normalize_on(wf)
+    dispatch = on.get("workflow_dispatch")
+    inputs = sorted((dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else [])
+    run_name = interpolate(str(wf.get("run-name") or ""), {"inputs.number": "7"})
+    top = wf.get("permissions")
+    widened = sorted(jid for jid, job in (wf.get("jobs") or {}).items()
+                     if not isinstance(job, dict) or "permissions" in job)
+    named = [word for word in ("secrets.", "anthropic", "claude") if word in text.lower()]
+    tokens = [e.strip() for e in re.findall(r"\$\{\{(.*?)\}\}", text) if "token" in e.lower()]
+    report(
+        sorted(on) == ["workflow_dispatch"] and inputs == ["number", "reply"] and run_name == "reply #7"
+        and top == {"issues": "write"} and not widened and not named and tokens == ["github.token"],
+        f"I5     {ISSUE_REPLY}: on {sorted(on)} with inputs {inputs} (wanted workflow_dispatch alone, with number and"
+        f" reply), run-name {run_name!r} for number 7 (wanted 'reply #7'), permissions {top!r} (wanted issues: write),"
+        f" jobs that set permissions {widened} (wanted none), names {named} (wanted none of secrets., anthropic and"
+        f" claude), tokens {tokens} (wanted ['github.token'])",
+    )
 
 
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
@@ -1702,7 +2184,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4.
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, and I1 to I5 through the job runner (H0).
     workflows = load_all_workflows()
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
@@ -1716,6 +2198,11 @@ def main():
             ("C2", lambda: check_c2(report, workflows, action, repo_dir, t1, t2)),
             ("C3", lambda: check_c3(report, workflows)),
             ("C4", lambda: check_c4(report, workflows)),
+            ("I1", lambda: check_i1(report, workflows.get(ISSUE_REPLY))),
+            ("I2", lambda: check_i2(report, workflows.get(ISSUE_REPLY))),
+            ("I3", lambda: check_i3(report, workflows.get(ISSUE_REPLY))),
+            ("I4", lambda: check_i4(report, workflows.get(ISSUE_REPLY))),
+            ("I5", lambda: check_i5(report, workflows.get(ISSUE_REPLY))),
         ):
             try:
                 fn()
