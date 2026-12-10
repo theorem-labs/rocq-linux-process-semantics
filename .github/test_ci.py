@@ -115,7 +115,7 @@ review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a f
   condition; withdraw needs no job that runs after activation and its `if:` holds no detection condition; each of the
   three has timeout-minutes 10; and the agent needs withdraw (k1 (12)).
 
-The step that resolves the item (R1 to R17), the step with the id resolve of pre_activation in review.lock.yml, run by
+The step that resolves the item (R1 to R18), the step with the id resolve of pre_activation in review.lock.yml, run by
 the job runner as pre_activation with that step alone, on an event as GitHub gives it (the github context, and
 GITHUB_REF, GITHUB_REPOSITORY and GITHUB_EVENT_NAME from it), with the stand-in gh answering from fixtures that GitHub
 gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
@@ -147,6 +147,10 @@ gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
   task, kind, number and head, and pre_activation exposes each; each gh call carries github.token as GH_TOKEN; its
   script holds no ${{ }} and it names no secret.
 - R17, k2 (ac): as k2 (ab), with also a successful run `reply #7` whose comment holds both markers: act true.
+- R18, k2 (ae) to (ag): a pull request into main from this repository's branch release/v1.2.3, of theorem-publisher[bot]
+  or of an author who reads read, on workflow_run and on workflow_dispatch: act false, and then pre_activation alone
+  runs and no gh call is made; a fork's pull request from its branch release/x by an author who reads read: act true,
+  task review, and withdraw makes its label calls.
 
 The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D7, L1 to L5), each run with the job runner after
 pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X, V and
@@ -2757,7 +2761,7 @@ def check_w6(report, review):
     report("withdraw" in agent_needs, f"W6     agent: needs {agent_needs} (wanted withdraw among them)")
 
 
-# R1 to R17: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
+# R1 to R18: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
 # github.token; R16 reads that each gh call carries it. The lists that the step reads, as it names them: the open pull
 # requests, and the successful runs of issue-reply.yml.
 OPEN_PULLS = f"repos/{REPO}/pulls?state=open&per_page=100"
@@ -2819,11 +2823,20 @@ FORK_PULL = {"number": 59, "state": "open", "user": {"login": "cbarraford", "typ
                       "repo": {"full_name": "cbarraford/oss-verify"}},
              "base": {"ref": "main"}}
 FORK_HEAD = FORK_PULL["head"]["sha"]
+# k2 (ae) and (ag), an export pull request of the publisher App, of which the list above holds none on 2026-12-10: F3's
+# shape with pull request 200 into main from this repository's branch release/v1.2.3, opened by theorem-publisher[bot]
+# (type Bot), at a stand-in head commit.
+RELEASE_PULL = {"number": 200, "state": "open", "user": {"login": "theorem-publisher[bot]", "type": "Bot"},
+                "head": {"sha": "e" * 40, "ref": "release/v1.2.3", "repo": {"full_name": REPO}},
+                "base": {"ref": "main"}}
 # F4, one pull request: `gh api repos/theorem-labs/rocq-linux-process-semantics/pulls/68` on 2026-12-10, trimmed to
-# number and head.sha, which the step reads. Pull request 59 is that shape with the head of FORK_PULL.
+# number and head (sha, ref and repo.full_name), which the step reads. Pull requests 59 and 200 are that shape with the
+# head of FORK_PULL and of RELEASE_PULL.
 F4_PULLS = {
-    68: {"number": 68, "head": {"sha": "ff93722ab295dd74bdc4666008d86ccccf5f5a69"}},
-    59: {"number": 59, "head": {"sha": FORK_HEAD}},
+    68: {"number": 68, "head": {"sha": "ff93722ab295dd74bdc4666008d86ccccf5f5a69", "ref": "ns-child-model",
+                                "repo": {"full_name": REPO}}},
+    59: {"number": 59, "head": FORK_PULL["head"]},
+    200: {"number": 200, "head": RELEASE_PULL["head"]},
 }
 # F6, a run of a fork's pull request that lists no pull request: `gh api
 # repos/theorem-labs/oss-verify/actions/runs/44245928666` on 2026-12-10, trimmed to id, event, head_sha, head_branch,
@@ -2838,7 +2851,7 @@ F6_PUSH_RUN = {"id": 48379197718, "event": "push", "head_sha": "1f75be8068294206
 # F7, an issue and a pull request as issues: `gh api repos/theorem-labs/rocq-linux-process-semantics/issues/<n>` on
 # 2026-12-10 for 7, 125 and 68, trimmed to number, state, user (login, type) and the key pull_request, whose presence
 # the step reads. Issue 7 is an outside issue and closed; the rows that need an open outside issue take it with the
-# state open. Pull request 59 as an issue is the shape of 68 with the values of FORK_PULL.
+# state open. Pull requests 59 and 200 as issues are the shape of 68 with the values of FORK_PULL and of RELEASE_PULL.
 F7_ISSUE_7 = {"number": 7, "state": "closed", "user": {"login": "Robertboy18", "type": "User"}}
 F7_ISSUE_125 = {"number": 125, "state": "open", "user": {"login": "sjawhar-agent[bot]", "type": "Bot"}}
 F7_PULL_68 = {"number": 68, "state": "open", "user": {"login": "sjawhar-agent[bot]", "type": "Bot"},
@@ -2846,6 +2859,8 @@ F7_PULL_68 = {"number": 68, "state": "open", "user": {"login": "sjawhar-agent[bo
 OPEN_ISSUE_7 = dict(F7_ISSUE_7, state="open")
 PULL_59 = {"number": 59, "state": "open", "user": FORK_PULL["user"],
            "pull_request": {"url": f"https://api.github.com/repos/{REPO}/pulls/59"}}
+PULL_200 = {"number": 200, "state": "open", "user": RELEASE_PULL["user"],
+            "pull_request": {"url": f"https://api.github.com/repos/{REPO}/pulls/200"}}
 # F8, a comment that gh-aw posted: `gh api 'repos/github/gh-aw/issues/comments?sort=created&direction=desc&per_page=100'
 # --jq '[.[] | select(.user.login == "github-actions[bot]")]'` on 2026-12-10 gave 94 comments of github-actions[bot],
 # not filtered by a marker: 70 hold `<!-- gh-aw-agentic-workflow:`, 59 `<!-- gh-aw-execution:` (each of the 59 holds
@@ -2996,13 +3011,14 @@ def report_resolve(report, row, case, got, want, more_ok=True, more=""):
     report(ok, line + more)
 
 
-def walk_review(review, ctx, outputs, jobs=None):
+def walk_review(review, ctx, outputs, jobs=None, labels=None):
     """Run the jobs JOBS of review.lock.yml (when None, each job after pre_activation) with the job runner on the event
     of CTX, after pre_activation ends with the outputs OUTPUTS of the resolve step, standing in for gh-aw's jobs as W4
-    does. Returns the jobs that ran, pre_activation among them, and the run."""
+    does, the stand-in gh keeping the labels LABELS of each item (run_jobs). Returns the jobs that ran, pre_activation
+    among them, and the run."""
     pre = {"result": "success", "outputs": dict(outputs, activated="true")}
     run = run_jobs(review["lock"], ctx, jobs=jobs, given={"pre_activation": pre},
-                   stand_ins=gh_aw_stand_ins(review["lock"]))
+                   stand_ins=gh_aw_stand_ins(review["lock"]), labels=labels)
     return sorted(j for j, r in run["jobs"].items() if r["result"] != "skipped"), run
 
 
@@ -3272,6 +3288,61 @@ def check_r17(report, review):
     got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"), api, actor="Robertboy18")
     report_resolve(report, "R17", "k2 (ac), as k2 (ab) with also a successful run `reply #7` whose comment holds both"
                    " markers", got, resolved("answer", "issue", 7))
+
+
+# k2 (af): a fork's pull request from its branch release/x by an outside author, cbarraford, who reads read: FORK_PULL
+# with that head branch.
+FORK_RELEASE_PULL = with_head(FORK_PULL, ref="release/x")
+
+
+def release_run(pull):
+    """The payload of the workflow_run event of the run of CI of PULL's head: F6's run of a fork's pull request (F10)
+    with the head commit, head branch and head repository of PULL, and with the repository of the run, this one, which
+    the compiled `if:` of activation reads (review_context's value)."""
+    head = pull["head"]
+    return run_event(dict(F6_FORK_RUN, head_sha=head["sha"], head_branch=head["ref"],
+                          head_repository={"full_name": head["repo"]["full_name"]},
+                          repository={"id": REPO_ID, "full_name": REPO, "fork": False}))
+
+
+def check_r18(report, review):
+    """R18, k2 (ae) to (ag), the release rule (dispatch://OSSV-221/comment/547a29cb-849e-48db-8cc6-dffbf6f6376c). Pull
+    request 200 into main from this repository's branch release/v1.2.3, of theorem-publisher[bot] (k2 (ae)) or of
+    octocat, a user who reads read (k2 (ag)), on workflow_run and on workflow_dispatch: act false, and then
+    pre_activation alone of the jobs of review.lock.yml runs and no gh call is made, a label call included. A fork's
+    pull request 59 from its branch release/x by cbarraford, who reads read (k2 (af)): act true, task review, and then
+    withdraw runs and makes its label calls, waits-on-theorem on and waits-on-author off."""
+    if review_missing(report, "R18", review, ("lock",)):
+        return
+    user_pull, user_item = by(RELEASE_PULL, "octocat"), by(PULL_200, "octocat")
+    for case, event, payload, api, actor in (
+            ("k2 (ae), workflow_run of pull request 200 of theorem-publisher[bot] (Bot) from this repository's branch"
+             " release/v1.2.3", "workflow_run", release_run(RELEASE_PULL),
+             resolve_api(pulls=F3_OPEN_PULLS + [RELEASE_PULL]), "octocat"),
+            ("k2 (ae), workflow_dispatch that sjawhar (admin) starts for that pull request 200", "workflow_dispatch",
+             dispatch_event(200), resolve_api(items=[PULL_200]), "sjawhar"),
+            ("k2 (ag), as k2 (ae) with the author octocat (User), who reads read", "workflow_run",
+             release_run(user_pull), resolve_api(pulls=F3_OPEN_PULLS + [user_pull]), "octocat"),
+            ("k2 (ag), workflow_dispatch that sjawhar (admin) starts for that pull request 200 of octocat",
+             "workflow_dispatch", dispatch_event(200), resolve_api(items=[user_item]), "sjawhar")):
+        got = run_resolve(review, event, payload, api, actor=actor)
+        ran, run = walk_review(review, got["ctx"], got["outputs"])
+        report_resolve(report, "R18", case, got, STOPPED, ran == ["pre_activation"] and not run["calls"],
+                       f"; then jobs that run {ran} (wanted pre_activation alone), gh calls {len(run['calls'])}"
+                       " (wanted none)")
+    got = run_resolve(review, "workflow_run", release_run(FORK_RELEASE_PULL),
+                      resolve_api(pulls=F3_OPEN_PULLS + [FORK_RELEASE_PULL]))
+    ran, run = walk_review(review, got["ctx"], got["outputs"], jobs=with_needs(review["lock"], ["withdraw"]),
+                           labels={59: ["waits-on-author"]})
+    calls = writes((run["jobs"].get("withdraw") or {}).get("calls") or [])
+    labelled = sorted((c["method"], c["endpoint"]) for c in calls if LABEL_CALL_RE.match(c["endpoint"]))
+    want = [("DELETE", f"repos/{REPO}/issues/59/labels/waits-on-author"), ("POST", f"repos/{REPO}/issues/59/labels")]
+    ended, after = results(run, "withdraw"), run["labels"][59]
+    report_resolve(report, "R18", "k2 (af), workflow_run of a fork's pull request 59 from its branch release/x by"
+                   " cbarraford (User), who reads read", got, resolved("review", "pull", 59, FORK_HEAD),
+                   ended == {"withdraw": "success"} and labelled == want and after == ["waits-on-theorem"],
+                   f"; then withdraw {ended['withdraw']} (wanted success), its label writes {labelled} (wanted"
+                   f" {want}), the labels of 59 after it {after} (wanted ['waits-on-theorem'])")
 
 
 # X, V, D and L: the plain jobs withdraw, verdict and draft of review.lock.yml, run by the job runner after
@@ -3932,7 +4003,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W6, R1 to R17, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W6, R1 to R18, X1 to X7, V1 to V16, D1 to D7 and L1 to L5,
     # the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
@@ -3976,6 +4047,7 @@ def main():
             ("R15", lambda: check_r15(report, review)),
             ("R16", lambda: check_r16(report, review)),
             ("R17", lambda: check_r17(report, review)),
+            ("R18", lambda: check_r18(report, review)),
             ("X1", lambda: check_x1(report, review)),
             ("X2", lambda: check_x2(report, review)),
             ("X3", lambda: check_x3(report, review)),

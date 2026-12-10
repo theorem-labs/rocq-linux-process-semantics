@@ -48,8 +48,9 @@ on:
       run: |
         # The item of this run and the task on it, read from the GitHub API with the run's own token. The run acts
         # only on main, and only for an open item whose author is no GitHub App and has no write access to this
-        # repository, whoever started the run (dispatch://OSSV-1268/spec, R1). The values of the event come in through
-        # env alone. A read that fails ends the step, so the run fails and posts nothing.
+        # repository, whoever started the run, and that is no pull request from a branch release/* of this repository
+        # (dispatch://OSSV-1268/spec, R1). The values of the event come in through env alone. A read that fails ends
+        # the step, so the run fails and posts nothing.
         set -euo pipefail
         stop() {
           echo "The run acts on nothing: $1."
@@ -60,6 +61,9 @@ on:
           stop "it runs on $GITHUB_REF, not on refs/heads/main"
         fi
         repo=$GITHUB_REPOSITORY
+        # The head commit, head branch and head repository of a pull request, as one line of tab-separated values.
+        heads='[.head.sha, .head.ref, .head.repo.full_name] | @tsv'
+        pull=
         head=
         posted=false
         case $GITHUB_EVENT_NAME in
@@ -78,8 +82,8 @@ on:
               stop "$count open pull requests into main have the head of the run"
             fi
             item=$(jq -r '.[0] | [.number, .state, .user.login, .user.type, "pull"] | @tsv' <<< "$found")
+            pull=$(jq -r ".[0] | $heads" <<< "$found")
             task=review
-            head=$RUN_HEAD_SHA
             ;;
           workflow_dispatch | issues | issue_comment)
             number=$ISSUE_NUMBER
@@ -155,9 +159,19 @@ on:
             task=answer
             ;;
         esac
-        # The head of a pull request is the head that the API gives now, but on workflow_run, the head of the run.
-        if [ "$kind" = pull ] && [ -z "$head" ]; then
-          head=$(gh api "repos/$repo/pulls/$number" --jq .head.sha)
+        # The head of a pull request: on workflow_run, that of the pull request with the head of the run; else the head
+        # that the API gives now, from one read.
+        if [ "$kind" = pull ]; then
+          if [ -z "$pull" ]; then
+            pull=$(gh api "repos/$repo/pulls/$number" --jq "$heads")
+          fi
+          IFS=$'\t' read -r head branch repository <<< "$pull"
+          # An export pull request, which the publisher App opens from a branch release/* of this repository, gets no
+          # review; a pull request from a fork's branch of that name does. Decision:
+          # dispatch://OSSV-221/comment/547a29cb-849e-48db-8cc6-dffbf6f6376c
+          if [ "$repository" = "$repo" ] && [[ $branch == release/* ]]; then
+            stop "pull request $number is an export pull request, from the branch $branch of $repo"
+          fi
         fi
         printf '%s\n' act=true "task=$task" "kind=$kind" "number=$number" "head=$head" >> "$GITHUB_OUTPUT"
 if: needs.pre_activation.outputs.act == 'true'
