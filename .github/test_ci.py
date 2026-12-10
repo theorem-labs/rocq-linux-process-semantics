@@ -108,6 +108,39 @@ review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a f
   condition; withdraw needs no job that runs after activation and its `if:` holds no detection condition; each of the
   three has timeout-minutes 10; and the agent needs withdraw (k1 (12)).
 
+The step that resolves the item (R1 to R17), the step with the id resolve of pre_activation in review.lock.yml, run by
+the job runner as pre_activation with that step alone, on an event as GitHub gives it (the github context, and
+GITHUB_REF, GITHUB_REPOSITORY and GITHUB_EVENT_NAME from it), with the stand-in gh answering from fixtures that GitHub
+gave on 2026-12-10 (F1 to F10 of the plan), each row reading its outputs:
+- R1, k2 (l): workflow_run of a fork's head whose run lists no pull request resolves the one open pull request into main
+  with that head commit, head repository and head branch: act true, task review, its number and that head.
+- R2: a run of CI on push, or a fork's run with the event push: act false.
+- R3: no open pull request with that head, or two: act false.
+- R4: the one pull request with that head into another branch, or from another head repository or head branch: act
+  false.
+- R5: workflow_run of an open pull request whose author has the permission read: act true.
+- R6: its author has admin, or write for the role write or maintain: act false, and then pre_activation alone runs and
+  no gh call is made.
+- R7, k2 (j): workflow_dispatch that an admin starts for a pull request whose author reads read: act true, and
+  activation runs.
+- R8, k2 (k): workflow_dispatch that an account with read starts for a pull request whose author reads write: act false,
+  and no later job runs or makes a gh call, a label call included.
+- R9: the author is a GitHub App (type Bot, permission none), of a pull request or of an opened issue: act false.
+- R10: issue_comment by the author of an open outside pull request: act true, task answer, and its head.
+- R11: issue_comment by another account, by an App, or by an App on its own pull request: act false.
+- R12: issue_comment on a closed issue or a closed pull request: act false.
+- R13, k2 (ab) and (ad): issue_comment by the author of an open outside issue whose only comment of github-actions[bot]
+  is gh-aw's, with both markers, and no successful run `reply #7`: act false; with also a comment of github-actions[bot]
+  that holds neither marker: act true.
+- R14: issues opened by an outside author: act true, task draft, kind issue, no head; workflow_dispatch of an outside
+  issue: task draft before its first reply posted, task answer after it, by a comment that holds neither marker or by a
+  successful run `reply #7`.
+- R15: GITHUB_REF refs/heads/MAIN or refs/heads/legion/OSSV-1268.facts: act false.
+- R16: each read of the step, failing in turn, ends it non-zero with no output act true; its outputs are exactly act,
+  task, kind, number and head, and pre_activation exposes each; each gh call carries github.token as GH_TOKEN; its
+  script holds no ${{ }} and it names no secret.
+- R17, k2 (ac): as k2 (ab), with also a successful run `reply #7` whose comment holds both markers: act true.
+
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
     python3 .github/test_ci.py        from any directory; prints each case.
@@ -2420,9 +2453,13 @@ def check_w1(report, review):
     conclusion = (ljobs.get("conclusion") or {}).get("permissions")
     report(conclusion is not None and not holds_write(conclusion, "issues"),
            f"W1     the lock file's conclusion holds no issues: write (permissions {conclusion!r})")
-    secrets = lock_header(lock_text, "manifest").get("secrets")
-    report(isinstance(secrets, list) and "ANTHROPIC_API_KEY" not in secrets,
-           f"W1     the lock file's manifest of secrets names no ANTHROPIC_API_KEY (secrets {secrets!r})")
+    # The names that the manifest lists. CodeQL takes a variable named after a secret for the secret itself and flags
+    # the report line that prints it (py/clear-text-logging-sensitive-data), so the line prints only what it found.
+    manifest_names = lock_header(lock_text, "manifest").get("secrets")
+    named_key = isinstance(manifest_names, list) and "ANTHROPIC_API_KEY" in manifest_names
+    report(isinstance(manifest_names, list) and not named_key,
+           f"W1     the lock file's manifest names no ANTHROPIC_API_KEY (a list: {isinstance(manifest_names, list)},"
+           f" names it: {named_key})")
     imports = re.findall(r"\{\{#runtime-import\s+(\S+?)\s*\}\}", body)
     absent = [path for path in imports if not os.path.isfile(os.path.join(ROOT, path))]
     report(imports == list(RUNTIME_IMPORTS) and not absent,
@@ -2474,6 +2511,15 @@ def check_w3(report, review):
                f" GH_AW_GITHUB_TOKEN: {named}" + ("" if job is not None else " (no such job)"))
 
 
+def gh_aw_stand_ins(lock):
+    """The stand-ins of the job runner for each of gh-aw's jobs of LOCK, each job but pre_activation and the plain jobs:
+    each succeeds, and detection accepts the agent's output."""
+    stand_ins = {j: {"result": "success", "outputs": {}} for j in lock.get("jobs") or {}
+                 if j not in PLAIN_JOBS and j != "pre_activation"}
+    stand_ins["detection"] = {"result": "success", "outputs": {"detection_success": "true"}}
+    return stand_ins
+
+
 def check_w4(report, review):
     """W4, k2 (k), the job graph of review.lock.yml: with pre_activation's output act false, on each event, only
     pre_activation runs and no gh call is made. With act true and the task answer, activation, withdraw and the agent
@@ -2481,9 +2527,7 @@ def check_w4(report, review):
     if review_missing(report, "W4", review, ("lock",)):
         return
     lock = review["lock"]
-    stand_ins = {j: {"result": "success", "outputs": {}} for j in lock.get("jobs") or {}
-                 if j not in PLAIN_JOBS and j != "pre_activation"}
-    stand_ins["detection"] = {"result": "success", "outputs": {"detection_success": "true"}}
+    stand_ins = gh_aw_stand_ins(lock)
     stop = dict.fromkeys(RESOLVE_OUTPUTS, "")
     for event in REVIEW_EVENTS:
         pre = {"result": "success", "outputs": dict(stop, activated="true", act="false")}
@@ -2551,6 +2595,524 @@ def check_w6(report, review):
     report("withdraw" in agent_needs, f"W6     agent: needs {agent_needs} (wanted withdraw among them)")
 
 
+# R1 to R17: the step "Resolve the item" of pre_activation in review.lock.yml. Its rows give it this stub as
+# github.token, and R16 reads that each gh call carries it.
+RESOLVE_TOKEN = "github-token-stub"
+# The lists that the step reads, as it names them: the open pull requests, and the successful runs of issue-reply.yml.
+OPEN_PULLS = f"repos/{REPO}/pulls?state=open&per_page=100"
+REPLY_RUNS = f"repos/{REPO}/actions/workflows/issue-reply.yml/runs?status=success&per_page=100"
+# The outputs of the step when the run acts on nothing.
+STOPPED = {"act": "false", "task": "", "kind": "", "number": "", "head": ""}
+# The ref of a run that acts: the branch main of this repository.
+MAIN_REF = "refs/heads/main"
+
+# F1 and F2, the permission of an account on this repository: `gh api
+# repos/theorem-labs/rocq-linux-process-semantics/collaborators/<login>/permission` on 2026-12-10 for octocat,
+# cbarraford, Robertboy18 and sjawhar, and (F2) for sjawhar-agent%5Bbot%5D, trimmed to permission, which the step reads,
+# and role_name. The collaborators of this repository (`gh api --paginate
+# 'repos/theorem-labs/rocq-linux-process-semantics/collaborators?per_page=100'`, the same day) hold no role write or
+# maintain, so the entries of a-writer and a-maintainer are that shape with the values that GitHub documents ("Get
+# repository permissions for a user" in its REST docs): the permission write for the role write, and for the role
+# maintain the permission write too.
+RESOLVE_PERMISSIONS = {
+    "octocat": {"permission": "read", "role_name": "read"},
+    "cbarraford": {"permission": "read", "role_name": "read"},
+    "Robertboy18": {"permission": "read", "role_name": "read"},
+    "sjawhar": {"permission": "admin", "role_name": "admin"},
+    "a-writer": {"permission": "write", "role_name": "write"},
+    "a-maintainer": {"permission": "write", "role_name": "maintain"},
+    "sjawhar-agent[bot]": {"permission": "none", "role_name": ""},
+}
+# F3, the open pull requests of this repository: `gh api --paginate
+# 'repos/theorem-labs/rocq-linux-process-semantics/pulls?state=open&per_page=100'` on 2026-12-10, trimmed to number,
+# state, user (login, type), head (sha, ref, repo.full_name) and base.ref. Each is of a GitHub App and from a branch of
+# this repository.
+F3_OPEN_PULLS = [
+    {"number": number, "state": "open", "user": {"login": login, "type": "Bot"},
+     "head": {"sha": sha, "ref": ref, "repo": {"full_name": REPO}}, "base": {"ref": base}}
+    for number, login, sha, ref, base in (
+        (187, "legion-implementer[bot]", "85f7488f92084d9c306f4f1166c52dde2754e74c", "legion/OSSV-1268", "main"),
+        (130, "sjawhar-agent[bot]", "ec09d35fd2a2452b42bc6b2e267af6406e895014", "procs/clone3-sizes",
+         "procstate-migration"),
+        (122, "sjawhar-agent[bot]", "2fc8a8e681e38bec6d703a4b1f30afefb946ed81", "ns-clone-cgroup-scope",
+         "procstate-migration"),
+        (113, "sjawhar-agent[bot]", "47a1226e0ff0e68fb9b1e866555d849f6a870d86", "ns-fix-decimal",
+         "procstate-migration"),
+        (78, "sjawhar-agent[bot]", "3ba923fc76199e573d7592b3724acb5d2eb68783", "c1c-monitor-wait", "c1b-monitor"),
+        (76, "sjawhar-agent[bot]", "e1cf29c394a051c557083c13c62e48ab797c8a3a", "revision/stack-vma",
+         "revision/all-fixes"),
+        (74, "sjawhar-agent[bot]", "f5b9e14b94f514f688e08ba6664579d44630c634", "c1b-monitor", "c1-extensions"),
+        (68, "sjawhar-agent[bot]", "ff93722ab295dd74bdc4666008d86ccccf5f5a69", "ns-child-model", "main"),
+        (66, "sjawhar-agent[bot]", "f981ca6eca67d508fa7ca7b4c257d8b5517226eb", "procs/forkwait-symexec",
+         "procs/forkwait-pathfinder"),
+        (62, "sjawhar-agent[bot]", "626e24b66b9fced3ad014681a4da4d07916ebf22", "procs/forkwait-pathfinder", "main"),
+        (58, "sjawhar-agent[bot]", "f6769f06f1ba401b7bb8fe7b40ab1a9915c961e1", "c1-extensions", "main"),
+        (36, "sjawhar-agent[bot]", "61c8bfc92f75ee2900743c8c47cc323b74f98e1b", "abort-second-path", "pin/f1006fe8"),
+    )
+]
+# The open pull request of a fork's head, whose run F6 is: `gh api --paginate
+# 'repos/theorem-labs/oss-verify/pulls?state=all&head=cbarraford:odin/add-thornode&per_page=100'` on 2026-12-10,
+# trimmed as F3. It is a pull request of oss-verify; in the rows it is an outside pull request of this repository.
+FORK_PULL = {"number": 59, "state": "open", "user": {"login": "cbarraford", "type": "User"},
+             "head": {"sha": "246f1ef33a0303862f9768e13f4a124fc5972159", "ref": "odin/add-thornode",
+                      "repo": {"full_name": "cbarraford/oss-verify"}},
+             "base": {"ref": "main"}}
+FORK_HEAD = FORK_PULL["head"]["sha"]
+# F4, one pull request: `gh api repos/theorem-labs/rocq-linux-process-semantics/pulls/68` on 2026-12-10, trimmed to
+# number and head.sha, which the step reads. Pull request 59 is that shape with the head of FORK_PULL.
+F4_PULLS = {
+    68: {"number": 68, "head": {"sha": "ff93722ab295dd74bdc4666008d86ccccf5f5a69"}},
+    59: {"number": 59, "head": {"sha": FORK_HEAD}},
+}
+# F6, a run of a fork's pull request that lists no pull request: `gh api
+# repos/theorem-labs/oss-verify/actions/runs/44245928666` on 2026-12-10, trimmed to id, event, head_sha, head_branch,
+# head_repository.full_name and pull_requests. In the rows it is a run of this repository's CI.
+F6_FORK_RUN = {"id": 44245928666, "event": "pull_request", "head_sha": FORK_HEAD, "head_branch": "odin/add-thornode",
+               "head_repository": {"full_name": "cbarraford/oss-verify"}, "pull_requests": []}
+# And a run of CI on a push to main: `gh api
+# 'repos/theorem-labs/rocq-linux-process-semantics/actions/runs?event=push&branch=main&per_page=1'` on 2026-12-10,
+# trimmed the same way.
+F6_PUSH_RUN = {"id": 48379197718, "event": "push", "head_sha": "1f75be806829420651c007d13be3b3b68d373b54",
+               "head_branch": "main", "head_repository": {"full_name": REPO}, "pull_requests": []}
+# F7, an issue and a pull request as issues: `gh api repos/theorem-labs/rocq-linux-process-semantics/issues/<n>` on
+# 2026-12-10 for 7, 125 and 68, trimmed to number, state, user (login, type) and the key pull_request, whose presence
+# the step reads. Issue 7 is an outside issue and closed; the rows that need an open outside issue take it with the
+# state open. Pull request 59 as an issue is the shape of 68 with the values of FORK_PULL.
+F7_ISSUE_7 = {"number": 7, "state": "closed", "user": {"login": "Robertboy18", "type": "User"}}
+F7_ISSUE_125 = {"number": 125, "state": "open", "user": {"login": "sjawhar-agent[bot]", "type": "Bot"}}
+F7_PULL_68 = {"number": 68, "state": "open", "user": {"login": "sjawhar-agent[bot]", "type": "Bot"},
+              "pull_request": {"url": f"https://api.github.com/repos/{REPO}/pulls/68"}}
+OPEN_ISSUE_7 = dict(F7_ISSUE_7, state="open")
+PULL_59 = {"number": 59, "state": "open", "user": FORK_PULL["user"],
+           "pull_request": {"url": f"https://api.github.com/repos/{REPO}/pulls/59"}}
+# F8, a comment that gh-aw posted: `gh api 'repos/github/gh-aw/issues/comments?sort=created&direction=desc&per_page=100'
+# --jq '[.[] | select(.user.login == "github-actions[bot]")]'` on 2026-12-10 gave 94 comments of github-actions[bot],
+# not filtered by a marker: 70 hold `<!-- gh-aw-agentic-workflow:`, 59 `<!-- gh-aw-execution:` (each of the 59 holds
+# both) and 2 `<!-- gh-aw-workflow-id:`. This is the newest of them, whose visible footer says gh-aw generated it,
+# trimmed to id, user (login, type) and its whole body.
+F8_COMMENT = {
+    "id": 7583424513,
+    "user": {"login": "github-actions[bot]", "type": "Bot"},
+    "body": (
+        "🚫 **Not planned:** it used all of its attempts.\n"
+        "\n"
+        "<!-- gh-aw-work-queue:2d839400e17aef6be95952a99ecc18a8004716cc8caea00a1bdcdb778ea07308:cancelled -->\n"
+        "\n"
+        "> Generated by [Work Queue Dispatcher (daily)]"
+        "(https://github.com/github/gh-aw/actions/runs/48528397555/attempts/1)\n"
+        "\n"
+        "<!-- gh-aw-agentic-workflow: Work Queue Dispatcher (daily), id: 48528397555, workflow_id: wq-daily, run:"
+        " https://github.com/github/gh-aw/actions/runs/48528397555 -->\n"
+        "\n"
+        "<!-- gh-aw-execution: {\"version\":1,\"repo_id\":\"1036865607\",\"repository\":\"github/gh-aw\","
+        "\"aw_workflow_id\":\"wq-daily\",\"run_id\":\"48528397555\",\"run_attempt\":\"1\","
+        "\"run_url\":\"https://github.com/github/gh-aw/actions/runs/48528397555\","
+        "\"publishing_job\":{\"key\":\"dispatch\",\"check_run_id\":\"149089090994\"}} -->"
+    ),
+}
+# The comments of issue 7: `gh api --paginate
+# 'repos/theorem-labs/rocq-linux-process-semantics/issues/7/comments?per_page=100'` on 2026-12-10, trimmed as F8, with
+# each body cut to its first line; neither whole body holds a marker of gh-aw. They are of GitHub Apps but
+# github-actions[bot].
+ISSUE_7_COMMENTS = [
+    {"id": 6392845123, "user": {"login": "oss-verify[bot]", "type": "Bot"},
+     "body": "Thank you. We compared the nine items with the code at `eef1659`. All nine are correct. `SCOPE.md` does"
+             " not list them. `SCOPE.md` line 46 covers only a part of the item about child processes."},
+    {"id": 6405420405, "user": {"login": "sjawhar-agent[bot]", "type": "Bot"},
+     "body": "A pull request is open: theorem-labs/rocq-linux-process-semantics#12, \"SCOPE.md: the nine model limits"
+             " that only source comments stated\"."},
+]
+# The comment that issue-reply.yml posts: F8's shape with I1's reply as its body, which holds neither marker. And an
+# approved reply that holds both markers, which issue-reply.yml posts byte for byte as well.
+PLAIN_REPLY = {"id": 7600000001, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": I1_REPLY}
+MARKED_REPLY = {"id": 7600000002, "user": {"login": "github-actions[bot]", "type": "Bot"},
+                "body": "Thanks. The review marks each of its own comments with `<!-- gh-aw-agentic-workflow:` and"
+                        " `<!-- gh-aw-execution:`, and this reply only quotes them."}
+# The issues of the successful runs of issue-reply.yml that each case has unless it says otherwise: issues but 7, one of
+# whose numbers starts with 7.
+OTHER_REPLIES = (8, 70)
+
+
+def reply_runs(*numbers):
+    """The successful runs of issue-reply.yml, one titled `reply #<n>` for each n of NUMBERS: the shape of `gh api
+    'repos/theorem-labs/rocq-linux-process-semantics/actions/workflows/ci.yml/runs?status=success&per_page=1'` on
+    2026-12-10, trimmed to total_count and to display_title, which the step reads, and conclusion. issue-reply.yml has
+    no run before this change merges (on 2026-12-10 the read of its runs answered 404), so each run is that shape with
+    the run-name of issue-reply.yml as display_title."""
+    return {"total_count": len(numbers),
+            "workflow_runs": [{"display_title": f"reply #{n}", "conclusion": "success"} for n in numbers]}
+
+
+def run_event(run):
+    """The payload of a workflow_run event whose workflow_run is RUN, the run object of F6 (F10)."""
+    return {"action": "completed", "workflow_run": run}
+
+
+def dispatch_event(number, ref=MAIN_REF):
+    """The payload of a workflow_dispatch event with the input NUMBER on REF: GitHub's documented shape ("Events that
+    trigger workflows"), which adds only inputs and ref (F10)."""
+    return {"inputs": {"number": str(number)}, "ref": ref}
+
+
+def opened_event(issue):
+    """The payload of an issues event that opened ISSUE, the REST object of F7 (F10)."""
+    return {"action": "opened", "issue": issue}
+
+
+def comment_event(item, login, kind="User"):
+    """The payload of an issue_comment event on ITEM, the REST object of F7: a comment of F8's shape by LOGIN, an
+    account of the type KIND (F10)."""
+    return {"action": "created", "issue": item,
+            "comment": {"id": 7600000100, "user": {"login": login, "type": kind},
+                        "body": "Is there news on this?"}}
+
+
+def resolve_api(pulls=(), items=(), comments=(), runs=OTHER_REPLIES):
+    """The stand-in gh's answers for the step: the permission of each account of RESOLVE_PERMISSIONS; the open pull
+    requests PULLS; each issue or pull request of ITEMS as issues/<n>, a pull request also as pulls/<n> (F4) and an
+    issue with the comments COMMENTS; and the successful runs of issue-reply.yml for the issues RUNS."""
+    api = {f"repos/{REPO}/collaborators/{login}/permission": answer for login, answer in RESOLVE_PERMISSIONS.items()}
+    api[OPEN_PULLS] = list(pulls)
+    for item in items:
+        number = item["number"]
+        api[f"repos/{REPO}/issues/{number}"] = item
+        if "pull_request" in item:
+            api[f"repos/{REPO}/pulls/{number}"] = F4_PULLS[number]
+        else:
+            api[f"repos/{REPO}/issues/{number}/comments?per_page=100"] = list(comments)
+    api[REPLY_RUNS] = reply_runs(*runs)
+    return api
+
+
+def resolve_step(review):
+    """The step with the id resolve of pre_activation in review.lock.yml."""
+    pre = (review["lock"].get("jobs") or {}).get("pre_activation") or {}
+    step = next((s for s in pre.get("steps") or [] if s.get("id") == "resolve"), None)
+    assert step is not None, f"pre_activation of {REVIEW_LOCK} has no step with the id resolve"
+    return step
+
+
+def run_resolve(review, event, payload, api, actor="octocat", ref=MAIN_REF):
+    """Run the step that resolves the item, as the job runner runs pre_activation of review.lock.yml with that step
+    alone, on the event EVENT with the payload PAYLOAD, which ACTOR started on REF, and with the stand-in gh answering
+    from API. Returns {"exit", "outputs", "job", "calls", "stderr", "ctx"}: the step's exit code (None when it did not
+    run) and outputs, those of RESOLVE_OUTPUTS that pre_activation exposes, each gh call, the step's stderr and the
+    context of the run."""
+    pre = review["lock"]["jobs"]["pre_activation"]
+    ctx = {"github.event_name": event, "github.ref": ref, "github.ref_name": ref.removeprefix("refs/heads/"),
+           "github.repository": REPO, "github.repository_id": REPO_ID, "github.run_id": "99", "github.actor": actor,
+           "github.token": RESOLVE_TOKEN}
+    ctx.update(flatten("github.event", payload))
+    if event == "workflow_dispatch":
+        ctx.update(flatten("inputs", payload["inputs"]))
+    run = run_jobs({"jobs": {"pre_activation": dict(pre, steps=[resolve_step(review)])}}, ctx, api=api)
+    job = run["jobs"]["pre_activation"]
+    step = job["steps"][0]
+    return {"exit": step["exit"], "outputs": step["outputs"],
+            "job": {k: job["outputs"].get(k) for k in RESOLVE_OUTPUTS}, "calls": run["calls"],
+            "stderr": step["stderr"], "ctx": ctx}
+
+
+def resolved(task, kind, number, head=""):
+    """The outputs of the step when the run acts: act true, the task, the kind and the number of the item, and the head
+    of a pull request."""
+    return {"act": "true", "task": task, "kind": kind, "number": str(number), "head": head}
+
+
+def show(outputs):
+    """The outputs OUTPUTS of the step as one line."""
+    return " ".join(f"{k}={v}" for k, v in outputs.items()) or "no output"
+
+
+def report_resolve(report, row, case, got, want, more_ok=True, more=""):
+    """Report ROW for CASE: the step GOT ended 0 with the outputs WANT, and MORE_OK holds, as MORE says."""
+    ok = got["exit"] == 0 and got["outputs"] == want and more_ok
+    line = f"{row:6} {case}: {show(got['outputs'])}, exit {got['exit']}"
+    if got["exit"] != 0 or got["outputs"] != want:
+        line += f" (wanted {show(want)}, exit 0)"
+    if got["exit"]:
+        line += f", stderr {got['stderr'].strip()[-300:]!r}"
+    report(ok, line + more)
+
+
+def walk_review(review, ctx, outputs, jobs=None):
+    """Run the jobs JOBS of review.lock.yml (when None, each job after pre_activation) with the job runner on the event
+    of CTX, after pre_activation ends with the outputs OUTPUTS of the resolve step, standing in for gh-aw's jobs as W4
+    does. Returns the jobs that ran, pre_activation among them, and the run."""
+    pre = {"result": "success", "outputs": dict(outputs, activated="true")}
+    run = run_jobs(review["lock"], ctx, jobs=jobs, given={"pre_activation": pre},
+                   stand_ins=gh_aw_stand_ins(review["lock"]))
+    return sorted(j for j, r in run["jobs"].items() if r["result"] != "skipped"), run
+
+
+def with_head(pull, **head):
+    """The pull request PULL with the values HEAD in its head."""
+    return dict(pull, head=dict(pull["head"], **head))
+
+
+def by(item, login):
+    """The pull request or issue ITEM with the author LOGIN, a user."""
+    return dict(item, user={"login": login, "type": "User"})
+
+
+def check_r1(report, review):
+    """R1, k2 (l): workflow_run of a fork's head whose run lists no pull request (F6) resolves the one open pull request
+    into main with that head commit, head repository and head branch: act true, task review, its number and head."""
+    if review_missing(report, "R1", review, ("lock",)):
+        return
+    got = run_resolve(review, "workflow_run", run_event(F6_FORK_RUN), resolve_api(pulls=F3_OPEN_PULLS + [FORK_PULL]))
+    report_resolve(report, "R1", "k2 (l), workflow_run of a fork's head whose run lists no pull request", got,
+                   resolved("review", "pull", 59, FORK_HEAD))
+
+
+def check_r2(report, review):
+    """R2: workflow_run of a run of CI on push to main (F6), or of R1's run with the event push: act false."""
+    if review_missing(report, "R2", review, ("lock",)):
+        return
+    api = resolve_api(pulls=F3_OPEN_PULLS + [FORK_PULL])
+    for case, run in (("workflow_run of a run of CI on push to main", F6_PUSH_RUN),
+                      ("workflow_run of R1's run with the event push", dict(F6_FORK_RUN, event="push"))):
+        report_resolve(report, "R2", case, run_resolve(review, "workflow_run", run_event(run), api), STOPPED)
+
+
+def check_r3(report, review):
+    """R3: workflow_run of R1's run when no open pull request has its head, or two have it: act false."""
+    if review_missing(report, "R3", review, ("lock",)):
+        return
+    for case, pulls in (("no open pull request has the run's head", F3_OPEN_PULLS),
+                        ("two open pull requests have the run's head",
+                         F3_OPEN_PULLS + [FORK_PULL, dict(FORK_PULL, number=60)])):
+        got = run_resolve(review, "workflow_run", run_event(F6_FORK_RUN), resolve_api(pulls=pulls))
+        report_resolve(report, "R3", f"workflow_run of R1's run, {case}", got, STOPPED)
+
+
+def check_r4(report, review):
+    """R4: workflow_run of R1's run when the one open pull request with its head commit is into another branch than
+    main, or has another head repository or head branch: act false."""
+    if review_missing(report, "R4", review, ("lock",)):
+        return
+    for case, pull in (("is into procstate-migration", dict(FORK_PULL, base={"ref": "procstate-migration"})),
+                       ("has the head repository octocat/oss-verify",
+                        with_head(FORK_PULL, repo={"full_name": "octocat/oss-verify"})),
+                       ("has the head branch odin/add-thornode-2", with_head(FORK_PULL, ref="odin/add-thornode-2"))):
+        got = run_resolve(review, "workflow_run", run_event(F6_FORK_RUN), resolve_api(pulls=F3_OPEN_PULLS + [pull]))
+        report_resolve(report, "R4", f"workflow_run of R1's run, the pull request with its head commit {case}", got,
+                       STOPPED)
+
+
+def check_r5(report, review):
+    """R5: workflow_run of an open pull request whose author has the permission read (F1): act true."""
+    if review_missing(report, "R5", review, ("lock",)):
+        return
+    got = run_resolve(review, "workflow_run", run_event(F6_FORK_RUN),
+                      resolve_api(pulls=F3_OPEN_PULLS + [by(FORK_PULL, "octocat")]))
+    report_resolve(report, "R5", "workflow_run of a pull request whose author, octocat, reads read", got,
+                   resolved("review", "pull", 59, FORK_HEAD))
+
+
+def check_r6(report, review):
+    """R6: as R5 with an author who has admin, or write for the role write or maintain: act false; and with those
+    outputs, pre_activation alone of the jobs of review.lock.yml runs, and no gh call is made (W4)."""
+    if review_missing(report, "R6", review, ("lock",)):
+        return
+    for login in ("sjawhar", "a-writer", "a-maintainer"):
+        held = RESOLVE_PERMISSIONS[login]
+        got = run_resolve(review, "workflow_run", run_event(F6_FORK_RUN),
+                          resolve_api(pulls=F3_OPEN_PULLS + [by(FORK_PULL, login)]))
+        ran, run = walk_review(review, got["ctx"], got["outputs"])
+        report_resolve(report, "R6", f"workflow_run of a pull request whose author, {login}, has the permission"
+                       f" {held['permission']} (role {held['role_name']})", got, STOPPED,
+                       ran == ["pre_activation"] and not run["calls"],
+                       f"; then jobs that run {ran} (wanted pre_activation alone), gh calls {len(run['calls'])}"
+                       " (wanted none)")
+
+
+def check_r7(report, review):
+    """R7, k2 (j): workflow_dispatch that sjawhar, an admin, starts for pull request 59, whose author, cbarraford, reads
+    read: act true for that pull request with its head now, and the compiled `if:` of activation holds."""
+    if review_missing(report, "R7", review, ("lock",)):
+        return
+    got = run_resolve(review, "workflow_dispatch", dispatch_event(59), resolve_api(items=[PULL_59]), actor="sjawhar")
+    ran, _ = walk_review(review, got["ctx"], got["outputs"], jobs=["activation"])
+    report_resolve(report, "R7", "k2 (j), workflow_dispatch that sjawhar (admin) starts for pull request 59, whose"
+                   " author cbarraford reads read", got, resolved("review", "pull", 59, FORK_HEAD), "activation" in ran,
+                   f"; then activation runs: {'activation' in ran} (wanted True)")
+
+
+def check_r8(report, review):
+    """R8, k2 (k): workflow_dispatch that octocat, who reads read, starts for pull request 59 when its author, a-writer,
+    reads write: act false; and with those outputs no job after pre_activation runs and no gh call is made, a label
+    call included."""
+    if review_missing(report, "R8", review, ("lock",)):
+        return
+    got = run_resolve(review, "workflow_dispatch", dispatch_event(59), resolve_api(items=[by(PULL_59, "a-writer")]),
+                      actor="octocat")
+    ran, run = walk_review(review, got["ctx"], got["outputs"])
+    report_resolve(report, "R8", "k2 (k), workflow_dispatch that octocat (read) starts for pull request 59, whose"
+                   " author a-writer reads write", got, STOPPED, ran == ["pre_activation"] and not run["calls"],
+                   f"; then jobs that run {ran} (wanted pre_activation alone), gh calls {len(run['calls'])} (wanted"
+                   " none)")
+
+
+def check_r9(report, review):
+    """R9: the author is sjawhar-agent[bot], a GitHub App (type Bot, permission none, F2): workflow_dispatch of its pull
+    request 68, or issues of its issue 125 opened: act false."""
+    if review_missing(report, "R9", review, ("lock",)):
+        return
+    for case, event, payload, item in (
+            ("workflow_dispatch of pull request 68 of sjawhar-agent[bot]", "workflow_dispatch", dispatch_event(68),
+             F7_PULL_68),
+            ("issues, issue 125 of sjawhar-agent[bot] opened", "issues", opened_event(F7_ISSUE_125), F7_ISSUE_125)):
+        got = run_resolve(review, event, payload, resolve_api(items=[item]), actor="sjawhar")
+        report_resolve(report, "R9", case, got, STOPPED)
+
+
+def check_r10(report, review):
+    """R10: issue_comment by cbarraford on his open outside pull request 59: act true, task answer, and its head."""
+    if review_missing(report, "R10", review, ("lock",)):
+        return
+    got = run_resolve(review, "issue_comment", comment_event(PULL_59, "cbarraford"), resolve_api(items=[PULL_59]),
+                      actor="cbarraford")
+    report_resolve(report, "R10", "issue_comment by cbarraford on his open pull request 59", got,
+                   resolved("answer", "pull", 59, FORK_HEAD))
+
+
+def check_r11(report, review):
+    """R11: issue_comment on cbarraford's pull request 59 by another account or by an App, or by an App on its own pull
+    request 68: act false."""
+    if review_missing(report, "R11", review, ("lock",)):
+        return
+    for case, item, login, kind in (
+            ("by octocat on cbarraford's pull request 59", PULL_59, "octocat", "User"),
+            ("by sjawhar-agent[bot] on cbarraford's pull request 59", PULL_59, "sjawhar-agent[bot]", "Bot"),
+            ("by sjawhar-agent[bot] on its own pull request 68", F7_PULL_68, "sjawhar-agent[bot]", "Bot")):
+        got = run_resolve(review, "issue_comment", comment_event(item, login, kind), resolve_api(items=[item]),
+                          actor=login)
+        report_resolve(report, "R11", f"issue_comment {case}", got, STOPPED)
+
+
+def check_r12(report, review):
+    """R12: issue_comment by the author on his closed issue 7 (F7), whose first reply posted, or on his closed pull
+    request 59: act false."""
+    if review_missing(report, "R12", review, ("lock",)):
+        return
+    for case, item, login in (("by Robertboy18 on his closed issue 7", F7_ISSUE_7, "Robertboy18"),
+                              ("by cbarraford on his closed pull request 59", dict(PULL_59, state="closed"),
+                               "cbarraford")):
+        api = resolve_api(items=[item], comments=ISSUE_7_COMMENTS + [F8_COMMENT, PLAIN_REPLY])
+        got = run_resolve(review, "issue_comment", comment_event(item, login), api, actor=login)
+        report_resolve(report, "R12", f"issue_comment {case}", got, STOPPED)
+
+
+# k2 (ab): the comments of open outside issue 7 whose only comment of github-actions[bot] is gh-aw's (F8, with both
+# markers).
+GH_AW_ONLY = ISSUE_7_COMMENTS + [F8_COMMENT]
+
+
+def check_r13(report, review):
+    """R13, k2 (ab) and (ad): issue_comment by Robertboy18 on his open outside issue 7, whose only comment of
+    github-actions[bot] is gh-aw's, with both markers, and no run of issue-reply.yml titled `reply #7` succeeded: act
+    false; with also a comment of github-actions[bot] that holds neither marker, and no such run: act true."""
+    if review_missing(report, "R13", review, ("lock",)):
+        return
+    for case, comments, want in (
+            ("k2 (ab), issue_comment by Robertboy18 on his open issue 7, whose only comment of github-actions[bot] is"
+             " gh-aw's (F8, both markers), and no successful run `reply #7`", GH_AW_ONLY, STOPPED),
+            ("k2 (ad), as k2 (ab) with also a comment of github-actions[bot] that holds neither marker, and no such"
+             " run", GH_AW_ONLY + [PLAIN_REPLY], resolved("answer", "issue", 7))):
+        got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"),
+                          resolve_api(items=[OPEN_ISSUE_7], comments=comments), actor="Robertboy18")
+        report_resolve(report, "R13", case, got, want)
+
+
+def check_r14(report, review):
+    """R14: issues of Robertboy18's issue 7 opened: act true, task draft, kind issue, no head. workflow_dispatch of that
+    issue: task draft before its first reply posted, task answer after it, whether a comment that holds neither marker
+    or a successful run `reply #7` shows it."""
+    if review_missing(report, "R14", review, ("lock",)):
+        return
+    issue = [OPEN_ISSUE_7]
+    for case, event, payload, api, want in (
+            ("issues, Robertboy18's issue 7 opened", "issues", opened_event(OPEN_ISSUE_7),
+             resolve_api(items=issue, comments=GH_AW_ONLY), "draft"),
+            ("workflow_dispatch of issue 7 before its first reply posted", "workflow_dispatch", dispatch_event(7),
+             resolve_api(items=issue, comments=GH_AW_ONLY), "draft"),
+            ("workflow_dispatch of issue 7 with a reply that holds neither marker", "workflow_dispatch",
+             dispatch_event(7), resolve_api(items=issue, comments=GH_AW_ONLY + [PLAIN_REPLY]), "answer"),
+            ("workflow_dispatch of issue 7 with a reply that holds both markers and its run `reply #7`",
+             "workflow_dispatch", dispatch_event(7),
+             resolve_api(items=issue, comments=GH_AW_ONLY + [MARKED_REPLY], runs=OTHER_REPLIES + (7,)), "answer")):
+        got = run_resolve(review, event, payload, api, actor="Robertboy18" if event == "issues" else "sjawhar")
+        report_resolve(report, "R14", case, got, resolved(want, "issue", 7))
+
+
+def check_r15(report, review):
+    """R15: R7's workflow_dispatch on refs/heads/MAIN, or on refs/heads/legion/OSSV-1268.facts: act false."""
+    if review_missing(report, "R15", review, ("lock",)):
+        return
+    for ref in ("refs/heads/MAIN", "refs/heads/legion/OSSV-1268.facts"):
+        got = run_resolve(review, "workflow_dispatch", dispatch_event(59, ref), resolve_api(items=[PULL_59]),
+                          actor="sjawhar", ref=ref)
+        report_resolve(report, "R15", f"R7's workflow_dispatch with GITHUB_REF {ref}", got, STOPPED)
+
+
+def check_r16(report, review):
+    """R16: in each of three runs that act (R1's, R7's, and R14's workflow_dispatch of issue 7 with its run `reply
+    #7`), each read of the step, failing in turn, ends it non-zero with no output act true. Its outputs are exactly
+    act, task, kind, number and head, and pre_activation exposes each, in a run that acts and in one that stops (R2's).
+    Each gh call carries github.token as GH_TOKEN. Its script holds no ${{ }}, and the step names no secret."""
+    if review_missing(report, "R16", review, ("lock",)):
+        return
+    cases = (
+        ("R1's workflow_run", "workflow_run", run_event(F6_FORK_RUN), resolve_api(pulls=F3_OPEN_PULLS + [FORK_PULL]),
+         "octocat"),
+        ("R7's workflow_dispatch", "workflow_dispatch", dispatch_event(59), resolve_api(items=[PULL_59]), "sjawhar"),
+        ("R14's workflow_dispatch of issue 7 with its run `reply #7`", "workflow_dispatch", dispatch_event(7),
+         resolve_api(items=[OPEN_ISSUE_7], comments=GH_AW_ONLY + [MARKED_REPLY], runs=OTHER_REPLIES + (7,)), "sjawhar"),
+    )
+    tokens, acting = set(), None
+    for case, event, payload, api, actor in cases:
+        got = run_resolve(review, event, payload, api, actor=actor)
+        acting = acting or got
+        tokens |= {c["token"] for c in got["calls"]}
+        reads = [c["endpoint"] for c in got["calls"] if call_method(c) == "GET"]
+        broken = []
+        for endpoint in reads:
+            failed = run_resolve(review, event, payload, {**api, endpoint: GH_FAIL}, actor=actor)
+            broken.append((endpoint.removeprefix(f"repos/{REPO}/"), failed["exit"], failed["outputs"].get("act")))
+        acts = got["exit"] == 0 and got["outputs"].get("act") == "true"
+        report(acts and bool(reads) and all(e not in (0, None) and a != "true" for _, e, a in broken),
+               f"R16    {case}: {show(got['outputs'])}, exit {got['exit']} (wanted act=true, exit 0); each of its reads"
+               f" failing in turn gives (read, exit, act) {broken} (wanted a non-zero exit and no act=true for each)")
+    report(tokens == {RESOLVE_TOKEN},
+           f"R16    GH_TOKEN of the step's gh calls: {sorted(tokens, key=str)} (wanted [{RESOLVE_TOKEN!r}],"
+           " github.token)")
+    stopped = run_resolve(review, "workflow_run", run_event(F6_PUSH_RUN), resolve_api(pulls=F3_OPEN_PULLS))
+    for case, got in (("R1's run, which acts", acting), ("R2's run, which stops", stopped)):
+        report(sorted(got["outputs"]) == sorted(RESOLVE_OUTPUTS) and got["job"] == got["outputs"],
+               f"R16    {case}: the step's outputs {sorted(got['outputs'])} (wanted {sorted(RESOLVE_OUTPUTS)}), those"
+               f" of pre_activation {got['job']} (wanted the step's)")
+    step = resolve_step(review)
+    script, env = str(step.get("run") or ""), step.get("env") or {}
+    # names_store: whether the step names the secrets context (a name that CodeQL does not take for a secret, as in T3).
+    expression, names_store = "${{" in script, "secrets." in json.dumps(step)
+    report(not expression and env.get("GH_TOKEN") == "${{ github.token }}" and not names_store,
+           f"R16    the step's script holds an expression: {expression} (wanted False), its GH_TOKEN"
+           f" {env.get('GH_TOKEN')!r} (wanted '${{{{ github.token }}}}'), it names secrets.: {names_store} (wanted"
+           " False)")
+
+
+def check_r17(report, review):
+    """R17, k2 (ac): as k2 (ab), with also a successful run `reply #7` of issue-reply.yml whose comment holds both
+    markers: act true."""
+    if review_missing(report, "R17", review, ("lock",)):
+        return
+    api = resolve_api(items=[OPEN_ISSUE_7], comments=GH_AW_ONLY + [MARKED_REPLY], runs=OTHER_REPLIES + (7,))
+    got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"), api, actor="Robertboy18")
+    report_resolve(report, "R17", "k2 (ac), as k2 (ab) with also a successful run `reply #7` whose comment holds both"
+                   " markers", got, resolved("answer", "issue", 7))
+
+
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
     # `prune` runs outside the gate: it deletes old caches and checks nothing.
@@ -2611,7 +3173,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5 and W1 to W6, the job rows through the job runner (H0).
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5, W1 to W6 and R1 to R17, the job rows through the job runner (H0).
     workflows = load_all_workflows()
     review = load_review(workflows)
     action = load_action()
@@ -2637,6 +3199,23 @@ def main():
             ("W4", lambda: check_w4(report, review)),
             ("W5", lambda: check_w5(report, review)),
             ("W6", lambda: check_w6(report, review)),
+            ("R1", lambda: check_r1(report, review)),
+            ("R2", lambda: check_r2(report, review)),
+            ("R3", lambda: check_r3(report, review)),
+            ("R4", lambda: check_r4(report, review)),
+            ("R5", lambda: check_r5(report, review)),
+            ("R6", lambda: check_r6(report, review)),
+            ("R7", lambda: check_r7(report, review)),
+            ("R8", lambda: check_r8(report, review)),
+            ("R9", lambda: check_r9(report, review)),
+            ("R10", lambda: check_r10(report, review)),
+            ("R11", lambda: check_r11(report, review)),
+            ("R12", lambda: check_r12(report, review)),
+            ("R13", lambda: check_r13(report, review)),
+            ("R14", lambda: check_r14(report, review)),
+            ("R15", lambda: check_r15(report, review)),
+            ("R16", lambda: check_r16(report, review)),
+            ("R17", lambda: check_r17(report, review)),
         ):
             try:
                 fn()

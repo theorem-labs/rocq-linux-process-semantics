@@ -38,15 +38,128 @@ on:
       id: resolve
       env:
         GH_TOKEN: ${{ github.token }}
+        RUN_EVENT: ${{ github.event.workflow_run.event }}
+        RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        DISPATCH_NUMBER: ${{ inputs.number }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+        COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
       run: |
-        # Task resolve-step writes the body of this step. Until then it acts on nothing.
-        {
-          echo "act=false"
-          echo "task="
-          echo "kind="
-          echo "number="
-          echo "head="
-        } >> "$GITHUB_OUTPUT"
+        # The item of this run and the task on it, read from the GitHub API with the run's own token. The run acts
+        # only on main, and only for an open item whose author is no GitHub App and has no write access to this
+        # repository, whoever started the run (dispatch://OSSV-1268/spec, R1). The values of the event come in through
+        # env alone. A read that fails ends the step, so the run fails and posts nothing.
+        set -euo pipefail
+        stop() {
+          echo "The run acts on nothing: $1."
+          printf '%s\n' act=false task= kind= number= head= >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+        if [ "$GITHUB_REF" != refs/heads/main ]; then
+          stop "it runs on $GITHUB_REF, not on refs/heads/main"
+        fi
+        repo=$GITHUB_REPOSITORY
+        head=
+        posted=false
+        case $GITHUB_EVENT_NAME in
+          workflow_run)
+            if [ "$RUN_EVENT" != pull_request ]; then
+              stop "the run of CI is of the event $RUN_EVENT, not of pull_request"
+            fi
+            # The run of a fork's head lists no pull request, so the item is the one open pull request into main
+            # whose head commit, head repository and head branch are those of the run.
+            pulls=$(gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[]')
+            found=$(jq -cs --arg sha "$RUN_HEAD_SHA" --arg repository "$RUN_HEAD_REPOSITORY" \
+              --arg branch "$RUN_HEAD_BRANCH" 'map(select(.base.ref == "main" and .head.sha == $sha
+                and .head.repo.full_name == $repository and .head.ref == $branch))' <<< "$pulls")
+            count=$(jq length <<< "$found")
+            if [ "$count" != 1 ]; then
+              stop "$count open pull requests into main have the head of the run"
+            fi
+            item=$(jq -r '.[0] | [.number, .state, .user.login, .user.type, "pull"] | @tsv' <<< "$found")
+            task=review
+            head=$RUN_HEAD_SHA
+            ;;
+          workflow_dispatch | issues | issue_comment)
+            number=$ISSUE_NUMBER
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              number=$DISPATCH_NUMBER
+            fi
+            # The number goes into each endpoint, so it must be a whole number.
+            if ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::The number of the item is not a positive whole number."
+              exit 1
+            fi
+            item=$(gh api "repos/$repo/issues/$number" --jq \
+              '[.number, .state, .user.login, .user.type, if has("pull_request") then "pull" else "issue" end] | @tsv')
+            ;;
+          *)
+            stop "it runs on the event $GITHUB_EVENT_NAME"
+            ;;
+        esac
+        IFS=$'\t' read -r number state author type kind <<< "$item"
+        if [ "$state" != open ]; then
+          stop "$kind $number is $state"
+        fi
+        if [ "$type" = Bot ]; then
+          stop "the author of $kind $number, $author, is a GitHub App"
+        fi
+        if [ "$GITHUB_EVENT_NAME" = issue_comment ] && [ "$COMMENT_AUTHOR" != "$author" ]; then
+          stop "the comment is not by $author, the author of $kind $number"
+        fi
+        # GitHub gives the permission write for the role maintain.
+        permission=$(gh api "repos/$repo/collaborators/$author/permission" --jq .permission)
+        case $permission in
+          admin | maintain | write)
+            stop "the author of $kind $number, $author, has the permission $permission"
+            ;;
+        esac
+        if [ "$kind" = issue ] && [ "$GITHUB_EVENT_NAME" != issues ]; then
+          # The first reply to an issue has posted once issue-reply.yml posted it: a comment of github-actions[bot]
+          # that holds neither marker that gh-aw puts on each comment of this workflow, or a successful run of
+          # issue-reply.yml titled `reply #<number>`, which only a maintainer or the OSSV controller starts, whatever
+          # the reply holds (dispatch://OSSV-1268/comment/14eaff16-cae9-4b37-8ac8-01c5d2c1b1c8).
+          plain=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" --jq '.[]
+            | select(.user.login == "github-actions[bot]")
+            | select((.body // "")
+              | (contains("<!-- gh-aw-agentic-workflow:") or contains("<!-- gh-aw-execution:")) | not)
+            | .id')
+          if [ -n "$plain" ]; then
+            posted=true
+          else
+            runs="repos/$repo/actions/workflows/issue-reply.yml/runs?status=success&per_page=100"
+            titles=$(gh api --paginate "$runs" --jq '.workflow_runs[].display_title')
+            if grep -Fqx -- "reply #$number" <<< "$titles"; then
+              posted=true
+            fi
+          fi
+        fi
+        case $GITHUB_EVENT_NAME in
+          workflow_dispatch)
+            task=review
+            if [ "$kind" = issue ]; then
+              task=draft
+              if [ "$posted" = true ]; then
+                task=answer
+              fi
+            fi
+            ;;
+          issues)
+            task=draft
+            ;;
+          issue_comment)
+            if [ "$kind" = issue ] && [ "$posted" != true ]; then
+              stop "the first reply to issue $number has not posted"
+            fi
+            task=answer
+            ;;
+        esac
+        # The head of a pull request is the head that the API gives now, but on workflow_run, the head of the run.
+        if [ "$kind" = pull ] && [ -z "$head" ]; then
+          head=$(gh api "repos/$repo/pulls/$number" --jq .head.sha)
+        fi
+        printf '%s\n' act=true "task=$task" "kind=$kind" "number=$number" "head=$head" >> "$GITHUB_OUTPUT"
 if: needs.pre_activation.outputs.act == 'true'
 concurrency:
   group: review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}
