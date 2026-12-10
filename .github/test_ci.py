@@ -66,11 +66,13 @@ Job runner (H0), for the rows of issue-reply.yml and of review.lock.yml: `run_jo
 case names, each after the jobs it needs, with the results and outputs that the case gives for the jobs it does not run.
 It evaluates each job's `if:` against the case's context with the results and outputs of the jobs it needs, and then
 each step's `if:` with the outputs of the steps before it; an `if:` that names no status function also needs each of
-those jobs, or each step before it, to have succeeded, as GitHub's implied success() does. It runs each `run:` step
-under `bash --noprofile --norc -eo pipefail`, with its env filled in by the evaluator, GitHub's variables, files of its
-own for GITHUB_OUTPUT and GITHUB_STEP_SUMMARY, and a stand-in `gh` first on PATH. The stand-in answers each endpoint
-from the case, fails each call that the case marks to fail, and records each call's method, endpoint, fields, --input
-body and GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
+those jobs, or each step before it, to have succeeded, as GitHub's implied success() does. A job that the case stands
+in for (gh-aw's own jobs) gets its `if:` evaluated so, and ends with the result and outputs that the case gives it
+without running a step. It runs each `run:` step under `bash --noprofile --norc -eo pipefail`, with its env filled in
+by the evaluator, GitHub's variables, files of its own for GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and GITHUB_ENV (whose
+variables the steps after it get), and a stand-in `gh` first on PATH. The stand-in answers each endpoint from the case,
+fails each call that the case marks to fail, and records each call's method, endpoint, fields, --input body and
+GH_TOKEN; `writes` picks the calls that write. The runner stands in for actions/create-github-app-token,
 actions/upload-artifact and gh-aw's download of the agent's output; any other `uses:` step in a job that runs fails
 the row.
 
@@ -84,6 +86,27 @@ issue-reply.yml (I1 to I5), run with GITHUB_REPOSITORY set to this repository an
 - I5: the file starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is `reply #7`
   for number 7; its permissions are issues: write at the top and no job sets its own; it names no `secrets.`, no
   anthropic and no claude; and its one token is github.token.
+
+review.md and review.lock.yml (W1 to W6), read with yq; each row fails while a file that it reads does not exist:
+- W1: one line for each value of review.md's frontmatter that plan task review-workflow lists (name, run-name, on with
+  the comment on its branches, roles and no skip-roles, on.permissions, on.steps, jobs.pre-activation.outputs, the
+  plain jobs withdraw, verdict and draft with their outputs and needs, if, concurrency, user-rate-limit, permissions,
+  engine with the four ids of its auth present, checkout, steps, tools and each key of safe-outputs); and of the lock
+  file: gh-aw v1.4.8 and strict in its header, the time limits, no issues: write in conclusion, no ANTHROPIC_API_KEY
+  in its manifest, the files that the prompt runtime-imports, each of which exists, the values that the prompt gives
+  the model (withdraw's import_key bound late in the agent job), and no `pr merge` and no `Enrollment review`.
+- W2: no step checks out a pull request's code: no step checkout-pr, and no actions/checkout whose ref or repository
+  comes from a pull request or from workflow_run.head_*.
+- W3: each github-token of safe_outputs and conclusion is secrets.GITHUB_TOKEN, and neither names GH_AW_GITHUB_TOKEN.
+- W4: the job graph, walked with the job runner, which stands in for each of gh-aw's jobs. With pre_activation's
+  output act false, on each of the four events, only pre_activation runs and no gh call is made (k2 (k)). With act true
+  and the task answer, activation, withdraw and the agent run, and withdraw makes no call that writes but the label
+  calls that R2 gives it (spec version 13).
+- W5: only withdraw and verdict have an environment, post, and no job that has one holds id-token: write; review.md
+  sets no safe-outputs.environment (k1 (11)).
+- W6: verdict needs detection and withdraw, draft needs detection, and the `if:` of each holds gh-aw's detection
+  condition; withdraw needs no job that runs after activation and its `if:` holds no detection condition; each of the
+  three has timeout-minutes 10; and the agent needs withdraw (k1 (12)).
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -140,6 +163,60 @@ REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
 # I1 to I5: the workflow that posts an approved reply, and the token that its rows give as github.token.
 ISSUE_REPLY = "issue-reply.yml"
 ISSUE_REPLY_TOKEN = "workflow-token-stub"
+# W1 to W6: the review workflow, the lock file that gh-aw v1.4.8 compiles from it, and the events it starts on.
+REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
+REVIEW_LOCK = "review.lock.yml"
+REVIEW_EVENTS = ("workflow_run", "workflow_dispatch", "issues", "issue_comment")
+# Any id: the compiled `if:` of activation compares the repository of a workflow_run with github.repository_id.
+REPO_ID = 1
+# The plain jobs of the frontmatter's `jobs:`, which the job runner runs; W4 stands in for each other job but
+# pre_activation. The jobs that run after activation, of which withdraw needs none (k1 (3) and (12)).
+PLAIN_JOBS = ("withdraw", "verdict", "draft")
+AFTER_ACTIVATION = ("agent", "detection", "safe_outputs", "verdict", "draft", "conclusion")
+# The outputs of the step that resolves the item, which jobs.pre-activation.outputs exposes.
+RESOLVE_OUTPUTS = ("act", "task", "kind", "number", "head")
+# The ids of engine.auth that W1 finds present; it does not read their values, which dispatch://OSSV-1271 gives.
+AUTH_IDS = ("federation-rule-id", "organization-id", "service-account-id", "workspace-id")
+# The Linux and QEMU that the agent job's step "Gather the Linux and QEMU source" fetches (the base's review.yml), and
+# the parts of its script that put them in .review/linux and .review/qemu with each agent file removed.
+LINUX_COMMIT = "1f99e9ab748fc5c32120de9c4eca31abfe54a4d5"
+QEMU_COMMIT = "e3ad0582fdcec5c194835b0b4e8342cdc197b5cb"
+GATHER_PARTS = (
+    "out=.review",
+    'fetch "$out/linux" "$LINUX_URL" "$LINUX_COMMIT"',
+    'fetch "$out/qemu" "$QEMU_URL" "$QEMU_COMMIT"',
+    "-iname 'CLAUDE*.md' -o -iname 'AGENTS*.md' -o -iname .claude",
+)
+# What the comment on on.workflow_run.branches says, and the decision it links.
+BRANCHES_SAYS = "`a?**` matches every branch name, as `**` does"
+BRANCHES_DECISION = "dispatch://OSSV-1268/comment/a6fe6e24-0a99-4658-b5de-c6604ba4ffa5"
+# The keys of safe-outputs: no environment, no jobs and no other safe output.
+SAFE_OUTPUT_KEYS = ("github-token", "timeout-minutes", "report-failure-as-issue", "report-issues",
+                    "submit-pull-request-review", "create-pull-request-review-comment", "add-comment", "add-labels",
+                    "remove-labels", "scripts")
+# The files that the prompt imports at run time: the rules files, the three skills and the reference and example files
+# that they name (not write-to-maintainer/judge.md).
+RUNTIME_IMPORTS = (
+    ".github/review.md",
+    ".github/review-answer.md",
+    ".github/review/skills/asd-ste100/SKILL.md",
+    ".github/review/skills/asd-ste100/references/writing-rules.md",
+    ".github/review/skills/asd-ste100/examples/before-after.md",
+    ".github/review/skills/ce-noslop/SKILL.md",
+    ".github/review/skills/ce-noslop/references/patterns.md",
+    ".github/review/skills/ce-noslop/references/terminology.md",
+    ".github/review/skills/write-to-maintainer/SKILL.md",
+)
+# What the prompt gives the model: the outputs of the resolve step and withdraw's import_key, the words of the rules
+# files for a key that withdraw does not find, and the two script tools.
+PROMPT_PARTS = tuple(f"${{{{ needs.pre_activation.outputs.{k} }}}}" for k in ("task", "kind", "number", "head")) + (
+    "${{ needs.withdraw.outputs.import_key }}", "the import key is absent", "`review_verdict`", "`issue_draft`")
+# gh-aw's condition on a plain job that needs detection: detection accepted the agent's output.
+DETECTION_CONDITIONS = ("needs.detection.result == 'success'", "needs.detection.outputs.detection_success == 'true'")
+# A step's ref or repository that names a pull request's code (W2).
+PR_CODE_RE = re.compile(r"pull_request|workflow_run\.head_|head_ref|\.head\.(?:sha|ref)|refs/pull/")
+# The label calls of an item that withdraw makes on every run for an outside item (spec version 13, R2).
+LABEL_CALL_RE = re.compile(rf"^repos/{re.escape(REPO)}/issues/[0-9]+/labels(?:/[^/]+)?$")
 # H0: the actions that the job runner stands in for, by the part of a step's `uses:` before its `@`. A job that runs a
 # step of any other action fails its row, so that a new step cannot pass unseen.
 APP_TOKEN_ACTION = "actions/create-github-app-token"
@@ -811,7 +888,7 @@ def job_order(wf, jobs, given):
     return order
 
 
-def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None):
+def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None):
     """H0, the job runner: run the jobs JOBS of the workflow WF (when None, each of its jobs that GIVEN does not hold),
     each after the jobs it needs, as GitHub runs them on the event that CTX describes. CTX holds the contexts that
     evaluate looks up (github.*, inputs.*, secrets.*).
@@ -819,12 +896,14 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None):
     GIVEN maps each job that the case stands in for, one the runner does not run (gh-aw's agent, say), to its
     {"result": ..., "outputs": {...}}. A job runs when its `if:` holds against CTX with needs.<job>.result and
     needs.<job>.outputs.* of each job it needs, success() true when each of those succeeded and failure() true when one
-    failed; else it is skipped. In a job that runs, a step runs when its `if:` holds against the same context with env.*
-    of the workflow and the job, steps.<id>.outputs.* and steps.<id>.outcome of the steps before it, and success() true
-    while no step before it failed. A `run:` step runs in the job's own working directory under
-    `bash --noprofile --norc -eo pipefail`, with GitHub's variables that CTX gives (RUNNER_VARIABLES), the env of the
-    workflow, the job and the step filled in by the evaluator, files of its own for GITHUB_OUTPUT and
-    GITHUB_STEP_SUMMARY, and the stand-in gh first on PATH. The job's `outputs:`, filled in, feed the jobs after it.
+    failed; else it is skipped. STAND_INS maps each job of JOBS whose `if:` the runner evaluates so but whose steps it
+    does not run (gh-aw's own jobs, say) to the {"result": ..., "outputs": {...}} that it ends with when its `if:`
+    holds. In a job that runs, a step runs when its `if:` holds against the same context with env.* of the workflow and
+    the job, steps.<id>.outputs.* and steps.<id>.outcome of the steps before it, and success() true while no step
+    before it failed. A `run:` step runs in the job's own working directory under `bash --noprofile --norc -eo
+    pipefail`, with GitHub's variables that CTX gives (RUNNER_VARIABLES), the env of the workflow, the job and the step
+    filled in by the evaluator, files of its own for GITHUB_OUTPUT and GITHUB_STEP_SUMMARY, and the stand-in gh first on
+    PATH. The job's `outputs:`, filled in, feed the jobs after it.
 
     API maps each endpoint to the stand-in gh's answer, which it gets as JSON, or to GH_FAIL, which makes the call fail.
     AGENT_OUTPUT maps each name of AGENT_OUTPUT_FILES to the text that gh-aw's download of the agent's output puts in
@@ -833,7 +912,7 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None):
     Returns {"jobs": {id: {"result", "outputs", "steps", "calls"}}, "calls", "app_tokens", "artifacts"}: each job of
     GIVEN and of JOBS, with the steps and gh calls of each job that ran; every gh call, in order; the `with:` of each
     app token step; and each artifact uploaded, as {"name", "files"}, with each file's bytes."""
-    given = given or {}
+    given, stand_ins = given or {}, stand_ins or {}
     order = job_order(wf, list(wf.get("jobs") or {}) if jobs is None else jobs, given)
     tmp = tempfile.mkdtemp(prefix="test-ci-jobs-")
     try:
@@ -864,11 +943,14 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None):
                 jctx[f"needs.{need}.result"] = done["result"]
                 jctx.update({f"needs.{need}.outputs.{k}": v for k, v in done["outputs"].items()})
             jctx.update(success=all(r == "success" for r in results), failure="failure" in results, cancelled=False)
-            if condition_holds(job.get("if"), jctx):
+            if not condition_holds(job.get("if"), jctx):
+                ran = {"result": "skipped", "outputs": {}, "steps": [], "calls": []}
+            elif jid in stand_ins:
+                ran = {"result": stand_ins[jid]["result"], "outputs": dict(stand_ins[jid].get("outputs") or {}),
+                       "steps": [], "calls": []}
+            else:
                 ran = _run_job(wf, job, jid, jctx, os.path.join(tmp, "jobs", jid), bindir, api_dir, agent_output, run)
                 run["calls"] += ran["calls"]
-            else:
-                ran = {"result": "skipped", "outputs": {}, "steps": [], "calls": []}
             run["jobs"][jid] = ran
         return run
     finally:
@@ -897,6 +979,7 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, agent_output, run):
         "RUNNER_TEMP": temp,
         "RUNNER_OS": "Linux",
         "GITHUB_WORKSPACE": workdir,
+        "GITHUB_SERVER_URL": "https://github.com",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "STAND_IN_GH_API": api_dir,
@@ -914,10 +997,11 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, agent_output, run):
         steps.append(step)
         if condition_holds(st.get("if"), ctx):
             if "run" in st:
-                out_path, summary_path = (os.path.join(temp, f"{name}-{n}") for name in ("output", "summary"))
-                for path in (out_path, summary_path):
+                paths = [os.path.join(temp, f"{name}-{n}") for name in ("output", "summary", "env")]
+                for path in paths:
                     open(path, "w").close()
-                step_env = dict(env, GITHUB_OUTPUT=out_path, GITHUB_STEP_SUMMARY=summary_path)
+                out_path, summary_path, env_path = paths
+                step_env = dict(env, GITHUB_OUTPUT=out_path, GITHUB_STEP_SUMMARY=summary_path, GITHUB_ENV=env_path)
                 step_env.update({str(k): as_text(eval_value(v, ctx)) for k, v in (st.get("env") or {}).items()})
                 r = subprocess.run(
                     ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", interpolate(st["run"], ctx)],
@@ -926,6 +1010,9 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, agent_output, run):
                 with open(summary_path, encoding="utf-8") as f:
                     step.update(exit=r.returncode, stdout=r.stdout, stderr=r.stderr, summary=f.read(),
                                 outputs=outputs(out_path))
+                # What the step wrote to GITHUB_ENV is in the env of each step after it, as env.* too.
+                for k, v in outputs(env_path).items():
+                    env[k] = ctx[f"env.{k}"] = v
                 ok = r.returncode == 0
             else:
                 ok = _stand_in_action(st, ctx, workdir, agent_output, run, step)
@@ -2124,6 +2211,346 @@ def check_i5(report, wf):
     )
 
 
+def flatten(prefix, value):
+    """{PREFIX: VALUE} and, for a dict VALUE, PREFIX.<key> of each of its values the same way: the names that evaluate
+    looks contexts up by."""
+    out = {prefix: value}
+    if isinstance(value, dict):
+        for k, v in value.items():
+            out.update(flatten(f"{prefix}.{k}", v))
+    return out
+
+
+def review_context(event):
+    """The context of a run of review.lock.yml on main on EVENT, one of REVIEW_EVENTS: the run of CI 4242 of a fork's
+    pull request, or item 7, with the values that the run-name and the compiled `if:` of each job read."""
+    ctx = {"github.event_name": event, "github.ref": "refs/heads/main", "github.ref_name": "main",
+           "github.repository": REPO, "github.repository_id": REPO_ID, "github.run_id": "99", "github.actor": "octocat"}
+    if event == "workflow_run":
+        ctx.update(flatten("github.event.workflow_run", {
+            "id": 4242, "event": "pull_request", "head_sha": "c" * 40, "head_branch": "patch-1",
+            "repository": {"id": REPO_ID, "full_name": REPO, "fork": False}, "head_repository": {"full_name": FORK}}))
+    elif event == "workflow_dispatch":
+        ctx.update(flatten("inputs", {"number": "7"}))
+    else:
+        ctx.update(flatten("github.event.issue", {"number": 7}))
+    return ctx
+
+
+def load_review(workflows):
+    """review.md and review.lock.yml as W1 to W6 read them: {"front": the frontmatter of review.md, read with yq,
+    "front_text": its text, "body": the prompt below it, "lock": review.lock.yml as WORKFLOWS holds it, "lock_text": its
+    text}. Each part of a file that does not exist, or of review.md without a frontmatter, is None."""
+    review = dict.fromkeys(("front", "front_text", "body", "lock_text"))
+    review["lock"] = workflows.get(REVIEW_LOCK)
+    if os.path.isfile(REVIEW_MD):
+        with open(REVIEW_MD, encoding="utf-8") as f:
+            parts = re.fullmatch(r"---\n(.*?\n)---\n(.*)", f.read(), re.S)
+        if parts:
+            review["front_text"], review["body"] = parts.groups()
+            r = subprocess.run(["yq", "--front-matter=extract", "-o=json", ".", REVIEW_MD],
+                               capture_output=True, text=True, check=True)
+            review["front"] = json.loads(r.stdout)
+    if review["lock"] is not None:
+        with open(os.path.join(WORKFLOWS_DIR, REVIEW_LOCK), encoding="utf-8") as f:
+            review["lock_text"] = f.read()
+    return review
+
+
+def review_missing(report, row, review, parts):
+    """Report ROW as failed and return True when a part of PARTS ("front", "lock") of REVIEW is missing."""
+    names = {"front": "review.md with its frontmatter", "lock": REVIEW_LOCK}
+    missing = [names[p] for p in parts if review[p] is None]
+    if missing:
+        report(False, f"{row:6} {' and '.join(missing)} {'do' if len(missing) > 1 else 'does'} not exist")
+    return bool(missing)
+
+
+def branches_comment(front_text):
+    """The comment right above the `branches:` line of on.workflow_run in the frontmatter text FRONT_TEXT, as one
+    line."""
+    lines = front_text.splitlines()
+    start = next((n for n, line in enumerate(lines) if re.fullmatch(r"\s+workflow_run:\s*", line)), len(lines))
+    at = next((n for n in range(start + 1, len(lines)) if re.match(r"\s+branches:", lines[n])), None)
+    comment = []
+    while at and lines[at - 1].strip().startswith("#"):
+        at -= 1
+        comment.insert(0, lines[at].strip().lstrip("#").strip())
+    return " ".join(comment)
+
+
+def lock_header(lock_text, name):
+    """The JSON of the header line `# gh-aw-<NAME>: {...}` of a lock file, or {} when it has none."""
+    found = re.search(rf"^# gh-aw-{name}: (\{{.*\}})$", lock_text, re.M)
+    return json.loads(found.group(1)) if found else {}
+
+
+def holds_write(permissions, scope):
+    """Whether a job's PERMISSIONS give SCOPE write."""
+    return permissions == "write-all" or isinstance(permissions, dict) and permissions.get(scope) == "write"
+
+
+def keys_of(value):
+    """Each key of each dict in VALUE, at any depth."""
+    if isinstance(value, dict):
+        return [k for key, v in value.items() for k in [key] + keys_of(v)]
+    if isinstance(value, list):
+        return [k for v in value for k in keys_of(v)]
+    return []
+
+
+def check_w1(report, review):
+    """W1, R1's inventory: one line for each value of review.md's frontmatter that plan task review-workflow lists, the
+    frontmatter needs, and of review.lock.yml: its header, its time limits, conclusion's permissions, its manifest of
+    secrets, the runtime imports of the prompt and what the prompt gives the model, and no merge."""
+    if review_missing(report, "W1", review, ("front", "lock")):
+        return
+    front, lock, lock_text, body = review["front"], review["lock"], review["lock_text"], review["body"]
+    on, fjobs, safe = front.get("on") or {}, front.get("jobs") or {}, front.get("safe-outputs") or {}
+    tools, engine, ljobs = front.get("tools") or {}, front.get("engine") or {}, lock.get("jobs") or {}
+
+    def value(what, got, want):
+        report(got == want, f"W1     {what}: {got!r}" + ("" if got == want else f" (wanted {want!r})"))
+
+    value("name", front.get("name"), "review")
+    names = {e: interpolate(str(front.get("run-name") or ""), review_context(e)) for e in REVIEW_EVENTS}
+    report(names["workflow_run"] == "Review of run 4242" and names["workflow_dispatch"] == "Pull request 7"
+           and all(re.search(r"\b7\b", names[e]) for e in ("issues", "issue_comment")),
+           f"W1     run-name for run 4242 of CI and item 7: {names} (wanted 'Review of run 4242' on workflow_run,"
+           " 'Pull request 7' on workflow_dispatch, and the number 7 on issues and issue_comment)")
+    value("on.workflow_run", on.get("workflow_run"),
+          {"workflows": ["CI"], "types": ["completed"], "branches": ["a?**"]})
+    comment = branches_comment(review["front_text"])
+    report(BRANCHES_SAYS in comment and BRANCHES_DECISION in comment,
+           f"W1     the comment on on.workflow_run.branches says that {BRANCHES_SAYS}: {BRANCHES_SAYS in comment},"
+           f" and links {BRANCHES_DECISION}: {BRANCHES_DECISION in comment}")
+    value("on.issues", on.get("issues"), {"types": ["opened"]})
+    value("on.issue_comment", on.get("issue_comment"), {"types": ["created"]})
+    dispatch = on.get("workflow_dispatch")
+    value("the inputs of on.workflow_dispatch", sorted((dispatch.get("inputs") or {}) if isinstance(dispatch, dict)
+                                                       else []), ["number"])
+    value("on.roles", on.get("roles"), "all")
+    value("the skip-roles keys", [k for k in keys_of(front) if k == "skip-roles"], [])
+    value("on.permissions", on.get("permissions"), {"pull-requests": "read", "issues": "read"})
+    value("on.steps (name, id)", [(s.get("name"), s.get("id")) for s in on.get("steps") or []],
+          [("Resolve the item", "resolve")])
+    want_outputs = {k: f"${{{{ steps.resolve.outputs.{k} }}}}" for k in RESOLVE_OUTPUTS}
+    value("jobs.pre-activation.outputs", (fjobs.get("pre-activation") or {}).get("outputs"), want_outputs)
+    lock_outputs = (ljobs.get("pre_activation") or {}).get("outputs") or {}
+    value("those outputs of pre_activation in the lock file", {k: lock_outputs.get(k) for k in RESOLVE_OUTPUTS},
+          want_outputs)
+    want_jobs = {
+        "withdraw": {"needs": ["activation", "pre_activation"], "runs-on": "ubuntu-latest", "environment": "post",
+                     "timeout-minutes": 10, "permissions": {"checks": "read", "issues": "write"}},
+        "verdict": {"needs": ["agent", "detection", "withdraw"], "runs-on": "ubuntu-latest", "environment": "post",
+                    "timeout-minutes": 10, "permissions": {"pull-requests": "read"}},
+        "draft": {"needs": ["agent", "detection"], "runs-on": "ubuntu-latest", "environment": None,
+                  "timeout-minutes": 10, "permissions": {"issues": "read"}},
+    }
+    for jid, want in want_jobs.items():
+        job = fjobs.get(jid) or {}
+        value(f"jobs.{jid}", dict({k: job.get(k) for k in want}, needs=sorted(needs_of(job))), want)
+    withdraw_outputs = (fjobs.get("withdraw") or {}).get("outputs") or {}
+    key_output = str(withdraw_outputs.get("import_key"))
+    report({k: withdraw_outputs.get(k) for k in ("number", "head", "task")}
+           == {k: f"${{{{ needs.pre_activation.outputs.{k} }}}}" for k in ("number", "head", "task")}
+           and re.fullmatch(r"\$\{\{ steps\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+ \}\}", key_output) is not None,
+           f"W1     jobs.withdraw.outputs: {withdraw_outputs} (wanted number, head and task from"
+           " needs.pre_activation.outputs, and import_key from a step)")
+    needs = {j: set(needs_of(fjobs.get(j) or {})) for j in PLAIN_JOBS}
+    report({"detection", "withdraw"} <= needs["verdict"] and "detection" in needs["draft"]
+           and not needs["withdraw"] & set(AFTER_ACTIVATION),
+           f"W1     frontmatter needs: verdict {sorted(needs['verdict'])} (wanted detection and withdraw among them),"
+           f" draft {sorted(needs['draft'])} (wanted detection among them), withdraw {sorted(needs['withdraw'])}"
+           " (wanted no job that runs after activation)")
+    value("if", front.get("if"), "needs.pre_activation.outputs.act == 'true'")
+    value("concurrency", front.get("concurrency"), {
+        "group": "review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}",
+        "cancel-in-progress": False, "queue": "max"})
+    value("user-rate-limit", front.get("user-rate-limit"),
+          {"max-runs-per-window": 10, "window": 180, "events": ["issues", "issue_comment"]})
+    value("permissions", front.get("permissions"), {"contents": "read", "pull-requests": "read", "issues": "read",
+                                                    "actions": "read", "checks": "read", "id-token": "write"})
+    auth = engine.get("auth") or {}
+    value("engine.id, engine.auth.type and engine.auth.provider",
+          [engine.get("id"), auth.get("type"), auth.get("provider")], ["claude", "github-oidc", "anthropic"])
+    value("the ids of engine.auth that are present", [k for k in AUTH_IDS if k in auth], list(AUTH_IDS))
+    value("checkout", front.get("checkout"), {"pull-request": False})
+    steps = front.get("steps") or []
+    gather = steps[0] if len(steps) == 1 else {}
+    env, script = gather.get("env") or {}, str(gather.get("run") or "")
+    missing = [part for part in GATHER_PARTS if part not in script]
+    report([s.get("name") for s in steps] == ["Gather the Linux and QEMU source"] and not missing
+           and [env.get("LINUX_COMMIT"), env.get("QEMU_COMMIT")] == [LINUX_COMMIT, QEMU_COMMIT],
+           f"W1     steps {[s.get('name') for s in steps]} (wanted 'Gather the Linux and QEMU source' alone), with"
+           f" LINUX_COMMIT {env.get('LINUX_COMMIT')!r} and QEMU_COMMIT {env.get('QEMU_COMMIT')!r} (wanted"
+           f" {LINUX_COMMIT!r} and {QEMU_COMMIT!r}), parts of the fetch missing from its script {missing}")
+    value("tools.github", tools.get("github"),
+          {"min-integrity": "none", "toolsets": ["context", "repos", "issues", "pull_requests", "actions"]})
+    value("tools.bash", tools.get("bash"), ["cat", "grep", "ls", "head", "tail", "wc", "sort", "uniq"])
+    value("tools.cli-proxy", tools.get("cli-proxy"), False)
+    value("the tools (no edit)", sorted(tools), ["bash", "cli-proxy", "github"])
+    value("safe-outputs.environment", safe.get("environment"), None)
+    value("safe-outputs.github-token", safe.get("github-token"), "${{ secrets.GITHUB_TOKEN }}")
+    value("safe-outputs.timeout-minutes", safe.get("timeout-minutes"), 15)
+    value("safe-outputs.report-failure-as-issue", safe.get("report-failure-as-issue"), False)
+    value("safe-outputs.report-issues", safe.get("report-issues"), False)
+    value("safe-outputs.submit-pull-request-review", safe.get("submit-pull-request-review"),
+          {"allowed-events": ["COMMENT"], "target": "*"})
+    value("safe-outputs.create-pull-request-review-comment", safe.get("create-pull-request-review-comment"),
+          {"max": 100, "target": "*"})
+    value("safe-outputs.add-comment", safe.get("add-comment"), {"target": "*", "max": 1})
+    value("safe-outputs.add-labels", safe.get("add-labels"),
+          {"allowed": ["waits-on-author", "waits-on-theorem"], "create-if-missing": True, "target": "*"})
+    value("safe-outputs.remove-labels", safe.get("remove-labels"),
+          {"allowed": ["waits-on-author", "waits-on-theorem", "review-held"], "target": "*"})
+    scripts = {name: {"inputs": {i: (d or {}).get("type") for i, d in ((s or {}).get("inputs") or {}).items()},
+                      "script": str((s or {}).get("script") or "").strip()}
+               for name, s in (safe.get("scripts") or {}).items()}
+    value("safe-outputs.scripts", scripts, {
+        "review-verdict": {"inputs": {"verdict": "string"}, "script": "return { success: true };"},
+        "issue-draft": {"inputs": {"text": "string"}, "script": "return { success: true };"}})
+    value("the keys of safe-outputs (no jobs, no other safe output)", sorted(safe), sorted(SAFE_OUTPUT_KEYS))
+    meta = lock_header(lock_text, "metadata")
+    value("the lock file's compiler_version and strict", [meta.get("compiler_version"), meta.get("strict")],
+          ["v1.4.8", True])
+    value("the lock file's timeout-minutes", {j: (ljobs.get(j) or {}).get("timeout-minutes") for j in (
+        "agent", "detection", "safe_outputs") + PLAIN_JOBS},
+        {"agent": 60, "detection": 10, "safe_outputs": 15, "withdraw": 10, "verdict": 10, "draft": 10})
+    conclusion = (ljobs.get("conclusion") or {}).get("permissions")
+    report(conclusion is not None and not holds_write(conclusion, "issues"),
+           f"W1     the lock file's conclusion holds no issues: write (permissions {conclusion!r})")
+    secrets = lock_header(lock_text, "manifest").get("secrets")
+    report(isinstance(secrets, list) and "ANTHROPIC_API_KEY" not in secrets,
+           f"W1     the lock file's manifest of secrets names no ANTHROPIC_API_KEY (secrets {secrets!r})")
+    imports = re.findall(r"\{\{#runtime-import\s+(\S+?)\s*\}\}", body)
+    absent = [path for path in imports if not os.path.isfile(os.path.join(ROOT, path))]
+    report(imports == list(RUNTIME_IMPORTS) and not absent,
+           f"W1     the prompt runtime-imports {imports} (wanted {list(RUNTIME_IMPORTS)}), of which do not exist"
+           f" {absent} (wanted none)")
+    agent_steps = (ljobs.get("agent") or {}).get("steps") or []
+    deferred = sorted(k for st in agent_steps for k, v in (st.get("env") or {}).items()
+                      if k.startswith("GH_AW_DEFERRED_") and v == "${{ needs.withdraw.outputs.import_key }}")
+    unsaid = [part for part in PROMPT_PARTS if part not in body]
+    report(not unsaid and bool(deferred),
+           f"W1     the prompt gives the model the outputs of the resolve step and withdraw's import_key (not said:"
+           f" {unsaid}), and the agent job binds import_key late ({deferred})")
+    merges = [word for word in ("pr merge", "Enrollment review") if word in lock_text]
+    report(not merges, f"W1     the lock file names no `pr merge` and no `Enrollment review` (found: {merges})")
+
+
+def check_w2(report, review):
+    """W2: no step of review.lock.yml checks out a pull request's code: no step with the id checkout-pr, and no
+    actions/checkout whose ref or repository comes from a pull request or from workflow_run.head_*."""
+    if review_missing(report, "W2", review, ("lock",)):
+        return
+    checkouts, pr_steps, pr_code = 0, [], []
+    for jid, job in (review["lock"].get("jobs") or {}).items():
+        for st in job.get("steps") or []:
+            if st.get("id") == "checkout-pr":
+                pr_steps.append(jid)
+            if str(st.get("uses") or "").split("@", 1)[0] == "actions/checkout":
+                checkouts += 1
+                pr_code += [f"{jid} {field} {value!r}" for field, value in (st.get("with") or {}).items()
+                            if field in ("ref", "repository") and PR_CODE_RE.search(str(value))]
+    report(not pr_steps and not pr_code,
+           f"W2     {REVIEW_LOCK} with {checkouts} actions/checkout steps: jobs with a step checkout-pr {pr_steps}"
+           f" (wanted none), checkouts of a pull request's code {pr_code} (wanted none)")
+
+
+def check_w3(report, review):
+    """W3: each github-token of the jobs safe_outputs and conclusion is secrets.GITHUB_TOKEN, and neither job names
+    GH_AW_GITHUB_TOKEN."""
+    if review_missing(report, "W3", review, ("lock",)):
+        return
+    for jid in ("safe_outputs", "conclusion"):
+        job = (review["lock"].get("jobs") or {}).get(jid)
+        text = json.dumps(job)
+        tokens = sorted({(st.get("with") or {})["github-token"] for st in (job or {}).get("steps") or []
+                         if "github-token" in (st.get("with") or {})})
+        named = re.search(r"\bGH_AW_GITHUB_TOKEN\b", text) is not None
+        report(job is not None and tokens == ["${{ secrets.GITHUB_TOKEN }}"] and not named,
+               f"W3     {jid}: github-token {tokens} (wanted ['${{{{ secrets.GITHUB_TOKEN }}}}']), names"
+               f" GH_AW_GITHUB_TOKEN: {named}" + ("" if job is not None else " (no such job)"))
+
+
+def check_w4(report, review):
+    """W4, k2 (k), the job graph of review.lock.yml: with pre_activation's output act false, on each event, only
+    pre_activation runs and no gh call is made. With act true and the task answer, activation, withdraw and the agent
+    run, and withdraw makes no call that writes but the label calls of R2 (spec version 13)."""
+    if review_missing(report, "W4", review, ("lock",)):
+        return
+    lock = review["lock"]
+    stand_ins = {j: {"result": "success", "outputs": {}} for j in lock.get("jobs") or {}
+                 if j not in PLAIN_JOBS and j != "pre_activation"}
+    stand_ins["detection"] = {"result": "success", "outputs": {"detection_success": "true"}}
+    stop = dict.fromkeys(RESOLVE_OUTPUTS, "")
+    for event in REVIEW_EVENTS:
+        pre = {"result": "success", "outputs": dict(stop, activated="true", act="false")}
+        run = run_jobs(lock, review_context(event), given={"pre_activation": pre}, stand_ins=stand_ins)
+        ran = sorted(j for j, r in run["jobs"].items() if r["result"] != "skipped")
+        report(ran == ["pre_activation"] and not run["calls"],
+               f"W4     act false on {event}: jobs that run {ran} (wanted pre_activation alone), gh calls"
+               f" {len(run['calls'])} (wanted none)")
+    # Activation, withdraw and the agent, with each job that they need, however the compile orders them.
+    pre = {"result": "success", "outputs": dict(stop, activated="true", act="true", task="answer", kind="issue",
+                                                number="7")}
+    wanted = ("activation", "withdraw", "agent")
+    jobs, todo = set(), list(wanted)
+    while todo:
+        jid = todo.pop()
+        if jid not in jobs and jid != "pre_activation" and jid in (lock.get("jobs") or {}):
+            jobs.add(jid)
+            todo += needs_of(lock["jobs"][jid])
+    run = run_jobs(lock, review_context("issue_comment"), jobs=sorted(jobs), given={"pre_activation": pre},
+                   stand_ins=stand_ins)
+    results = {j: (run["jobs"].get(j) or {"result": "missing"})["result"] for j in wanted}
+    written = [(call_method(c), c["endpoint"]) for c in writes((run["jobs"].get("withdraw") or {}).get("calls", []))
+               if not LABEL_CALL_RE.match(c["endpoint"])]
+    report(set(results.values()) == {"success"} and not written and not run["artifacts"],
+           f"W4     act true, task answer, on issue_comment: {results} (wanted each success), withdraw's calls that"
+           f" write but its label calls {written} (wanted none), artifacts {len(run['artifacts'])} (wanted none)")
+
+
+def check_w5(report, review):
+    """W5, k1 (11): the jobs of review.lock.yml that have an environment are withdraw and verdict, each with post, and
+    none of them holds id-token: write; review.md sets no safe-outputs.environment."""
+    if review_missing(report, "W5", review, ("front", "lock")):
+        return
+    jobs = review["lock"].get("jobs") or {}
+    envs = {j: job["environment"] if isinstance(job["environment"], str) else (job["environment"] or {}).get("name")
+            for j, job in jobs.items() if job.get("environment") is not None}
+    id_tokens = sorted(j for j in envs if holds_write(jobs[j].get("permissions"), "id-token"))
+    safe_env = (review["front"].get("safe-outputs") or {}).get("environment")
+    report(envs == {"withdraw": "post", "verdict": "post"} and not id_tokens and safe_env is None,
+           f"W5     jobs with an environment {envs} (wanted withdraw and verdict, each post), of them with id-token:"
+           f" write {id_tokens} (wanted none), safe-outputs.environment {safe_env!r} (wanted none)")
+
+
+def check_w6(report, review):
+    """W6, k1 (12), in review.lock.yml: verdict needs detection and withdraw, draft needs detection, and the `if:` of
+    each holds gh-aw's detection condition; withdraw needs no job that runs after activation and its `if:` holds no
+    detection condition; each of the three has timeout-minutes 10; the agent needs withdraw."""
+    if review_missing(report, "W6", review, ("lock",)):
+        return
+    jobs = review["lock"].get("jobs") or {}
+    for jid, want_needs, guarded in (("verdict", {"detection", "withdraw"}, True), ("draft", {"detection"}, True),
+                                     ("withdraw", set(), False)):
+        job = jobs.get(jid) or {}
+        needs, cond = set(needs_of(job)), re.sub(r"\s+", " ", str(job.get("if") or ""))
+        held = [c for c in DETECTION_CONDITIONS if c in cond]
+        after = sorted(needs & set(AFTER_ACTIVATION)) if jid == "withdraw" else []
+        ok = (want_needs <= needs and not after and (held == list(DETECTION_CONDITIONS) if guarded
+                                                       else "needs.detection" not in cond)
+              and job.get("timeout-minutes") == 10)
+        wanted = (f"needs {sorted(want_needs)} among them and gh-aw's detection condition" if guarded
+                  else "needs no job that runs after activation, and no detection condition")
+        report(ok, f"W6     {jid}: needs {sorted(needs)}, if {job.get('if')!r}, timeout-minutes"
+                   f" {job.get('timeout-minutes')!r} (wanted {wanted}, and timeout-minutes 10)")
+    agent_needs = sorted(needs_of(jobs.get("agent") or {}))
+    report("withdraw" in agent_needs, f"W6     agent: needs {agent_needs} (wanted withdraw among them)")
+
+
 #: workflow file -> (the workflow, its gate job, the jobs its gate does not need)
 WORKFLOWS = {
     # `prune` runs outside the gate: it deletes old caches and checks nothing.
@@ -2184,8 +2611,9 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, WORKFLOWS["ci.yml"][0])
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, and I1 to I5 through the job runner (H0).
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I5 and W1 to W6, the job rows through the job runner (H0).
     workflows = load_all_workflows()
+    review = load_review(workflows)
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
     try:
@@ -2203,6 +2631,12 @@ def main():
             ("I3", lambda: check_i3(report, workflows.get(ISSUE_REPLY))),
             ("I4", lambda: check_i4(report, workflows.get(ISSUE_REPLY))),
             ("I5", lambda: check_i5(report, workflows.get(ISSUE_REPLY))),
+            ("W1", lambda: check_w1(report, review)),
+            ("W2", lambda: check_w2(report, review)),
+            ("W3", lambda: check_w3(report, review)),
+            ("W4", lambda: check_w4(report, review)),
+            ("W5", lambda: check_w5(report, review)),
+            ("W6", lambda: check_w6(report, review)),
         ):
             try:
                 fn()
