@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# A stand-in `gh` for .github/facts/no-key-case.sh (OSSV-1268 R8, check k4).
+# It answers `gh api` with `{}` and records each call as one line of
+# $GH_STANDIN_LOG: the method, the endpoint, and `writes` or `reads`. A call
+# writes when its method is not GET, or when it has fields or an --input and no
+# method, as `gh api` then sends a POST.
+set -u
+[ "${1:-}" = api ] || { echo "stand-in gh: only 'gh api' is answered" >&2; exit 2; }
+shift
+method="" endpoint="" fields=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X|--method) method=$2; shift 2 ;;
+    -f|-F|--field|--raw-field|--input) fields=1; shift 2 ;;
+    -H|--header|--jq|-q|--template|-t) shift 2 ;;
+    --paginate|--slurp|--silent|-i|--include) shift ;;
+    -*) shift ;;
+    *) endpoint=$1; shift ;;
+  esac
+done
+if [ -z "$method" ]; then
+  if [ "$fields" = 1 ]; then method=POST; else method=GET; fi
+fi
+kind=reads
+[ "$method" = GET ] || kind=writes
+echo "$method $endpoint $kind" >> "$GH_STANDIN_LOG"
+echo '{}'
