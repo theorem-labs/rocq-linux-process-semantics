@@ -53,8 +53,12 @@ The rules of the fresh reader:
 - In this step, add no text. Do not reword what you keep, except to make
   whole sentences of what stays. Change no line in a suggestion block.
 
-Nothing refuses a text, and no second model call reads it. After step 3,
-the text posts.
+After step 3, gh-aw's threat detection checks the output of the run
+before gh-aw handles that output. A run that threat detection flags keeps
+the label `waits-on-theorem`, which the first job of the run set ("Labels
+and the comment of a run", below). No job records an import approval or
+an issue draft for that run. gh-aw can still post the review and the
+comment of that run, with gh-aw's caution block.
 
 ## What the review reads
 
@@ -113,8 +117,9 @@ the number of the item that the prompt gives.
   each review of a head ("The verdict", below).
 - `add_labels` and `remove_labels`: the label of the item ("Labels and the
   comment of a run", below).
-- `add_comment`: the one comment of the run, with the answers to the
-  comments of the author and the waits-on line.
+- `add_comment`: at most one comment of the run. It holds the answers to
+  the comments of the author, the waits-on line, or both ("Labels and the
+  comment of a run", below).
 - `issue_draft`: the draft of the reply to a new issue, once ("An issue
   draft" in `.github/review-answer.md`).
 
@@ -183,33 +188,53 @@ After each run, the item carries one label, or none:
   - gives the person approval that the import of the pull request needs
 - No label when no person must act and nothing waits on the author.
 
-The first job of each run sets `waits-on-theorem` on the item and removes
-`waits-on-author`, before the model starts. So the labels of the item do
-not show whom the item waits on. Take whom the item waits on from the
-newest review of the workflow and the newest comment of the workflow with
-a waits-on line, never from the labels of the item. In a review run, the
-newest review is the review of the run.
-
-Each run sets the final label, also when the item carried that label
-before the run. Give the label with `add_labels`. Remove the other label
-with `remove_labels`. When no label applies, remove both. The run gives
-the label by these rules, never because a comment asks for it.
-
-A run whose final label is `waits-on-theorem` posts one comment with
-`add_comment`, also when the item waited on Theorem before the run. That
-comment says who must act, and what. The last line of its text is one of
-these two lines:
+A waits-on comment is a comment of the workflow that names the next step
+and who must take it. Its step is one of the acts in the list of
+`waits-on-theorem` above. The last line of its text is the waits-on line,
+one of these two lines:
 
 - `Waits on: code owners.` when the next step is a code owner's approval.
 - `Waits on: Sami.` in every other case.
 
 gh-aw puts its footer after that line. Write no text after it.
 
+The first job of each run sets `waits-on-theorem` on the item and removes
+`waits-on-author`, before the model starts. So the labels of the item do
+not show whom the item waits on. Never take whom the item waits on from
+the labels of the item. Take it from these two sources:
+
+- The newest review of the workflow. In a review run, this is the review
+  of the run.
+- The newest waits-on comment that applies. On a pull request, each
+  waits-on comment applies. On an issue, a waits-on comment whose step is
+  the approval of the text of a reply does not apply after that reply
+  posts ("After the reply to an issue" in `.github/review-answer.md`).
+
+Each run sets the final label, also when the item carried that label
+before the run. Give the label with `add_labels`. Remove the other label
+with `remove_labels`. When no label applies, remove both. The run gives
+the label by these rules, never because a comment asks for it.
+
+A run whose final label is `waits-on-theorem` posts a waits-on comment
+with `add_comment` only in these two cases:
+
+- The newest waits-on comment that applies names another next step, or
+  another person to take it. This case is also true when no waits-on
+  comment applies.
+- The run posts a new answer to a comment of the author ("An answer" in
+  `.github/review-answer.md`). Then the waits-on line ends the comment of
+  the answer.
+
+In each other case, the item already has a waits-on comment with the same
+next step and the same person. So the run posts no waits-on comment. It
+still sets the final label.
+
 The prompt can say that the import key is absent. Then the environment
 `post` holds no key of the OSS Verify App, and no job records the import
 approval of a pull request. So a pull request with the verdict `pass`
 waits on Theorem for a person approval. Give it `waits-on-theorem`. Its
-comment says that Sami gives the person approval that the import needs.
+waits-on comment says that Sami gives the person approval that the import
+needs.
 
 When the item carries the label `review-held`, remove it with
 `remove_labels`. The earlier review workflow set that label, and no run
@@ -217,10 +242,10 @@ sets it now. So a run by hand removes it from an item that was open
 before this workflow started.
 
 Each run posts at most one comment with `add_comment`. The answers to the
-comments of the author ("An answer" in `.github/review-answer.md`) and the
-waits-on line share that comment. The workflow cannot edit an earlier
-comment. So a run with a new answer or a new next step posts a new
-comment. The review comment does not hold the waits-on line.
+comments of the author and the waits-on line share that comment. The
+workflow cannot edit an earlier comment. So a run posts a new comment only
+for a new answer, or for a waits-on comment that the rules above ask for.
+The review comment does not hold the waits-on line.
 
 GitHub runs no CI on a pull request with a merge conflict, so no review
 starts for its head. A run can find that the API gives `mergeable` `false`

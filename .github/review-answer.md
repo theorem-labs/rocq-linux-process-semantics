@@ -38,8 +38,9 @@ Each text goes through three steps before it posts:
    write-to-maintainer copy. Write the draft again until it breaks none of
    their rules.
 
-Nothing refuses a text, and no second model call reads it. After step 3,
-the text posts. An issue draft goes to Sami ("An issue draft", below).
+After step 3, gh-aw's threat detection checks the run, as "How the review
+is written" in `.github/review.md` says. An issue draft goes to Sami only
+from a run that threat detection does not flag ("An issue draft", below).
 
 ## Limits of the text
 
@@ -56,14 +57,15 @@ limits hold:
 The first line of that copy lets a text depart from the copy where the
 copy disagrees with the code. Rule 1 of the copy (edit the earlier
 comment) does not hold for this workflow, because the workflow cannot edit
-an earlier comment. So each run posts a new comment when it has a new
-answer or a new next step.
+an earlier comment. So a run posts a new comment instead, but only for a
+new answer or for a waits-on comment that "Labels and the comment of a
+run" in `.github/review.md` asks for.
 
 ## Labels and the comment of a run
 
 The labels and the comment of a run follow "Labels and the comment of a
-run" in `.github/review.md`. In the one comment of a run, put the answers
-first, then the waits-on line.
+run" in `.github/review.md`. When the one comment of a run holds answers
+and a waits-on line, put the answers first, then the waits-on line.
 
 ## An answer
 
@@ -106,7 +108,8 @@ Take the next step, and whom the item waits on, from these two sources.
 Never guess them.
 
 - the newest review of the workflow
-- the newest comment of the workflow with a waits-on line
+- the newest waits-on comment that applies ("Labels and the comment of a
+  run" in `.github/review.md`)
 
 Never take them from the labels of the item. The first job of the run set
 `waits-on-theorem` on the item and removed `waits-on-author`, before the
@@ -126,14 +129,17 @@ These are the usual cases:
 - The newest review gives the verdict `pass`, and the prompt says that the
   import key is absent. Sami gives the person approval that the import
   needs. The item waits on Sami.
-- In each other case, the newest comment with a waits-on line names the
+- The item is an issue, and no waits-on comment applies ("After the reply
+  to an issue", below). No person must act, and nothing waits on the
+  author. The issue gets no label.
+- In each other case, the newest waits-on comment that applies names the
   next step and who takes it.
 
 Post no answer when the comment asks nothing and changes neither the next
 step nor whom the item waits on. The run still sets the final label from
 the two sources above ("Labels and the comment of a run" in
-`.github/review.md`). When that label is `waits-on-theorem`, the run posts
-the comment that that part asks for, with no answer in it.
+`.github/review.md`). It posts a comment only when that part asks for a
+waits-on comment.
 
 ## The fix
 
@@ -191,10 +197,34 @@ no reply. Never post the draft with `add_comment`.
 - The draft answers the issue by the questions of "An issue" in
   `.github/review.md`, from this repository's files, with links to them.
 
-The draft run gives the issue `waits-on-theorem`. The comment of the run
-says that Sami approves the text of a reply. Its last line is
-`Waits on: Sami.`.
+The draft run gives the issue `waits-on-theorem`. Its step is that Sami
+approves the text of a reply, so its waits-on line is `Waits on: Sami.`.
+The run posts that waits-on comment only when "Labels and the comment of
+a run" in `.github/review.md` asks for one.
 
 Sami approves the text of the draft, or changes it. Then a run by hand of
 `.github/workflows/issue-reply.yml` posts the text that Sami approved, word
 for word, once. That run removes `waits-on-theorem`.
+
+## After the reply to an issue
+
+Each comment of the review workflow ends with gh-aw's footer and markers
+(`<!-- gh-aw-agentic-workflow:` or `<!-- gh-aw-execution:`). The reply
+that `issue-reply.yml` posts is also a comment of `github-actions[bot]`,
+but gh-aw did not post it. So gh-aw's footer and markers do not follow its
+text.
+
+The step that resolves the item gives the task `answer` on an issue only
+after it finds that the reply posted. So in a run with the task `answer`
+on an issue, the reply posted, also when you do not find its comment.
+
+The reply ends the step that the draft run named: Sami approves the text
+of a reply. After the reply, each answer posts with no approval, so no
+later run names that step. In a run with the task `answer` on an issue:
+
+- A waits-on comment whose step is the approval of the text of a reply
+  does not apply. Each waits-on comment from before the reply is such a
+  comment.
+- A waits-on comment with another step applies, as on a pull request.
+- When no waits-on comment applies, no person must act and nothing waits
+  on the author. The issue gets no label.

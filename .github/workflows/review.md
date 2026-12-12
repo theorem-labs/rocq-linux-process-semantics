@@ -49,7 +49,8 @@ on:
       run: |
         # The item of this run and the task on it, read from the GitHub API with the run's own token. The run acts
         # only on main, and only for an open item whose author is no GitHub App and has no write access to this
-        # repository, whoever started the run, and that is no pull request from a branch release/* of this repository.
+        # repository, whoever started the run, and that is no pull request into a branch other than main or from a
+        # branch release/* of this repository.
         # The values of the event come in through env alone. A read that fails ends the step, so the run fails and
         # posts nothing.
         set -euo pipefail
@@ -62,7 +63,7 @@ on:
           stop "it runs on $GITHUB_REF, not on refs/heads/main"
         fi
         repo=$GITHUB_REPOSITORY
-        heads='[.head.sha, .head.ref, .head.repo.full_name] | @tsv'
+        refs='[.base.ref, .head.sha, .head.ref, .head.repo.full_name] | @tsv'
         pull=
         head=
         posted=false
@@ -82,7 +83,7 @@ on:
               stop "$count open pull requests into main have the head of the run"
             fi
             item=$(jq -r '.[0] | [.number, .state, .user.login, .user.type, "pull"] | @tsv' <<< "$found")
-            pull=$(jq -r ".[0] | $heads" <<< "$found")
+            pull=$(jq -r ".[0] | $refs" <<< "$found")
             task=review
             ;;
           workflow_dispatch | issues | issue_comment)
@@ -162,13 +163,17 @@ on:
             task=answer
             ;;
         esac
-        # The head of a pull request: on workflow_run, that of the pull request with the head of the run; else the head
-        # that the API gives now, from one read.
+        # The base branch and the head of a pull request: on workflow_run, those of the pull request with the head of
+        # the run; else those that the API gives now, from one read. read merges adjacent tabs, so a deleted fork's
+        # empty head repository must stay the last field.
         if [ "$kind" = pull ]; then
           if [ -z "$pull" ]; then
-            pull=$(gh api "repos/$repo/pulls/$number" --jq "$heads")
+            pull=$(gh api "repos/$repo/pulls/$number" --jq "$refs")
           fi
-          IFS=$'\t' read -r head branch repository <<< "$pull"
+          IFS=$'\t' read -r base_ref head branch repository <<< "$pull"
+          if [ "$base_ref" != main ]; then
+            stop "pull request $number is into $base_ref, not main"
+          fi
           # An export pull request, which the publisher App opens from a branch release/* of this repository, gets no
           # review; a pull request from a fork's branch of that name does.
           if [ "$repository" = "$repo" ] && [[ $branch == release/* ]]; then
@@ -234,6 +239,8 @@ steps:
       echo "Gathered $(find "$out" -type f | wc -l) files."
 tools:
   github:
+    # The gateway starts this full reference, so a failed tag alias cannot make startup resolve a mutable tag.
+    version: v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6
     min-integrity: none
     toolsets: [context, repos, issues, pull_requests, actions]
   bash: [cat, grep, ls, head, tail, wc, sort, uniq]
@@ -489,12 +496,16 @@ jobs:
             # of the log, where a line that starts with `::` is a workflow command.
             no "the verdict is $(jq -c '.[0]' <<< "$verdicts"), not pass"
           fi
-          # The pull request, from the GitHub API and not from the model.
+          # The pull request, from the GitHub API and not from the model. Its base is read here too, because the pull
+          # request may have been retargeted after the resolve step read it.
           pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" \
-            --jq '[.state, .head.sha, .base.sha, .changed_files] | @tsv')
-          IFS=$'\t' read -r state sha base changed <<< "$pull"
+            --jq '[.state, .head.sha, .base.ref, .base.sha, .changed_files] | @tsv')
+          IFS=$'\t' read -r state sha base_ref base changed <<< "$pull"
           if [ "$state" != open ]; then
             no "pull request $NUMBER is $state"
+          fi
+          if [ "$base_ref" != main ]; then
+            no "pull request $NUMBER is into $base_ref, not main"
           fi
           if [ "$sha" != "$HEAD" ]; then
             no "the head of pull request $NUMBER is $sha now, not the reviewed head $HEAD"
