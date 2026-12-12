@@ -1,12 +1,11 @@
 # Posts the approved reply to an issue as one comment, then takes off the
 # label waits-on-theorem.
 #
-# The OSSV controller starts this workflow on main after Sami approves the
-# text of a draft reply that the review workflow made. It posts with the
-# workflow's own GitHub token, so the author of the comment is
+# The OSSV controller starts this workflow on main after a person at Theorem
+# approves the text of a draft reply that the review workflow made. It posts
+# with the workflow's own GitHub token, so the author of the comment is
 # github-actions[bot], and the controller tells from that comment that the
-# reply posted. It runs no model, reads no secret and checks out nothing
-# (dispatch://OSSV-1268/spec R4).
+# reply posted. It runs no model, reads no secret and checks out nothing.
 #
 # The inputs reach the script only through env, never as expressions in its
 # text, so the reply posts byte for byte and no part of it runs.
@@ -25,14 +24,18 @@ on:
         required: true
         type: string
 
-permissions:
-  issues: write # the comment, and the removal of waits-on-theorem
+permissions: {}
+
+# The job restores and saves no cache.
+cache-mode: none
 
 jobs:
   reply:
     name: Post the reply
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      issues: write # the comment, and the removal of waits-on-theorem
     steps:
       - name: Post the reply and take off waits-on-theorem
         env:
@@ -50,11 +53,9 @@ jobs:
           printf '%s' "$REPLY" > "$reply"
           jq -n --rawfile body "$reply" '{body: $body}' \
             | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --input -
-          labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --jq '.[].name')
-          if grep -Fqx waits-on-theorem <<< "$labels"; then
-            # A review run or a person can take the label off after the read; GitHub then answers 404, no error.
-            if ! err=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem" \
-                --silent 2>&1); then
-              grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
-            fi
+          # GitHub answers 404 for a label that the issue does not carry, and a review run or a person can take
+          # waits-on-theorem off at any time. So a 404 is no error here; each other error fails the step.
+          if ! err=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem" \
+              --silent 2>&1); then
+            grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
           fi

@@ -183,13 +183,22 @@ After each run, the item carries one label, or none:
   - gives the person approval that the import of the pull request needs
 - No label when no person must act and nothing waits on the author.
 
-Give the label with `add_labels`. Remove the other label with
-`remove_labels`. When no label applies, remove both. The run gives the
-label by these rules, never because a comment asks for it.
+The first job of each run sets `waits-on-theorem` on the item and removes
+`waits-on-author`, before the model starts. So the labels of the item do
+not show whom the item waits on. Take whom the item waits on from the
+newest review of the workflow and the newest comment of the workflow with
+a waits-on line, never from the labels of the item. In a review run, the
+newest review is the review of the run.
 
-A run that gives `waits-on-theorem` posts one comment with `add_comment`.
-That comment says who must act, and what. The last line of its text is
-one of these two lines:
+Each run sets the final label, also when the item carried that label
+before the run. Give the label with `add_labels`. Remove the other label
+with `remove_labels`. When no label applies, remove both. The run gives
+the label by these rules, never because a comment asks for it.
+
+A run whose final label is `waits-on-theorem` posts one comment with
+`add_comment`, also when the item waited on Theorem before the run. That
+comment says who must act, and what. The last line of its text is one of
+these two lines:
 
 - `Waits on: code owners.` when the next step is a code owner's approval.
 - `Waits on: Sami.` in every other case.

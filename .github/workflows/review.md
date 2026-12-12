@@ -1,7 +1,8 @@
 ---
-# The review workflow of this repository (dispatch://OSSV-1268/spec, R1 and R2). It reviews each head of an outside pull
-# request, answers each comment of the author, and drafts each reply to an outside issue. Compile it with gh-aw v1.4.8:
-# `gh aw compile --strict review` writes review.lock.yml and .github/aw/actions-lock.json.
+# The review workflow of this repository. It reviews each head of an outside pull request, answers each comment of the
+# author, and drafts each reply to an outside issue. Compile it with gh-aw v1.4.8: `gh aw compile --strict review`
+# writes review.lock.yml and .github/aw/actions-lock.json, and ci.yml's job `checks` fails while they differ from what
+# it writes.
 name: review
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Review of run {0}', github.event.workflow_run.id)
@@ -48,9 +49,9 @@ on:
       run: |
         # The item of this run and the task on it, read from the GitHub API with the run's own token. The run acts
         # only on main, and only for an open item whose author is no GitHub App and has no write access to this
-        # repository, whoever started the run, and that is no pull request from a branch release/* of this repository
-        # (dispatch://OSSV-1268/spec, R1). The values of the event come in through env alone. A read that fails ends
-        # the step, so the run fails and posts nothing.
+        # repository, whoever started the run, and that is no pull request from a branch release/* of this repository.
+        # The values of the event come in through env alone. A read that fails ends the step, so the run fails and
+        # posts nothing.
         set -euo pipefail
         stop() {
           echo "The run acts on nothing: $1."
@@ -61,7 +62,6 @@ on:
           stop "it runs on $GITHUB_REF, not on refs/heads/main"
         fi
         repo=$GITHUB_REPOSITORY
-        # The head commit, head branch and head repository of a pull request, as one line of tab-separated values.
         heads='[.head.sha, .head.ref, .head.repo.full_name] | @tsv'
         pull=
         head=
@@ -122,8 +122,10 @@ on:
         if [ "$kind" = issue ] && [ "$GITHUB_EVENT_NAME" != issues ]; then
           # The first reply to an issue has posted once issue-reply.yml posted it: a comment of github-actions[bot]
           # that holds neither marker that gh-aw puts on each comment of this workflow, or a successful run of
-          # issue-reply.yml titled `reply #<number>`, which only a maintainer or the OSSV controller starts, whatever
-          # the reply holds (dispatch://OSSV-1268/comment/14eaff16-cae9-4b37-8ac8-01c5d2c1b1c8).
+          # issue-reply.yml titled `reply #<number>`, whatever the reply holds. Only a workflow_dispatch run on main
+          # counts: to start one takes write access, and it runs main's copy of the file. A pull request, a fork's
+          # too, runs its own copy of the file on pull_request, with any run-name, and GitHub lists that run under
+          # this workflow as well.
           plain=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" --jq '.[]
             | select(.user.login == "github-actions[bot]")
             | select((.body // "")
@@ -132,8 +134,9 @@ on:
           if [ -n "$plain" ]; then
             posted=true
           else
-            runs="repos/$repo/actions/workflows/issue-reply.yml/runs?status=success&per_page=100"
-            titles=$(gh api --paginate "$runs" --jq '.workflow_runs[].display_title')
+            runs="repos/$repo/actions/workflows/issue-reply.yml/runs"
+            query="status=success&event=workflow_dispatch&branch=main&per_page=100"
+            titles=$(gh api --paginate "$runs?$query" --jq '.workflow_runs[].display_title')
             if grep -Fqx -- "reply #$number" <<< "$titles"; then
               posted=true
             fi
@@ -167,8 +170,7 @@ on:
           fi
           IFS=$'\t' read -r head branch repository <<< "$pull"
           # An export pull request, which the publisher App opens from a branch release/* of this repository, gets no
-          # review; a pull request from a fork's branch of that name does. Decision:
-          # dispatch://OSSV-221/comment/547a29cb-849e-48db-8cc6-dffbf6f6376c
+          # review; a pull request from a fork's branch of that name does.
           if [ "$repository" = "$repo" ] && [[ $branch == release/* ]]; then
             stop "pull request $number is an export pull request, from the branch $branch of $repo"
           fi
@@ -190,11 +192,14 @@ permissions:
   actions: read
   checks: read
   id-token: write
+# The runner of the agent job, pinned by its OS version; safe-outputs.threat-detection.runs-on pins that of detection.
+# gh-aw's other jobs run on ubuntu-slim.
+runs-on: ubuntu-24.04
 engine:
   id: claude
-  # The four ids hold the one marked stand-in FROM-OSSV-1271 until dispatch://OSSV-1271 gives the ids of this file's
-  # Anthropic federation rule; check k1 of dispatch://OSSV-1268/artifact/verification-md refuses the stand-in.
-  # Decision: dispatch://OSSV-1268/comment/14d7b72b-9a62-49be-b4bc-b00bdd0d7b07
+  # The four ids hold the marked stand-in below until the ids of this file's Anthropic federation rule are known. The
+  # merger of the agent-infra pull request that makes the rule gives them in a comment on the issue of this change after
+  # its apply, and a check of that issue refuses the stand-in.
   auth:
     type: github-oidc
     provider: anthropic
@@ -242,6 +247,8 @@ safe-outputs:
   report-issues: false
   report-incomplete:
     create-issue: false
+  threat-detection:
+    runs-on: ubuntu-24.04
   submit-pull-request-review:
     allowed-events: [COMMENT]
     target: "*"
@@ -286,11 +293,11 @@ jobs:
       number: ${{ steps.resolve.outputs.number }}
       head: ${{ steps.resolve.outputs.head }}
   # Each run for an outside item starts with this job, which needs no job that runs after activation and so has no
-  # detection condition; the agent needs it (dispatch://OSSV-1268/spec, R2). Its steps take event values and the
-  # outputs of the jobs that it needs through env alone.
+  # detection condition; the agent needs it. Its steps take event values and the outputs of the jobs that it needs
+  # through env alone.
   withdraw:
     needs: [pre_activation, activation]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: post
     timeout-minutes: 10
     permissions:
@@ -345,10 +352,10 @@ jobs:
           private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
           repositories: rocq-linux-process-semantics
           permission-checks: write
-      # Each earlier approval of the head, a check run repo-pairs/import-approved of the App (OSS_VERIFY_APP_ID 5447700
-      # of review.yml at 1f75be8) with the conclusion success, goes to neutral, so that no approval of the head stands
-      # while this run reviews it. A check run of another App stays as it is. A read or a write that fails fails the
-      # job, and the agent does not start.
+      # Each earlier approval of the head, a check run repo-pairs/import-approved of the OSS Verify App (App id 5447700)
+      # with the conclusion success, goes to neutral, so that no approval of the head stands while this run reviews it.
+      # A check run of another App stays as it is. A read or a write that fails fails the job, and the agent does not
+      # start.
       - name: Withdraw the earlier approvals of the head
         if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
         env:
@@ -377,11 +384,13 @@ jobs:
         run: |
           echo "The environment post holds no key of the OSS Verify App, so this job withdrew no approval." \
             >> "$GITHUB_STEP_SUMMARY"
-  # The import check run of R2: only on a review run that detection accepted, only from the agent's output as gh-aw
-  # validated it, and only with the pull request number and the head that the resolve step read from the API.
+  # The import check run: only on a review run that detection accepted, only from the agent's output as gh-aw validated
+  # it, and only with the pull request number and the head that the resolve step read from the API. Whether post holds
+  # the key of the OSS Verify App is withdraw's output import_key, which the prompt reads too, so the job that withdraws
+  # and the job that records cannot disagree on it.
   verdict:
     needs: [agent, detection, withdraw]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: post
     timeout-minutes: 10
     permissions:
@@ -406,7 +415,6 @@ jobs:
           TASK: ${{ needs.withdraw.outputs.task }}
         run: |
           set -euo pipefail
-          # no <why>: the head is not approved for the import: say why, write record=false and end 0.
           no() {
             echo "No import check run: $1."
             echo "record=false" >> "$GITHUB_OUTPUT"
@@ -429,7 +437,9 @@ jobs:
           fi
           verdict=$(jq -r '.[0]' <<< "$verdicts")
           if [ "$verdict" != pass ]; then
-            no "the verdict is $verdict, not pass"
+            # The verdict is the model's text, so the log gets it as one JSON string: a newline in it starts no line
+            # of the log, where a line that starts with `::` is a workflow command.
+            no "the verdict is $(jq -c '.[0]' <<< "$verdicts"), not pass"
           fi
           # The pull request and its changed files, from the GitHub API and not from the model.
           pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.sha, .changed_files] | @tsv')
@@ -453,21 +463,9 @@ jobs:
           fi
           echo "Pull request $NUMBER at $HEAD is approved for the import."
           echo "record=true" >> "$GITHUB_OUTPUT"
-      # Whether the environment post holds the key of the OSS Verify App: true or false, never the key.
-      - name: Whether post holds the key
-        id: key
-        env:
-          KEY_SET: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY != '' }}
-        run: |
-          set -euo pipefail
-          present=false
-          if [ "$KEY_SET" = true ]; then
-            present=true
-          fi
-          echo "present=$present" >> "$GITHUB_OUTPUT"
       - name: Sign in as the OSS Verify App
         id: app
-        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        if: steps.decide.outputs.record == 'true' && needs.withdraw.outputs.import_key == 'true'
         uses: actions/create-github-app-token@v3.3.0
         with:
           client-id: Iv23liAWPMahJZYsw3un
@@ -475,7 +473,7 @@ jobs:
           repositories: rocq-linux-process-semantics
           permission-checks: write
       - name: Record the import check run
-        if: steps.decide.outputs.record == 'true' && steps.key.outputs.present == 'true'
+        if: steps.decide.outputs.record == 'true' && needs.withdraw.outputs.import_key == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ needs.withdraw.outputs.number }}
@@ -487,19 +485,19 @@ jobs:
             | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
           echo "Recorded repo-pairs/import-approved for pull request $NUMBER on $HEAD."
       - name: Say that post holds no key
-        if: steps.key.outputs.present != 'true'
+        if: needs.withdraw.outputs.import_key != 'true'
         run: |
           echo "The environment post holds no key of the OSS Verify App, so this job recorded no import check run." \
             >> "$GITHUB_STEP_SUMMARY"
   # The draft of the first reply to a new issue, as an artifact that the OSSV controller reads: only on a run that
   # detection accepted, only on the task draft, and only from the agent's output as gh-aw validated it. The number of
-  # the issue and the task come from the step that resolves the item, never from the event or the model
-  # (dispatch://OSSV-1268/comment/507b97a0-4fb3-4902-8b5f-1fd738a3043e). It needs activation as well: gh-aw v1.4.8
-  # puts each job that needs pre_activation and not activation before activation (pkg/workflow/compiler_jobs.go,
-  # getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a cycle.
+  # the issue and the task come from the step that resolves the item, never from the event or the model. It needs
+  # activation as well: gh-aw v1.4.8 puts each job that needs pre_activation and not activation before activation
+  # (pkg/workflow/compiler_jobs.go, getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a
+  # cycle.
   draft:
     needs: [pre_activation, activation, agent, detection]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
     steps:
@@ -519,7 +517,6 @@ jobs:
           TASK: ${{ needs.pre_activation.outputs.task }}
         run: |
           set -euo pipefail
-          # stop <why>: no draft: say why and end 0, with no output number.
           stop() {
             echo "No draft: $1."
             exit 0

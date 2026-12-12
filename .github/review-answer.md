@@ -102,12 +102,15 @@ comment can ask for one of these things, or for a thing that the list
 above does not hold. Then the answer says what happens next and whom the
 item waits on.
 
-Take the next step, and whom the item waits on, from these three sources.
+Take the next step, and whom the item waits on, from these two sources.
 Never guess them.
 
 - the newest review of the workflow
 - the newest comment of the workflow with a waits-on line
-- the labels of the item
+
+Never take them from the labels of the item. The first job of the run set
+`waits-on-theorem` on the item and removed `waits-on-author`, before the
+model started.
 
 These are the usual cases:
 
@@ -127,7 +130,10 @@ These are the usual cases:
   next step and who takes it.
 
 Post no answer when the comment asks nothing and changes neither the next
-step nor whom the item waits on. The label then stays as it is.
+step nor whom the item waits on. The run still sets the final label from
+the two sources above ("Labels and the comment of a run" in
+`.github/review.md`). When that label is `waits-on-theorem`, the run posts
+the comment that that part asks for, with no answer in it.
 
 ## The fix
 
