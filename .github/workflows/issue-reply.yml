@@ -26,7 +26,6 @@ on:
 
 permissions: {}
 
-# The job restores and saves no cache.
 cache-mode: none
 
 jobs:

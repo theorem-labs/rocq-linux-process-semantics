@@ -197,9 +197,7 @@ permissions:
 runs-on: ubuntu-24.04
 engine:
   id: claude
-  # The four ids hold the marked stand-in below until the ids of this file's Anthropic federation rule are known. The
-  # merger of the agent-infra pull request that makes the rule gives them in a comment on the issue of this change after
-  # its apply, and a check of that issue refuses the stand-in.
+  # The four ids are a marked stand-in, not the ids of a federation rule, so the engine cannot sign in with them.
   auth:
     type: github-oidc
     provider: anthropic
@@ -301,9 +299,9 @@ jobs:
     environment: post
     timeout-minutes: 10
     # withdraw and verdict of each run of a commit, or of an issue's number when the run has no head, share one group:
-    # a start job then comes wholly before or wholly after the verdict of another run of that commit. Each job reads the
-    # key from a job that it needs. The name is not that of the run-level group, review-<head or number>, for which a
-    # job of the run itself would wait.
+    # withdraw then comes wholly before or wholly after the verdict of another run of that commit. Each job reads the
+    # head or number from a job that it needs. The name is not that of the run-level group, review-<head or number>,
+    # for which a job of the run itself would wait.
     concurrency:
       group: review-state-${{ needs.pre_activation.outputs.head || needs.pre_activation.outputs.number }}
       cancel-in-progress: false
@@ -366,6 +364,7 @@ jobs:
       # run reviews it. A check run of another App stays as it is. A read or a write that fails fails the job, and the
       # agent does not start.
       - name: Withdraw the earlier approvals of the head
+        id: takeback
         if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -428,7 +427,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: post
     timeout-minutes: 10
-    # The group of withdraw, with the key from withdraw's outputs.
+    # The group of withdraw, with the head or number from withdraw's outputs.
     concurrency:
       group: review-state-${{ needs.withdraw.outputs.head || needs.withdraw.outputs.number }}
       cancel-in-progress: false
@@ -436,6 +435,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    # The jq programs of the two reads of the marks: each mark of the head as [its id, its App], and of those the newest
+    # of the App that made the mark $mark, or nothing when no mark has that id. gh-aw v1.4.8 writes the values of a
+    # job's env into the lock file without quotes, so neither program holds a colon and a space.
+    env:
+      MARKS_JQ: '.check_runs[] | select(.name == "repo-pairs/review-run") | [.id, .app.id]'
+      NEWEST_MARK_JQ: >-
+        (map(select(.[0] == $mark)) | first | .[1]) as $app
+        | map(select($app != null and .[1] == $app) | .[0]) | max // ""
     steps:
       # gh-aw's steps "Upload agent artifacts" and "Upload agent output fallback artifact" upload the output that gh-aw
       # validated, agent_output.json, with the agent's raw tool calls, safeoutputs.jsonl. No step reads the raw calls.
@@ -504,12 +511,6 @@ jobs:
           if [ "$listed" != "$changed" ]; then
             no "the comparison of $base with $HEAD lists $listed of the $changed changed files"
           fi
-          # The files are those of the head that this job records only while the pull request still has that head
-          # after the list, also when its head moved away and back between the two reads.
-          again=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha)
-          if [ "$again" != "$HEAD" ]; then
-            no "the head of pull request $NUMBER is $again now, not the reviewed head $HEAD"
-          fi
           # No changed file, and no file that a rename takes away, is under .github/: a change to the review's own rules
           # waits on a person.
           automation=$(jq -s 'any(.[][]; startswith(".github/"))' <<< "$files")
@@ -520,6 +521,12 @@ jobs:
           markdown=$(jq -s 'all(.[][]; endswith(".md"))' <<< "$files")
           if [ "$markdown" != true ]; then
             no "a changed file is not a Markdown file"
+          fi
+          # The files are those of the head that this job records only while the pull request still has that head
+          # after the list, also when its head moved away and back between the two reads.
+          again=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha)
+          if [ "$again" != "$HEAD" ]; then
+            no "the head of pull request $NUMBER is $again now, not the reviewed head $HEAD"
           fi
           echo "Pull request $NUMBER at $HEAD is approved for the import."
           echo "record=true" >> "$GITHUB_OUTPUT"
@@ -548,10 +555,8 @@ jobs:
             exit 1
           fi
           checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
-          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" \
-            --jq '.check_runs[] | select(.name == "repo-pairs/review-run") | {id, app: .app.id}')
-          newest=$(jq -rs --argjson mark "$MARK" '(map(select(.id == $mark)) | first | .app) as $app
-            | map(select($app != null and .app == $app) | .id) | max // ""' <<< "$marks")
+          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" --jq "$MARKS_JQ")
+          newest=$(jq -rs --argjson mark "$MARK" "$NEWEST_MARK_JQ" <<< "$marks")
           if [ "$newest" != "$MARK" ]; then
             echo "No import check run: the newest mark on $HEAD is ${newest:-none}, not this run's mark $MARK."
             echo "newest=false" >> "$GITHUB_OUTPUT"
@@ -576,8 +581,8 @@ jobs:
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "Recorded repo-pairs/import-approved $id for pull request $NUMBER on $HEAD."
-      # The same read after the write: when a newer mark stands, this run's approval goes to neutral, as the start job
-      # of that newer run sets each earlier approval.
+      # The same read after the write: when a newer mark stands, this run's approval goes to neutral, as withdraw of
+      # that newer run sets each earlier approval.
       - name: Read the marks of the head after the approval
         id: recheck
         if: steps.record.outputs.id != ''
@@ -589,10 +594,8 @@ jobs:
         run: |
           set -euo pipefail
           checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
-          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" \
-            --jq '.check_runs[] | select(.name == "repo-pairs/review-run") | {id, app: .app.id}')
-          newest=$(jq -rs --argjson mark "$MARK" '(map(select(.id == $mark)) | first | .app) as $app
-            | map(select($app != null and .app == $app) | .id) | max // ""' <<< "$marks")
+          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" --jq "$MARKS_JQ")
+          newest=$(jq -rs --argjson mark "$MARK" "$NEWEST_MARK_JQ" <<< "$marks")
           if [ "$newest" = "$MARK" ]; then
             echo "The mark $MARK of this run is still the newest on $HEAD, so the approval $APPROVAL stands."
             exit 0

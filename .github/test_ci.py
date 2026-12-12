@@ -131,7 +131,7 @@ review.md and review.lock.yml (W1 to W7), read with yq; each row fails while a f
   with --permission-mode dontAsk and allows exactly the Bash commands cat, date, echo, grep, head, ls, printf, pwd,
   safeoutputs, sort, tail, uniq, wc and yq.
 
-The step that resolves the item (R1 to R19), the step with the id resolve of pre_activation in review.lock.yml, run by
+The step that resolves the item (R1 to R20), the step with the id resolve of pre_activation in review.lock.yml, run by
 the job runner as pre_activation with that step alone, on an event as GitHub gives it (the github context, and
 GITHUB_REF, GITHUB_REPOSITORY and GITHUB_EVENT_NAME from it), with the stand-in gh answering from fixtures of GitHub's
 answers (F1 to F10), each row reading its outputs:
@@ -221,13 +221,14 @@ written holds only beside its base case, in which the job writes.
   verdict, then B: B's approval stands (N4); withdraw's PATCH of each earlier approval before its mark (N5); a newer
   review-run of another App: A's approval stands (N6); a start job after B's approval, which has a higher id than B's
   mark: its PATCH of it, then its mark (N7); A's verdict cancelled after its POST while B's start job waits on the
-  group: B's PATCH of it (N8); B's start job stopped before its mark: no approval, A's mark the newest (N9); the groups
-  of withdraw and verdict, review-state-H for a pull request and review-state-7 for an issue (N10); pull requests 7 and
-  8 on H, with 7's start job in the middle of 8's jobs as the case asks: the group runs it whole first, and 8's
-  approval stands under 8's newest mark (N11); A's verdict run again alone in a second attempt: none under a newer
-  mark, one approval under its own (N12); an issues run: no call on a check run, both groups review-state-7 (N13); a
-  delayed start job of an older head G: its mark on G alone, group review-state-G, H unchanged (N14); withdraw run
-  again with the jobs that need it: a PATCH, a new mark above each mark of H, and that attempt's approval (N15).
+  group: B's PATCH of it (N8); B's start job stopped between its two steps that write check runs, in the lock file's
+  order: no approval, A's mark the newest (N9); the groups of withdraw and verdict, review-state-H for a pull request
+  and review-state-7 for an issue (N10); pull requests 7 and 8 on H, with 7's start job in the middle of 8's jobs as
+  the case asks: the group runs it whole first, and 8's approval stands under 8's newest mark (N11); A's verdict run
+  again alone in a second attempt: none under a newer mark, one approval under its own (N12); an issues run: no call
+  on a check run, both groups review-state-7 (N13); a delayed start job of an older head G: its mark on G alone, group
+  review-state-G, H unchanged (N14); withdraw run again with the jobs that need it: a PATCH, a new mark above each mark
+  of H, and that attempt's approval (N15).
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -343,13 +344,12 @@ PR_CODE_RE = re.compile(r"pull_request|workflow_run\.head_|head_ref|\.head\.(?:s
 # The label calls of an item that withdraw makes on every run for an outside item, with or without a query.
 LABEL_CALL_RE = re.compile(rf"^repos/{re.escape(REPO)}/issues/[0-9]+/labels(?:/[^/?]+)?(?:\?.*)?$")
 # W7: the Bash commands that the agent's engine may run, none of which runs a file: tools.bash of review.md, gh-aw's own
-# date, echo, printf, pwd and yq, and the tool safeoutputs. The names by which a step reaches the Actions cache service,
-# and the cache actions. What a `run:` names to fetch a pull request's ref, a line of it that fetches with git, and
-# what names a head or a pull request on such a line or in the step's env, through which an expression reaches a script.
+# date, echo, printf, pwd and yq, and the tool safeoutputs. The names by which a step reaches the Actions cache service.
+# What a `run:` names to fetch a pull request's ref, a line of it that fetches with git, and what names a head or a pull
+# request on such a line or in the step's env, through which an expression reaches a script.
 AGENT_BASH = ("cat", "date", "echo", "grep", "head", "ls", "printf", "pwd", "safeoutputs:*", "sort", "tail", "uniq",
               "wc", "yq")
 CACHE_SERVICE_NAMES = ("ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_URL")
-CACHE_ACTIONS = ("actions/cache", "actions/cache/restore", "actions/cache/save")
 PR_REF_RE = re.compile(r"refs/pull/|\bgh\s+pr\s+checkout\b")
 GIT_FETCH_RE = re.compile(r"^.*\bgit\b.*\b(?:fetch|clone|pull)\b.*$", re.M)
 HEAD_RE = re.compile(r"head|pull/|pull_request", re.I)
@@ -671,15 +671,15 @@ elif [ -n "${STAND_IN_GH_CHECKS:-}" ] \
   case $how in
     GET)
       if [ -n "$sha" ]; then
-        check_name= runs=
+        check_name= check_filter=
         IFS='&' read -ra parts <<< "$query"
         for part in "${parts[@]}"; do
           case $part in
             check_name=*) check_name=${part#check_name=} ;;
-            filter=*) runs=${part#filter=} ;;
+            filter=*) check_filter=${part#filter=} ;;
           esac
         done
-        jq --arg sha "$sha" --arg name "$check_name" --arg filter "$runs" '[.check_runs[]
+        jq --arg sha "$sha" --arg name "$check_name" --arg filter "$check_filter" '[.check_runs[]
             | select(.head_sha == $sha and ($name == "" or .name == $name))]
           | if $filter == "all" then . else group_by([.name, .app.id]) | map(max_by(.id)) end
           | {total_count: length, check_runs: .}' "$store" > "$answer"
@@ -1370,10 +1370,8 @@ class JobRunner:
         self.run["calls"] += ran["calls"]
 
 
-def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None, checks=None):
-    """Run the jobs JOBS of the workflow WF with the job runner, each to its end, and return the run (JobRunner and its
-    finish)."""
-    runner = JobRunner(wf, ctx, jobs, given, api, agent_output, stand_ins, labels, checks)
+def run_to_end(runner):
+    """Run each job of RUNNER (JobRunner) to its end, and return the run (its finish)."""
     try:
         runner.advance()
         return runner.finish()
@@ -1381,9 +1379,16 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_
         runner.close()
 
 
+def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None, checks=None):
+    """Run the jobs JOBS of the workflow WF with the job runner, each to its end, and return the run (JobRunner and its
+    finish)."""
+    return run_to_end(JobRunner(wf, ctx, jobs, given, api, agent_output, stand_ins, labels, checks))
+
+
 def job_concurrency(job, ctx):
-    """The job-level concurrency of JOB as GitHub evaluates it with CTX, the context of the job's `if:`, in which only
-    the outputs of the jobs that JOB needs are found: {"group", "cancel-in-progress"}, or None when it has none."""
+    """The concurrency of JOB, a job or a workflow, as GitHub evaluates it with CTX, the context of the job's `if:`, in
+    which only the outputs of the jobs that JOB needs are found: {"group", "cancel-in-progress"}, or None when it has
+    none."""
     concurrency = job.get("concurrency")
     if concurrency is None:
         return None
@@ -1406,15 +1411,16 @@ def interleave(runners, moves):
     queue = list(moves)
 
     def run_group(runner):
-        return interpolate(str((runner.wf.get("concurrency") or {}).get("group") or ""), runner.ctx)
+        return (job_concurrency(runner.wf, runner.ctx) or {}).get("group")
 
     def under_way(runner):
         done = [runner.ended(j) for j in runner.order]
         return bool(runner.started) or any(done) and not all(done)
 
     def free(runner, jid):
-        same = [run_group(other) for other in runners if other is not runner and under_way(other)
-                and run_group(other) == run_group(runner)]
+        group = run_group(runner)
+        same = [group for other in runners if group is not None and other is not runner and under_way(other)
+                and run_group(other) == group]
         assert not same, f"a run under way shares the run-level group {same}, so GitHub would run one after the other"
         mine = runner.concurrency(jid)
         if not mine:
@@ -3177,13 +3183,13 @@ def check_w7(report, review, reply):
               f"condition 3: the engine of detection starts from one run: step, the file names none of"
               f" {', '.join(CACHE_SERVICE_NAMES)}, and no step of detection writes GITHUB_ENV",
               f"run: steps of detection that start the engine {engines}, names {found}")
-    found = [f"{jid} {action(st)}" for jid, st in steps if action(st) in CACHE_ACTIONS]
+    found = [f"{jid} {action(st)}" for jid, st in steps if _cache_step_kind(str(st.get("uses") or ""))]
     setups = [(jid, action(st), {k: v for k, v in (st.get("with") or {}).items() if "cache" in k})
               for jid, st in steps if action(st).startswith("actions/setup-")]
     condition(not found and all(a == "actions/setup-node" and w == {"package-manager-cache": False}
                                 for _, a, w in setups),
-              f"condition 4: no step uses {', '.join(CACHE_ACTIONS)}, and each setup action is actions/setup-node with"
-              " package-manager-cache false and no cache input",
+              "condition 4: no step uses actions/cache, actions/cache/restore, actions/cache/save, and each setup"
+              " action is actions/setup-node with package-manager-cache false and no cache input",
               f"cache actions {found}, setup actions with their cache inputs {setups}")
     found = [f"{jid} {field}" for jid, st in steps if action(st) == DOWNLOAD_ACTION
              for field in ("run-id", "repository", "github-token") if field in (st.get("with") or {})]
@@ -3200,7 +3206,7 @@ def check_w7(report, review, reply):
               f" permission modes {modes}")
 
 
-# R1 to R19: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
+# R1 to R20: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
 # github.token; R16 reads that each gh call carries it. The lists that the step reads: the open pull requests, as the
 # step names them, and the runs of issue-reply.yml, without the query of the step's read, by which the stand-in gh
 # filters them.
@@ -3858,14 +3864,13 @@ IMPORT_BASE = "dc31d5ca75466673cbfe9c88d67fea70b7ff10a4"
 MOVED_HEAD = F4_PULLS[68]["head"]["sha"]
 # The reads and the writes of withdraw and verdict; draft makes none. The check runs of the import, and the marks of the
 # review runs, which withdraw makes on each review run of a head when post holds the key.
-IMPORT_CHECKS = (f"repos/{REPO}/commits/{IMPORT_HEAD}/check-runs?check_name=repo-pairs/import-approved&filter=all"
-                 "&per_page=100")
+APPROVAL_NAME = "repo-pairs/import-approved"
+MARK_NAME = "repo-pairs/review-run"
+IMPORT_CHECKS = f"repos/{REPO}/commits/{IMPORT_HEAD}/check-runs?check_name={APPROVAL_NAME}&filter=all&per_page=100"
 CHECK_RUNS = f"repos/{REPO}/check-runs"
 PULL_7_FILES = f"repos/{REPO}/pulls/7/files?per_page=100"
 COMPARE = f"repos/{REPO}/compare/{IMPORT_BASE}...{IMPORT_HEAD}"
 ITEM_7_LABELS = f"repos/{REPO}/issues/7/labels"
-APPROVAL_NAME = "repo-pairs/import-approved"
-MARK_NAME = "repo-pairs/review-run"
 # The context that names the App's key in post. A case with the key gives it a stub that no step prints.
 KEY_CONTEXT = "secrets.OSS_VERIFY_APP_PRIVATE_KEY"
 # The jobs that the X, V and N rows run.
@@ -3994,12 +3999,7 @@ def run_case(review, wanted, **change):
     if memo not in CASE_RUNS:
         checks = CheckRuns(*case["checks"])
         try:
-            runner = case_runner(review, wanted, checks, **change)
-            try:
-                runner.advance()
-                CASE_RUNS[memo] = runner.finish()
-            finally:
-                runner.close()
+            CASE_RUNS[memo] = run_to_end(case_runner(review, wanted, checks, **change))
         finally:
             checks.close()
     return CASE_RUNS[memo]
@@ -4027,7 +4027,7 @@ def recorded():
     """The one write of k2 (a): verdict's POST of the check run repo-pairs/import-approved on IMPORT_HEAD for pull
     request 7, with the App's token."""
     return {"job": "verdict", "call": ("POST", CHECK_RUNS), "token": APP_TOKEN,
-            "input": {"name": "repo-pairs/import-approved", "head_sha": IMPORT_HEAD,
+            "input": {"name": APPROVAL_NAME, "head_sha": IMPORT_HEAD,
                       "external_id": f"7:{IMPORT_HEAD}", "status": "completed", "conclusion": "success"}}
 
 
@@ -4320,9 +4320,10 @@ def check_v17(report, review):
 
 
 def check_v18(report, review):
-    """V18, k2 (al): case (a) where the one changed file is .github/review.md, which passes the three conditions of the
-    root's R11: none, since condition (d) holds only when no changed file is under .github/; and where the one change
-    is a rename of .github/review.md to docs/review.md: none, since (d) reads the earlier path of a rename too."""
+    """V18, k2 (al): case (a) where the one changed file is .github/review.md, which passes verdict's other conditions
+    (each name ends with .md, every changed file listed, the head unchanged): none, since condition (d) holds only when
+    no changed file is under .github/; and where the one change is a rename of .github/review.md to docs/review.md:
+    none, since (d) reads the earlier path of a rename too."""
     for case, file in (("the one changed file .github/review.md",
                         {"filename": ".github/review.md", "status": "modified"}),
                        ("the one change a rename of .github/review.md to docs/review.md",
@@ -4599,10 +4600,14 @@ def approvals(checks):
                    and c["app"]["id"] == OSS_VERIFY_APP_ID), key=lambda c: c["id"])
 
 
+def mark_run(c):
+    """The id of the run of the mark C: the last part of its external_id <number>:<head>:<run id>."""
+    return c["external_id"].rsplit(":", 1)[1]
+
+
 def marks(checks):
-    """The marks of the App on IMPORT_HEAD in CHECKS, oldest first, each as the id of its run: the last part of its
-    external_id <number>:<head>:<run id>."""
-    return [c["external_id"].rsplit(":", 1)[1] for c in sorted(
+    """The marks of the App on IMPORT_HEAD in CHECKS, oldest first, each as the id of its run (mark_run)."""
+    return [mark_run(c) for c in sorted(
         (c for c in checks if c["name"] == MARK_NAME and c["head_sha"] == IMPORT_HEAD
          and c["app"]["id"] == OSS_VERIFY_APP_ID), key=lambda c: c["id"])]
 
@@ -4619,11 +4624,16 @@ def check_writes(run, jid):
     return out
 
 
+def takeback_then_mark(*ids):
+    """withdraw's writes on check runs (check_writes) when it takes back the approvals IDS and then makes its mark."""
+    return [("PATCH", i, "neutral") for i in ids] + [("POST", MARK_NAME, "neutral")]
+
+
 def shown_checks(checks):
     """The check runs CHECKS as a short list: the id, the name without repo-pairs/, the conclusion, and the run of a
     mark."""
     return [" ".join([str(c["id"]), c["name"].removeprefix("repo-pairs/"), str(c.get("conclusion"))]
-                     + ([f"run {c['external_id'].rsplit(':', 1)[1]}"] if c["name"] == MARK_NAME
+                     + ([f"run {mark_run(c)}"] if c["name"] == MARK_NAME
                         and c["app"]["id"] == OSS_VERIFY_APP_ID else [])) for c in checks]
 
 
@@ -4675,8 +4685,7 @@ def check_n3(report, review):
     (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))],
                                 lambda store, a, b: [(a, "verdict", None), (b, "withdraw", None)])
     ids = [c["id"] for c in approvals(checks)]
-    got, want = check_writes(b, "withdraw"), [("PATCH", ids[0] if ids else None, "neutral"), ("POST", MARK_NAME,
-                                                                                               "neutral")]
+    got, want = check_writes(b, "withdraw"), takeback_then_mark(*ids[:1])
     report(import_writes(a) == [recorded()] and got == want and not standing(checks),
            f"N3     k2 (aq), A approves, then B starts: A writes {shown(import_writes(a))} (wanted verdict's POST), B's"
            f" withdraw writes {got} (wanted {want}), approvals that stand {shown_checks(standing(checks))} (wanted"
@@ -4705,7 +4714,7 @@ def check_n5(report, review):
                           ("two earlier approvals", [EARLIER_APPROVAL, SECOND_APPROVAL])):
         got = check_writes(run_case(review, VERDICT_JOBS, checks=earlier, validated=[verdict_item("person")]),
                            "withdraw")
-        want = [("PATCH", c["id"], "neutral") for c in earlier] + [("POST", MARK_NAME, "neutral")]
+        want = takeback_then_mark(*(c["id"] for c in earlier))
         report(got == want, f"N5     k2 (as), as k2 (m) with {case}: withdraw's writes {got} (wanted {want})")
 
 
@@ -4717,7 +4726,7 @@ def check_n6(report, review):
         return
     (a,), checks = run_newest(review, [RUN_A], lambda store, a: [
         (a, "withdraw", None), mark_by(store, GITHUB_ACTIONS_APP_ID, RUN_B["run_id"]), (a, "verdict", None)])
-    order = [(c["app"]["id"], c["external_id"].rsplit(":", 1)[1]) for c in checks if c["name"] == MARK_NAME]
+    order = [(c["app"]["id"], mark_run(c)) for c in checks if c["name"] == MARK_NAME]
     report(import_writes(a) == [recorded()] and order == [(OSS_VERIFY_APP_ID, "101"), (GITHUB_ACTIONS_APP_ID, "102")]
            and len(standing(checks)) == 1,
            f"N6     k2 (at), a newer review-run of another App: writes {shown(import_writes(a))} (wanted verdict's POST"
@@ -4735,9 +4744,9 @@ def check_n7(report, review):
                                    lambda store, a, b, c: [(a, "verdict", None), (b, "verdict", None),
                                                            (c, "withdraw", None)])
     ids = [x["id"] for x in approvals(checks)]
-    b_mark = next((x["id"] for x in checks if x["name"] == MARK_NAME and x["external_id"].endswith(":102")), None)
+    b_mark = next((x["id"] for x in checks if x["name"] == MARK_NAME and mark_run(x) == "102"), None)
     got = check_writes(c, "withdraw")
-    want = [("PATCH", ids[-1] if ids else None, "neutral"), ("POST", MARK_NAME, "neutral")]
+    want = takeback_then_mark(*ids[-1:])
     report(len(ids) == 2 and b_mark is not None and ids[-1] > b_mark and got == want and not standing(checks)
            and marks(checks)[-1:] == ["103"],
            f"N7     k2 (au), B approves above its mark, then C starts: B's approval {ids[-1:]} above B's mark"
@@ -4757,8 +4766,7 @@ def check_n8(report, review):
     (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))], lambda store, a, b: [
         (a, "verdict", "record"), (b, "withdraw", None), (a, "verdict", "recheck"), (a, "verdict", CANCEL)])
     ids = [c["id"] for c in approvals(checks)]
-    got, want = check_writes(b, "withdraw"), [("PATCH", ids[0] if ids else None, "neutral"), ("POST", MARK_NAME,
-                                                                                               "neutral")]
+    got, want = check_writes(b, "withdraw"), takeback_then_mark(*ids[:1])
     groups = [(run["jobs"].get(j) or {}).get("concurrency") for run, j in ((a, "verdict"), (b, "withdraw"))]
     ended = results(a, "verdict")["verdict"]
     report(import_writes(a) == [recorded()] and ended == "cancelled" and got == want and not standing(checks),
@@ -4768,17 +4776,27 @@ def check_n8(report, review):
            f" {shown_checks(standing(checks))} (wanted none)")
 
 
+def between_checks_steps(review):
+    """The id of whichever of withdraw's two steps that write check runs, the take-back (id takeback) and the mark (id
+    mark), comes second in the lock file's step order: k2 (aw) stops withdraw before it, between the two."""
+    ids = [st.get("id") for st in (review["lock"]["jobs"].get("withdraw") or {}).get("steps") or []
+           if st.get("id") in ("takeback", "mark")]
+    assert sorted(ids) == ["mark", "takeback"], f"withdraw has the check-run steps {ids}, not takeback and mark"
+    return ids[1]
+
+
 def check_n9(report, review):
-    """N9, k2 (aw): as k2 (aq), where B's start job stops after its PATCH and before its POST of its mark: no approval
-    stands, and A's mark stays the newest mark."""
+    """N9, k2 (aw): as k2 (aq), where B's start job stops between its two steps that write check runs, which at the
+    head is after its PATCH and before its POST of its mark: no approval stands, and A's mark stays the newest mark."""
     if review_missing(report, "N9", review, ("lock",)):
         return
+    between = between_checks_steps(review)
     (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))], lambda store, a, b: [
-        (a, "verdict", None), (b, "withdraw", "mark"), (b, "withdraw", CANCEL)])
+        (a, "verdict", None), (b, "withdraw", between), (b, "withdraw", CANCEL)])
     report(import_writes(a) == [recorded()] and not standing(checks) and marks(checks) == ["101"],
-           f"N9     k2 (aw), B's start job stops before its mark: B's withdraw writes {check_writes(b, 'withdraw')},"
-           f" approvals that stand {shown_checks(standing(checks))} (wanted none), the marks by run {marks(checks)}"
-           " (wanted ['101'], A's)")
+           f"N9     k2 (aw), B's start job stops before its step {between}: B's withdraw writes"
+           f" {check_writes(b, 'withdraw')}, approvals that stand {shown_checks(standing(checks))} (wanted none), the"
+           f" marks by run {marks(checks)} (wanted ['101'], A's)")
 
 
 def check_n10(report, review):
@@ -4876,7 +4894,7 @@ def check_n14(report, review):
     group = ((g["jobs"].get("withdraw") or {}).get("concurrency") or {}).get("group")
     got = check_writes(g, "withdraw")
     report(len(standing(before)) == 1 and on_h == [c for c in before if c["head_sha"] == IMPORT_HEAD]
-           and got == [("POST", MARK_NAME, "neutral")] and on_g == [(MARK_NAME, f"7:{older}:102")]
+           and got == takeback_then_mark() and on_g == [(MARK_NAME, f"7:{older}:102")]
            and group == f"review-state-{older}",
            f"N14    k2 (bb), a delayed start job of a run of the older head G after a run of H passed: its writes {got}"
            f" (wanted its mark alone), the check runs of G {on_g} (wanted its mark), its group {group!r} (wanted"
@@ -4901,8 +4919,7 @@ def check_n15(report, review):
     marked = [c["id"] for c in before if c["name"] == MARK_NAME]
     output = (again["jobs"].get("withdraw") or {}).get("outputs", {}).get("mark")
     approval = [c["id"] for c in approvals(before)]
-    got, want = check_writes(again, "withdraw"), [("PATCH", approval[0] if approval else None, "neutral"),
-                                                  ("POST", MARK_NAME, "neutral")]
+    got, want = check_writes(again, "withdraw"), takeback_then_mark(*approval[:1])
     recorded_again = [w for w in import_writes(again) if w["job"] == "verdict"]
     report(len(new) == 1 and new[0] > max(marked, default=0) and output == str(new[0]) and got == want
            and import_writes(first) == [recorded()] and recorded_again == [recorded()]
