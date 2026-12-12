@@ -240,6 +240,8 @@ safe-outputs:
   timeout-minutes: 15
   report-failure-as-issue: false
   report-issues: false
+  report-incomplete:
+    create-issue: false
   submit-pull-request-review:
     allowed-events: [COMMENT]
     target: "*"

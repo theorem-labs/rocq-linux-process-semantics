@@ -271,7 +271,7 @@ GATHER_PARTS = (
 BRANCHES_SAYS = "`a?**` matches every branch name, as `**` does"
 BRANCHES_DECISION = "dispatch://OSSV-1268/comment/a6fe6e24-0a99-4658-b5de-c6604ba4ffa5"
 # The keys of safe-outputs: no environment, no jobs and no other safe output.
-SAFE_OUTPUT_KEYS = ("github-token", "timeout-minutes", "report-failure-as-issue", "report-issues",
+SAFE_OUTPUT_KEYS = ("github-token", "timeout-minutes", "report-failure-as-issue", "report-issues", "report-incomplete",
                     "submit-pull-request-review", "create-pull-request-review-comment", "add-comment", "add-labels",
                     "remove-labels", "scripts")
 # The files that the prompt imports at run time: the rules files, the three skills and the reference and example files
@@ -2599,6 +2599,7 @@ def check_w1(report, review):
     value("safe-outputs.timeout-minutes", safe.get("timeout-minutes"), 15)
     value("safe-outputs.report-failure-as-issue", safe.get("report-failure-as-issue"), False)
     value("safe-outputs.report-issues", safe.get("report-issues"), False)
+    value("safe-outputs.report-incomplete", safe.get("report-incomplete"), {"create-issue": False})
     value("safe-outputs.submit-pull-request-review", safe.get("submit-pull-request-review"),
           {"allowed-events": ["COMMENT"], "target": "*"})
     value("safe-outputs.create-pull-request-review-comment", safe.get("create-pull-request-review-comment"),
