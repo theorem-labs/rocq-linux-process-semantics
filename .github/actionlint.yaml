@@ -1,0 +1,8 @@
+# actionlint 1.7.12 does not know two keys that GitHub documents: `cache-mode`, at the top of a workflow or of a job
+# (issue-reply.yml sets it), and `queue` of `concurrency` (review.lock.yml sets it). They are ignored in every workflow
+# file, so that a workflow that sets one next needs no entry here.
+paths:
+  .github/workflows/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+      - 'unexpected key "queue" for "concurrency" section'

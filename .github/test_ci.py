@@ -72,13 +72,18 @@ safe_outputs ends so, the runner applies the add_labels and remove_labels items 
 item's labels at its place, as gh-aw does after detection accepted the output. It runs each `run:` step under `bash
 --noprofile --norc -eo pipefail`, with its env filled in by the evaluator, GitHub's variables, runner.temp, files of its
 own for GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and GITHUB_ENV (whose variables the steps after it get), and a stand-in `gh`
-first on PATH. The stand-in answers each endpoint from the case, fails each call that the case marks to fail, answers a
-list of a workflow's runs with the runs of the case that match its query (status, event and branch, as GitHub filters
-them), keeps the labels of each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and,
-for a label that the item does not carry, fails with gh's 404), and records each call's method as gh sends it,
-endpoint, fields, --input body and GH_TOKEN; `writes` picks the calls that write. The runner stands in for
-actions/create-github-app-token, actions/upload-artifact and the download of the agent's output (the case's raw
-safeoutputs.jsonl and validated agent_output.json, F11); any other `uses:` step in a job that runs fails the row.
+first on PATH. The stand-in answers each endpoint from the case, the successive calls of one endpoint with successive
+answers where the case gives them, fails each call that the case marks to fail, answers a list of a workflow's runs
+with the runs of the case that match its query (status, event and branch, as GitHub filters them), keeps the labels of
+each item that the case gives (a GET answers them, a POST adds, a DELETE takes one off and, for a label that the item
+does not carry, fails with gh's 404), keeps the check runs that the runs of a case share (a GET lists those of a commit,
+a POST adds one with the next id as the App of its token, a PATCH changes one of that App), and records each call's
+method as gh sends it, endpoint, fields, --input body and GH_TOKEN; `writes` picks the calls that write. The runner
+stands in for actions/create-github-app-token, actions/upload-artifact and the download of the agent's output (the
+case's raw safeoutputs.jsonl and validated agent_output.json, F11); any other `uses:` step in a job that runs fails the
+row. It evaluates each job's job-level concurrency with the context of its `if:`. `interleave` runs the jobs of two or
+more review runs of one head step by step in the order that a case asks for, as GitHub runs them: a job whose group a
+started job of another run holds waits until that job ends, and a job can be cancelled before any of its steps.
 
 issue-reply.yml (I1 to I6), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
 - I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), a double and a single quote and two
@@ -167,13 +172,17 @@ answers (F1 to F10), each row reading its outputs:
 - R19: as R17, where the one successful run `reply #7` of issue-reply.yml is a fork's pull request's run on
   pull_request, from its branch main, or a workflow_dispatch run on another branch than main: act false, where R17's
   run gives act true.
+- R20, k2 (aj): as R13's first case, with also a comment of github-actions[bot] that holds one of gh-aw's two markers
+  alone, in two forms, one for each marker: act false in both.
 
-The plain jobs of review.lock.yml (X1 to X7, V1 to V16, D1 to D9, L1 to L5), each run with the job runner after
-pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X, V and
-D rows, "writes" and "none" count the calls on check runs and the artifacts; L1 to L5 read withdraw's label calls. Case
-(a): the review of head H of pull request 7, whose two changed files are Markdown, one review_verdict item pass in the
-agent's output, detection accepting it, the key in post (a stub), and no earlier check run on H. Each row that wants
-nothing to be written holds only beside its base case, in which the job writes.
+The plain jobs of review.lock.yml (X1 to X7, V1 to V20, D1 to D9, L1 to L5, N1 to N15), each run with the job runner
+after pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X,
+V and D rows, "writes" and "none" count the calls on the check run repo-pairs/import-approved and the artifacts, not
+withdraw's mark, the check run repo-pairs/review-run that it makes on each review run of a head with the key; L1 to L5
+read withdraw's label calls. Case (a): the review of head H of pull request 7, whose two changed files, as the
+comparison of its base commit with H lists them, are Markdown, one review_verdict item pass in the agent's output,
+detection accepting it, the key in post (a stub), and no earlier check run on H. Each row that wants nothing to be
+written holds only beside its base case, in which the job writes.
 - X1 to X4, k2 (m) to (q): from H with an earlier success check run repo-pairs/import-approved of App 5447700 (F12),
   with the verdict person, blocking, a threat, no review_verdict item, or the agent's result failure: withdraw makes
   one PATCH of it to neutral with the App's token and nothing makes a POST; after a threat or a failed agent verdict
@@ -184,10 +193,14 @@ nothing to be written holds only beside its base case, in which the job writes.
 - V1, k2 (a): verdict makes one POST of repo-pairs/import-approved on H, external_id 7:H, conclusion success, with the
   App's token, and both jobs succeed. V2 to V7, k2 (b) to (g): a .v file, the verdict person, blocking, the head moved,
   a threat (verdict's compiled `if:` false), or no key (the mint steps skipped, each step ending 0): none.
-- V8 to V12: a rename from x.v to x.md, 3001 changed files of which 3000 are listed, the task answer, or two items:
-  none; an item that names item_number 8: the check run still names 7:H; the read of the files failing: verdict fails.
+- V8 to V12: a rename from x.v to x.md, 301 changed files of which the comparison lists 300, the task answer, or two
+  items: none; an item that names item_number 8: the check run still names 7:H; the read of the files failing: verdict
+  fails.
 - V13, k2 (r): from H with an earlier approval: withdraw's PATCH to neutral, then verdict's POST.
 - V14 to V16, k2 (s), (t) and (w): raw and validated output that differ: verdict reads the validated output alone.
+- V17 to V20, k2 (ak) to (an), each none: pulls/7 at another head at its second read, after the read of the files;
+  .github/review.md the one changed file, or renamed to docs/review.md; pulls/7/files with Markdown files alone while
+  the comparison lists a .v file; a rename of notes.txt to notes.md.
 - D1, k2 (h): draft for issue 7 in run 99, where the resolve step gives the number 7 and the task draft, with the draft
   T (a backtick, $(id), a line --- and a last newline): one artifact issue-draft-7 with issue-draft.txt, `issue: 7`,
   `run: 99`, `---`, then T byte for byte. D2, D4 and D5, as k2 (h): a threat (draft's compiled `if:` false), the task
@@ -201,6 +214,20 @@ nothing to be written holds only beside its base case, in which the job writes.
   404, as gh does, and withdraw and the agent succeed, the item carrying waits-on-theorem alone; with waits-on-author
   and that DELETE failing with another error, withdraw fails at that step, shows the error, and the agent does not
   start.
+- N1 to N15, k2 (ao) to (bc): two or more review runs of H on shared check runs, each step by step in the order that
+  its case asks for (interleave), the older run A on workflow_run and the newer B by hand: a newer mark at A's first
+  read, from a B still running or with a person verdict: none (N1); a newer mark at A's second read: A's POST, then
+  its PATCH to neutral (N2); B's start job after A's approval: its PATCH of it, then its mark (N3); A with a person
+  verdict, then B: B's approval stands (N4); withdraw's PATCH of each earlier approval before its mark (N5); a newer
+  review-run of another App: A's approval stands (N6); a start job after B's approval, which has a higher id than B's
+  mark: its PATCH of it, then its mark (N7); A's verdict cancelled after its POST while B's start job waits on the
+  group: B's PATCH of it (N8); B's start job stopped before its mark: no approval, A's mark the newest (N9); the groups
+  of withdraw and verdict, review-state-H for a pull request and review-state-7 for an issue (N10); pull requests 7 and
+  8 on H, with 7's start job in the middle of 8's jobs as the case asks: the group runs it whole first, and 8's
+  approval stands under 8's newest mark (N11); A's verdict run again alone in a second attempt: none under a newer
+  mark, one approval under its own (N12); an issues run: no call on a check run, both groups review-state-7 (N13); a
+  delayed start job of an older head G: its mark on G alone, group review-state-G, H unchanged (N14); withdraw run
+  again with the jobs that need it: a PATCH, a new mark above each mark of H, and that attempt's approval (N15).
 
 ci.yml's `checks` job runs this file, so a change that breaks a case fails `CI`.
 
@@ -339,6 +366,22 @@ AGENT_OUTPUT_PATTERN = "{agent,agent-output-fallback}"
 AGENT_OUTPUT_FILES = ("safeoutputs.jsonl", "agent_output.json")
 # The answer of an endpoint whose call of the stand-in gh fails.
 GH_FAIL = object()
+# The id of the OSS Verify App, whose check runs repo-pairs/import-approved the import reads, and of the App of GitHub
+# Actions, whose token is github.token (F12). The stand-in gh makes each check run that a POST asks for as the App of
+# the token that the call carries: the token of the stand-in of actions/create-github-app-token, or github.token.
+OSS_VERIFY_APP_ID = 5447700
+GITHUB_ACTIONS_APP_ID = 15368
+TOKEN_APPS = {APP_TOKEN: OSS_VERIFY_APP_ID, WORKFLOW_TOKEN: GITHUB_ACTIONS_APP_ID}
+# What the job runner sends to a job that has started, before the step that it would run next, to end it as GitHub
+# cancels a job (JobRunner.cancel), and the move of interleave that does so.
+CANCEL = "cancel"
+
+
+class Answers(tuple):
+    """The answers of the successive calls of one endpoint, each JSON, for the stand-in gh of the job runner: the nth
+    call gets the nth answer, and each call after the last answer gets the last."""
+
+
 # The variables that GitHub sets for each step, and the context that each one comes from.
 RUNNER_VARIABLES = (
     ("GITHUB_REPOSITORY", "github.repository"),
@@ -347,6 +390,7 @@ RUNNER_VARIABLES = (
     ("GITHUB_REF_NAME", "github.ref_name"),
     ("GITHUB_SHA", "github.sha"),
     ("GITHUB_RUN_ID", "github.run_id"),
+    ("GITHUB_RUN_ATTEMPT", "github.run_attempt"),
     ("GITHUB_ACTOR", "github.actor"),
 )
 # A job's or a step's `if:` that names none of these functions is GitHub's success() && (if).
@@ -502,13 +546,21 @@ exit 9
 # output). A GET of a list of a workflow's runs, actions/workflows/<file>/runs, answers from <sha256 of the endpoint
 # without its query>.json, which holds each run of the case: it keeps the runs that match each of the query's status (a
 # run's status or conclusion), event and branch (a run's head_branch), as GitHub filters them, so that a step that
-# drops a filter of its read gets the runs that the filter leaves out. A call that writes and has no answer of its own
-# gets {}; a read with no answer fails, so that a case names each endpoint that is read. It keeps the labels of each
-# item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of names: a GET of issues/<n>/labels answers them
-# in the shape of F9 (`gh api repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels`, trimmed to `name`,
-# the one field that the steps read, with the names of the item's labels), a POST adds the labels of its --input
-# {"labels": [...]}, a DELETE of issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item
-# does not carry fails as gh does then: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr.
+# drops a filter of its read gets the runs that the filter leaves out. An endpoint that the case answers with Answers
+# has the answers <sha256>.1.json, <sha256>.2.json and so on: its nth call gets the nth, and each later call the last. A
+# call that writes and has no answer of its own gets {}; a read with no answer fails, so that a case names each endpoint
+# that is read. It keeps the labels of each item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of names:
+# a GET of issues/<n>/labels answers them in the shape of F9 (`gh api
+# repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels`, trimmed to `name`, the one field that the steps
+# read, with the names of the item's labels), a POST adds the labels of its --input {"labels": [...]}, a DELETE of
+# issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item does not carry fails as gh does
+# then: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr. When $STAND_IN_GH_CHECKS names a file (CheckRuns),
+# it keeps there the check runs that the runs of a case share: a GET of commits/<sha>/check-runs answers those of that
+# commit in F12's shape, only those of the query's check_name when it names one, and with filter=all each of them, else
+# the newest of each name and App; a POST of check-runs adds the check run of its --input with the next id, made by the
+# App of its GH_TOKEN ($STAND_IN_GH_TOKEN_APPS), and answers it; a PATCH of check-runs/<id> sets the fields of its
+# --input. As gh does, a call fails with `(HTTP 404)` for an id that the file does not hold, and with `(HTTP 403)` for a
+# write with the token of no App or a PATCH of a check run of another App.
 STAND_IN_GH = r"""#!/usr/bin/env bash
 set -euo pipefail
 [ "${1:-}" = api ] || { echo "stand-in gh: unsupported subcommand: $*" >&2; exit 9; }
@@ -558,6 +610,13 @@ if [ -e "$STAND_IN_GH_API/$key.fail" ]; then
   exit 1
 fi
 answer=$STAND_IN_GH_API/$key.json
+if [ -e "$STAND_IN_GH_API/$key.1.json" ]; then
+  calls=$STAND_IN_GH_API/$key.calls
+  n=$(( $(cat "$calls" 2> /dev/null || echo 0) + 1 ))
+  echo "$n" > "$calls"
+  while [ ! -e "$STAND_IN_GH_API/$key.$n.json" ]; do n=$((n - 1)); done
+  answer=$STAND_IN_GH_API/$key.$n.json
+fi
 path=${endpoint%%\?*}
 query=
 [[ $endpoint != *\?* ]] || query=${endpoint#*\?}
@@ -601,6 +660,58 @@ elif [[ $path =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)/labels(/([^/]+))?$ ]] \
   esac
   answer=$(mktemp)
   jq 'map({name: .})' "$state" > "$answer"
+elif [ -n "${STAND_IN_GH_CHECKS:-}" ] \
+    && [[ $path =~ ^repos/[^/]+/[^/]+/(commits/([^/]+)/check-runs|check-runs(/([0-9]+))?)$ ]]; then
+  store=$STAND_IN_GH_CHECKS sha=${BASH_REMATCH[2]} id=${BASH_REMATCH[4]}
+  app=$(jq -r --arg token "${GH_TOKEN-}" '.[$token] // empty' <<< "$STAND_IN_GH_TOKEN_APPS")
+  unsupported() { echo "stand-in gh: unsupported check run call: $how $endpoint" >&2; exit 9; }
+  missing() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+  refused() { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
+  answer=$(mktemp)
+  case $how in
+    GET)
+      if [ -n "$sha" ]; then
+        check_name= runs=
+        IFS='&' read -ra parts <<< "$query"
+        for part in "${parts[@]}"; do
+          case $part in
+            check_name=*) check_name=${part#check_name=} ;;
+            filter=*) runs=${part#filter=} ;;
+          esac
+        done
+        jq --arg sha "$sha" --arg name "$check_name" --arg filter "$runs" '[.check_runs[]
+            | select(.head_sha == $sha and ($name == "" or .name == $name))]
+          | if $filter == "all" then . else group_by([.name, .app.id]) | map(max_by(.id)) end
+          | {total_count: length, check_runs: .}' "$store" > "$answer"
+      elif [ -n "$id" ]; then
+        jq -e --argjson id "$id" '.check_runs[] | select(.id == $id)' "$store" > "$answer" || missing
+      else
+        unsupported
+      fi ;;
+    POST)
+      [ -z "$sha$id" ] || unsupported
+      [ -n "$app" ] || refused
+      jq -e 'type == "object" and (.name | type == "string") and (.head_sha | type == "string")' "$body" > /dev/null \
+        || { echo "stand-in gh: POST $endpoint takes a check run with a name and a head_sha" >&2; exit 9; }
+      jq --slurpfile run "$body" --argjson app "$app" \
+        '.next_id as $id | .check_runs += [$run[0] + {id: $id, app: {id: $app}}] | .next_id += 1' "$store" \
+        > "$store.new"
+      mv "$store.new" "$store"
+      jq '.check_runs[-1]' "$store" > "$answer" ;;
+    PATCH)
+      [ -n "$id" ] || unsupported
+      jq -e 'type == "object"' "$body" > /dev/null \
+        || { echo "stand-in gh: PATCH $endpoint takes an object" >&2; exit 9; }
+      jq -e --argjson id "$id" 'any(.check_runs[]; .id == $id)' "$store" > /dev/null || missing
+      jq -e --argjson id "$id" --arg app "$app" 'any(.check_runs[]; .id == $id and (.app.id | tostring) == $app)' \
+        "$store" > /dev/null || refused
+      jq --slurpfile change "$body" --argjson id "$id" \
+        '.check_runs |= map(if .id == $id then . + ($change[0] | del(.id, .app, .head_sha)) else . end)' "$store" \
+        > "$store.new"
+      mv "$store.new" "$store"
+      jq --argjson id "$id" '.check_runs[] | select(.id == $id)' "$store" > "$answer" ;;
+    *) unsupported ;;
+  esac
 elif [ ! -e "$answer" ]; then
   if [ "$how" = GET ] || [ "$endpoint" = graphql ]; then
     echo "stand-in gh: the case gives no answer for $endpoint" >&2
@@ -1059,10 +1170,51 @@ def job_order(wf, jobs, given):
     return order
 
 
-def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None):
-    """H0, the job runner: run the jobs JOBS of the workflow WF (when None, each of its jobs that GIVEN does not hold),
-    each after the jobs it needs, as GitHub runs them on the event that CTX describes. CTX holds the contexts that
-    evaluate looks up (github.*, inputs.*, secrets.*).
+# The id below the first that the stand-in gh gives a new check run when the case gives none higher, in the range of
+# F12's ids.
+CHECK_RUN_IDS = 149300000000
+
+
+class CheckRuns:
+    """The check runs that the stand-in gh keeps for the runs of one case (H0), in a file of their own: {"next_id",
+    "check_runs"}, each check run with its id, name, head_sha and app.id and what a POST or a PATCH gave it. Each new
+    check run gets the next id, above each id that the file holds, so that ids order check runs as GitHub's do."""
+
+    def __init__(self, *runs):
+        fd, self.path = tempfile.mkstemp(prefix="test-ci-checks-", suffix=".json")
+        os.close(fd)
+        self._write({"next_id": max([CHECK_RUN_IDS] + [r["id"] for r in runs]) + 1,
+                     "check_runs": [dict(r) for r in runs]})
+
+    def _read(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def _write(self, store):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(store, f)
+
+    def add(self, **run):
+        """Add the check run RUN with the next id, as GitHub shows one that no job of the case makes; return its id."""
+        store = self._read()
+        store["check_runs"].append(dict(run, id=store["next_id"]))
+        store["next_id"] += 1
+        self._write(store)
+        return store["next_id"] - 1
+
+    def all(self):
+        """Each check run, in the order of the file."""
+        return self._read()["check_runs"]
+
+    def close(self):
+        os.remove(self.path)
+
+
+class JobRunner:
+    """H0, the job runner, for one run of the workflow WF on the event that CTX describes: it runs the jobs JOBS (when
+    None, each job of WF that GIVEN does not hold), each after the jobs it needs, as GitHub runs them. CTX holds the
+    contexts that evaluate looks up (github.*, inputs.*, secrets.*). run_jobs runs each job to its end; a case of two
+    review runs of one head runs the jobs of each run step by step instead (advance, cancel, interleave).
 
     GIVEN maps each job that the case stands in for, one the runner does not run (gh-aw's agent, say), to its
     {"result": ..., "outputs": {...}}. A job runs when its `if:` holds against CTX with needs.<job>.result and
@@ -1074,82 +1226,242 @@ def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_
     no step before it failed. A `run:` step runs in the job's own working directory under `bash --noprofile --norc -eo
     pipefail`, with GitHub's variables that CTX gives (RUNNER_VARIABLES), the env of the workflow, the job and the step
     filled in by the evaluator, files of its own for GITHUB_OUTPUT and GITHUB_STEP_SUMMARY, and the stand-in gh first on
-    PATH. The job's `outputs:`, filled in, feed the jobs after it.
+    PATH. The job's `outputs:`, filled in, feed the jobs after it. Each job's job-level concurrency is evaluated with
+    the same context as its `if:` (job_concurrency).
 
-    API maps each endpoint to the stand-in gh's answer, which it gets as JSON, or to GH_FAIL, which makes the call fail;
-    the list of a workflow's runs goes under its endpoint without a query, and the stand-in gh answers each read of it
-    with the runs that match the read's query. AGENT_OUTPUT maps each name of AGENT_OUTPUT_FILES to the text that
-    gh-aw's download of the agent's output puts in place. LABELS maps the number of each item whose labels the stand-in
-    gh keeps to the names of its labels when the run starts. Where safe_outputs ends as a stand-in, its `if:` holding,
-    the runner applies the label items of the validated output at its place in the order, as gh-aw does
-    (_apply_label_items).
+    API maps each endpoint to the stand-in gh's answer, which it gets as JSON, to Answers, the answers of its successive
+    calls, or to GH_FAIL, which makes the call fail; the list of a workflow's runs goes under its endpoint without a
+    query, and the stand-in gh answers each read of it with the runs that match the read's query. AGENT_OUTPUT maps each
+    name of AGENT_OUTPUT_FILES to the text that gh-aw's download of the agent's output puts in place. LABELS maps the
+    number of each item whose labels the stand-in gh keeps to the names of its labels when the run starts. CHECKS, when
+    given, is the CheckRuns that the stand-in gh keeps, which the runs of a case share. Where safe_outputs ends as a
+    stand-in, its `if:` holding, the runner applies the label items of the validated output at its place in the order,
+    as gh-aw does (_apply_label_items)."""
 
-    Returns {"jobs": {id: {"result", "outputs", "steps", "calls"}}, "calls", "app_tokens", "artifacts", "labels"}: each
-    job of GIVEN and of JOBS, with the steps and gh calls of each job that ran; every gh call, in order; the `with:` of
-    each app token step; each artifact uploaded, as {"name", "files"}, with each file's bytes; and the labels of each
-    item of LABELS when the run ends."""
-    given, stand_ins = given or {}, stand_ins or {}
-    order = job_order(wf, list(wf.get("jobs") or {}) if jobs is None else jobs, given)
-    tmp = tempfile.mkdtemp(prefix="test-ci-jobs-")
-    try:
-        bindir, api_dir, labels_dir = (os.path.join(tmp, d) for d in ("bin", "api", "labels"))
-        for d in (bindir, api_dir, labels_dir):
+    def __init__(self, wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None,
+                 checks=None):
+        given = given or {}
+        self.wf, self.ctx, self.agent_output, self.stand_ins = wf, ctx, agent_output, stand_ins or {}
+        self.labels, self.checks = labels or {}, checks
+        self.order = job_order(wf, list(wf.get("jobs") or {}) if jobs is None else jobs, given)
+        # The steps of each job that has started and not ended, with the id of the step that it runs next, and the
+        # job-level concurrency of each job that has started.
+        self.started, self.groups = {}, {}
+        self.run = {"jobs": {j: {"result": g["result"], "outputs": dict(g.get("outputs") or {})}
+                             for j, g in given.items()}, "calls": [], "app_tokens": [], "artifacts": []}
+        self.tmp = tempfile.mkdtemp(prefix="test-ci-jobs-")
+        self.bindir, self.api_dir, self.labels_dir = (os.path.join(self.tmp, d) for d in ("bin", "api", "labels"))
+        for d in (self.bindir, self.api_dir, self.labels_dir):
             os.makedirs(d)
-        gh_path = os.path.join(bindir, "gh")
+        gh_path = os.path.join(self.bindir, "gh")
         with open(gh_path, "w", encoding="utf-8") as f:
             f.write(STAND_IN_GH)
         os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR)
         for endpoint, answer in (api or {}).items():
-            key = os.path.join(api_dir, hashlib.sha256(endpoint.encode()).hexdigest())
+            key = os.path.join(self.api_dir, hashlib.sha256(endpoint.encode()).hexdigest())
             if answer is GH_FAIL:
                 open(key + ".fail", "w").close()
-            else:
-                with open(key + ".json", "w", encoding="utf-8") as f:
-                    json.dump(answer, f)
-        for number, names in (labels or {}).items():
-            with open(os.path.join(labels_dir, f"{number}.json"), "w", encoding="utf-8") as f:
+                continue
+            files = [(f"{n}.json", a) for n, a in enumerate(answer, 1)] if isinstance(answer, Answers) else [
+                ("json", answer)]
+            for suffix, each in files:
+                with open(f"{key}.{suffix}", "w", encoding="utf-8") as f:
+                    json.dump(each, f)
+        for number, names in self.labels.items():
+            with open(os.path.join(self.labels_dir, f"{number}.json"), "w", encoding="utf-8") as f:
                 json.dump(list(names), f)
-        run = {"jobs": {j: {"result": g["result"], "outputs": dict(g.get("outputs") or {})} for j, g in given.items()},
-               "calls": [], "app_tokens": [], "artifacts": []}
-        for jid in order:
-            job = wf["jobs"][jid]
-            jctx = dict(ctx)
-            results = []
-            for need in needs_of(job):
-                done = run["jobs"][need]
-                results.append(done["result"])
-                jctx[f"needs.{need}.result"] = done["result"]
-                jctx.update({f"needs.{need}.outputs.{k}": v for k, v in done["outputs"].items()})
-            jctx.update(success=all(r == "success" for r in results), failure="failure" in results, cancelled=False)
-            if not condition_holds(job.get("if"), jctx):
-                ran = {"result": "skipped", "outputs": {}, "steps": [], "calls": []}
-            elif jid in stand_ins:
-                ran = {"result": stand_ins[jid]["result"], "outputs": dict(stand_ins[jid].get("outputs") or {}),
-                       "steps": [], "calls": []}
-                if jid == "safe_outputs":
-                    _apply_label_items(agent_output, jctx, labels_dir)
-            else:
-                ran = _run_job(wf, job, jid, jctx, os.path.join(tmp, "jobs", jid), bindir, api_dir, labels_dir,
-                               agent_output, run)
-                run["calls"] += ran["calls"]
-            run["jobs"][jid] = ran
-        run["labels"] = {}
-        for number in labels or {}:
-            with open(os.path.join(labels_dir, f"{number}.json"), encoding="utf-8") as f:
-                run["labels"][number] = json.load(f)
-        return run
+
+    def context(self, jid):
+        """The context of the job JID, whose needs have ended: CTX with needs.<job>.result and needs.<job>.outputs.* of
+        each job that it needs, and success(), failure() and cancelled() as GitHub gives them to the job's `if:`."""
+        jctx, results = dict(self.ctx), []
+        for need in needs_of(self.wf["jobs"][jid]):
+            done = self.run["jobs"][need]
+            results.append(done["result"])
+            jctx[f"needs.{need}.result"] = done["result"]
+            jctx.update({f"needs.{need}.outputs.{k}": v for k, v in done["outputs"].items()})
+        jctx.update(success=all(r == "success" for r in results), failure="failure" in results, cancelled=False)
+        return jctx
+
+    def concurrency(self, jid):
+        """The job-level concurrency of the job JID, whose needs have ended (job_concurrency)."""
+        return job_concurrency(self.wf["jobs"][jid], self.context(jid))
+
+    def ended(self, jid):
+        """Whether the job JID has ended, or the case gives it."""
+        return jid in self.run["jobs"]
+
+    def advance(self, through=None, until=None):
+        """Run the jobs through the job THROUGH (None: each job), THROUGH itself up to its step whose id is UNTIL,
+        which does not run yet (None: to its end). A job that has ended stays as it ended."""
+        assert until is None or any(st.get("id") == until for st in self.wf["jobs"][through].get("steps") or []), \
+            f"the job {through} has no step with the id {until}"
+        for jid in self.order:
+            if not self.ended(jid):
+                if jid not in self.started:
+                    self._start(jid)
+                if jid in self.started and not self._drive(jid, until if jid == through else None):
+                    return
+            if jid == through:
+                return
+
+    def cancel(self, jid):
+        """End the job JID, which has started and not ended, as GitHub cancels a job: before the step it runs next."""
+        try:
+            self.started[jid][0].send(CANCEL)
+        except StopIteration as stop:
+            self._end(jid, stop.value)
+        assert self.ended(jid), f"the job {jid} ran on after its cancel"
+
+    def finish(self):
+        """The run, once no job has started and not ended: {"jobs": {id: {"result", "outputs", "steps", "calls",
+        "concurrency"}}, "calls", "app_tokens", "artifacts", "labels"}, and "checks" with CHECKS: each job of GIVEN and
+        each job that ended, with the steps and gh calls of each job that ran and the job-level concurrency of each job
+        that started; every gh call, in the order in which the jobs ended; the `with:` of each app token step; each
+        artifact uploaded, as {"name", "files"}, with each file's bytes; the labels of each item of LABELS; and each
+        check run of CHECKS."""
+        assert not self.started, f"the jobs {sorted(self.started)} have started and not ended"
+        self.run["labels"] = {}
+        for number in self.labels:
+            with open(os.path.join(self.labels_dir, f"{number}.json"), encoding="utf-8") as f:
+                self.run["labels"][number] = json.load(f)
+        if self.checks is not None:
+            self.run["checks"] = self.checks.all()
+        return self.run
+
+    def close(self):
+        shutil.rmtree(self.tmp)
+
+    def _start(self, jid):
+        """Start the job JID: skipped when its `if:` does not hold, ended as its stand-in when it has one, else at its
+        first step (_job_steps)."""
+        job, jctx = self.wf["jobs"][jid], self.context(jid)
+        self.groups[jid] = job_concurrency(job, jctx)
+        if not condition_holds(job.get("if"), jctx):
+            self._end(jid, {"result": "skipped", "outputs": {}, "steps": [], "calls": []})
+        elif jid in self.stand_ins:
+            given = self.stand_ins[jid]
+            self._end(jid, {"result": given["result"], "outputs": dict(given.get("outputs") or {}), "steps": [],
+                            "calls": []})
+            if jid == "safe_outputs":
+                _apply_label_items(self.agent_output, jctx, self.labels_dir)
+        else:
+            steps = _job_steps(self, job, jid, jctx, os.path.join(self.tmp, "jobs", jid))
+            try:
+                self.started[jid] = [steps, next(steps)]
+            except StopIteration as stop:
+                self._end(jid, stop.value)
+
+    def _drive(self, jid, until):
+        """Run the steps of the job JID, which has started, up to its step UNTIL or to its end; return whether it
+        ended."""
+        entry = self.started[jid]
+        try:
+            while until is None or entry[1] != until:
+                entry[1] = entry[0].send(None)
+        except StopIteration as stop:
+            self._end(jid, stop.value)
+            return True
+        return False
+
+    def _end(self, jid, ran):
+        self.started.pop(jid, None)
+        self.run["jobs"][jid] = dict(ran, concurrency=self.groups[jid])
+        self.run["calls"] += ran["calls"]
+
+
+def run_jobs(wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None, checks=None):
+    """Run the jobs JOBS of the workflow WF with the job runner, each to its end, and return the run (JobRunner and its
+    finish)."""
+    runner = JobRunner(wf, ctx, jobs, given, api, agent_output, stand_ins, labels, checks)
+    try:
+        runner.advance()
+        return runner.finish()
     finally:
-        shutil.rmtree(tmp)
+        runner.close()
+
+
+def job_concurrency(job, ctx):
+    """The job-level concurrency of JOB as GitHub evaluates it with CTX, the context of the job's `if:`, in which only
+    the outputs of the jobs that JOB needs are found: {"group", "cancel-in-progress"}, or None when it has none."""
+    concurrency = job.get("concurrency")
+    if concurrency is None:
+        return None
+    if isinstance(concurrency, str):
+        return {"group": interpolate(concurrency, ctx), "cancel-in-progress": False}
+    return {"group": interpolate(str(concurrency.get("group") or ""), ctx),
+            "cancel-in-progress": truthy(eval_value(concurrency.get("cancel-in-progress"), ctx))}
+
+
+def interleave(runners, moves):
+    """Make MOVES in their order on RUNNERS, the job runners of the review runs of one case, which share their check
+    runs, as GitHub runs the jobs of runs that are under way at once. A move (runner, job, until) runs the jobs of that
+    run through JOB, JOB up to its step whose id is UNTIL (None: to its end), or with UNTIL CANCEL ends JOB, which has
+    started, as GitHub cancels it; a callable move is called (a check run that GitHub shows, say). Before a job starts,
+    its job-level concurrency decides: while a job of another run that has started and not ended holds the same group,
+    the job waits, so the harness first makes that job's own later moves and then runs it to its end; with
+    cancel-in-progress true on the job that starts, the job that holds the group ends cancelled, and its later moves are
+    dropped. Two runs that are under way at once start in different run-level groups, as a run by hand and a
+    workflow_run run of one head do, or GitHub would run one after the other."""
+    queue = list(moves)
+
+    def run_group(runner):
+        return interpolate(str((runner.wf.get("concurrency") or {}).get("group") or ""), runner.ctx)
+
+    def under_way(runner):
+        done = [runner.ended(j) for j in runner.order]
+        return bool(runner.started) or any(done) and not all(done)
+
+    def free(runner, jid):
+        same = [run_group(other) for other in runners if other is not runner and under_way(other)
+                and run_group(other) == run_group(runner)]
+        assert not same, f"a run under way shares the run-level group {same}, so GitHub would run one after the other"
+        mine = runner.concurrency(jid)
+        if not mine:
+            return
+        for other in runners:
+            for held in list(other.started):
+                theirs = other.groups[held]
+                if (other, held) != (runner, jid) and theirs and theirs["group"] == mine["group"]:
+                    later = [m for m in queue if not callable(m) and m[0] is other and m[1] == held]
+                    for m in later:
+                        queue.remove(m)
+                    if mine["cancel-in-progress"]:
+                        other.cancel(held)
+                        continue
+                    for m in later:
+                        make(m)
+                    if held in other.started:
+                        other.advance(held)
+
+    def make(move):
+        if callable(move):
+            move()
+            return
+        runner, jid, until = move
+        if until == CANCEL:
+            runner.cancel(jid)
+            return
+        for job in runner.order[:runner.order.index(jid) + 1]:
+            if not runner.ended(job):
+                if job not in runner.started:
+                    free(runner, job)
+                runner.advance(job, until if job == jid else None)
+                if job in runner.started:
+                    return
+
+    while queue:
+        make(queue.pop(0))
 
 
 def _apply_label_items(agent_output, ctx, labels_dir):
-    """gh-aw's safe_outputs job, as run_jobs stands in for it with the context CTX: each add_labels and remove_labels
-    item of the validated output of AGENT_OUTPUT, in its order, on the labels in LABELS_DIR of the item that it names
-    (its item_number, else the item of the event), when detection accepted the agent's output. gh-aw applies no item
-    after a threat: its handler manager aborts add_labels and remove_labels when detection concluded warning, and
-    refuses each item when it concluded failure (actions/setup/js/safe_output_handler_manager.cjs:283-296 and 1730-1748
-    at v1.4.8), and either conclusion gives detection_success false. It takes off a label that the item does not carry
-    without a word (remove_labels.cjs:222-223)."""
+    """gh-aw's safe_outputs job, as the job runner stands in for it with the context CTX: each add_labels and
+    remove_labels item of the validated output of AGENT_OUTPUT, in its order, on the labels in LABELS_DIR of the item
+    that it names (its item_number, else the item of the event), when detection accepted the agent's output. gh-aw
+    applies no item after a threat: its handler manager aborts add_labels and remove_labels when detection concluded
+    warning, and refuses each item when it concluded failure (actions/setup/js/safe_output_handler_manager.cjs:283-296
+    and 1730-1748 at v1.4.8), and either conclusion gives detection_success false. It takes off a label that the item
+    does not carry without a word (remove_labels.cjs:222-223)."""
     if agent_output is None or ctx.get("needs.detection.outputs.detection_success") != "true":
         return
     event_item = ctx.get("github.event.issue.number") or ctx.get("github.event.pull_request.number")
@@ -1170,9 +1482,10 @@ def _apply_label_items(agent_output, ctx, labels_dir):
             json.dump(names, f)
 
 
-def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, labels_dir, agent_output, run):
-    """Run the steps of JOB, the job JID of WF, in JOBDIR for run_jobs; return its result, outputs, steps and gh
-    calls."""
+def _job_steps(runner, job, jid, ctx, jobdir):
+    """The steps of JOB, the job JID of the run of RUNNER (JobRunner), run in JOBDIR with the context CTX: a generator
+    that yields the id of each step before it runs that step, ends the job as cancelled when it is sent CANCEL there,
+    and returns the job's result, outputs, steps and gh calls."""
     for st in job.get("steps") or []:
         uses = str(st.get("uses") or "")
         action = uses.split("@", 1)[0]
@@ -1186,7 +1499,7 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, labels_dir, agent_outpu
     open(calls_path, "w").close()
     ctx = dict(ctx, **{"runner.temp": temp, "runner.os": "Linux"})
     env = {
-        "PATH": bindir + ":" + os.environ.get("PATH", ""),
+        "PATH": runner.bindir + ":" + os.environ.get("PATH", ""),
         "HOME": home,
         "TMPDIR": temp,
         "RUNNER_TEMP": temp,
@@ -1195,16 +1508,21 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, labels_dir, agent_outpu
         "GITHUB_SERVER_URL": "https://github.com",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
-        "STAND_IN_GH_API": api_dir,
+        "STAND_IN_GH_API": runner.api_dir,
         "STAND_IN_GH_CALLS": calls_path,
-        "STAND_IN_GH_LABELS": labels_dir,
+        "STAND_IN_GH_LABELS": runner.labels_dir,
+        "STAND_IN_GH_CHECKS": runner.checks.path if runner.checks is not None else "",
+        "STAND_IN_GH_TOKEN_APPS": json.dumps(TOKEN_APPS),
     }
     env.update({var: as_text(ctx[key]) for var, key in RUNNER_VARIABLES if key in ctx})
-    for scope in (wf.get("env"), job.get("env")):
+    for scope in (runner.wf.get("env"), job.get("env")):
         for k, v in (scope or {}).items():
             env[str(k)] = ctx[f"env.{k}"] = as_text(eval_value(v, ctx))
-    steps, failed = [], False
+    steps, failed, cancelled = [], False, False
     for n, st in enumerate(job.get("steps") or []):
+        if (yield st.get("id")) == CANCEL:
+            cancelled = True
+            break
         ctx.update(success=not failed, failure=failed)
         step = {"id": st.get("id"), "name": st.get("name") or st.get("uses") or "run", "uses": st.get("uses"),
                 "outcome": "skipped", "exit": None, "stdout": "", "stderr": "", "summary": "", "outputs": {}}
@@ -1229,19 +1547,19 @@ def _run_job(wf, job, jid, ctx, jobdir, bindir, api_dir, labels_dir, agent_outpu
                     env[k] = ctx[f"env.{k}"] = v
                 ok = r.returncode == 0
             else:
-                ok = _stand_in_action(st, ctx, workdir, agent_output, run, step)
+                ok = _stand_in_action(st, ctx, workdir, runner.agent_output, runner.run, step)
             step["outcome"] = "success" if ok else "failure"
             failed = failed or not (ok or truthy(eval_value(st.get("continue-on-error"), ctx)))
         if step["id"]:
             ctx[f"steps.{step['id']}.outcome"] = step["outcome"]
             ctx.update({f"steps.{step['id']}.outputs.{k}": v for k, v in step["outputs"].items()})
     job_outputs = {str(k): interpolate(str(v), ctx) for k, v in (job.get("outputs") or {}).items()}
-    return {"result": "failure" if failed else "success", "outputs": job_outputs, "steps": steps,
-            "calls": gh_calls(calls_path)}
+    return {"result": "cancelled" if cancelled else "failure" if failed else "success", "outputs": job_outputs,
+            "steps": steps, "calls": gh_calls(calls_path)}
 
 
 def _stand_in_action(st, ctx, workdir, agent_output, run, step):
-    """Run the stand-in of the `uses:` step ST in WORKDIR for _run_job; return whether it succeeded."""
+    """Run the stand-in of the `uses:` step ST in WORKDIR for _job_steps; return whether it succeeded."""
     action = str(st["uses"]).split("@", 1)[0]
     given = {str(k): eval_value(v, ctx) for k, v in (st.get("with") or {}).items()}
     if action == APP_TOKEN_ACTION:
@@ -2460,7 +2778,7 @@ def review_context(event):
     WORKFLOW_TOKEN as github.token."""
     ctx = {"github.event_name": event, "github.ref": "refs/heads/main", "github.ref_name": "main",
            "github.repository": REPO, "github.repository_id": REPO_ID, "github.run_id": "99", "github.actor": "octocat",
-           "github.token": WORKFLOW_TOKEN}
+           "github.run_attempt": "1", "github.token": WORKFLOW_TOKEN}
     if event == "workflow_run":
         ctx.update(flatten("github.event.workflow_run", {
             "id": 4242, "event": "pull_request", "head_sha": "c" * 40, "head_branch": "patch-1",
@@ -2575,12 +2893,13 @@ def check_w1(report, review):
           want_outputs)
     # draft needs activation as well: gh-aw v1.4.8 puts a job that needs pre_activation and not activation before
     # activation (getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a cycle. It calls no
-    # API, so it holds no permission.
+    # API, so it holds no permission. verdict reads the pull request, and the comparison of two commits, which GitHub
+    # gives with contents: read.
     want_jobs = {
         "withdraw": {"needs": ["activation", "pre_activation"], "runs-on": RUNNER, "environment": "post",
                      "timeout-minutes": 10, "permissions": {"checks": "read", "issues": "write"}},
         "verdict": {"needs": ["agent", "detection", "withdraw"], "runs-on": RUNNER, "environment": "post",
-                    "timeout-minutes": 10, "permissions": {"pull-requests": "read"}},
+                    "timeout-minutes": 10, "permissions": {"contents": "read", "pull-requests": "read"}},
         "draft": {"needs": ["activation", "agent", "detection", "pre_activation"], "runs-on": RUNNER,
                   "environment": None, "timeout-minutes": 10, "permissions": {}},
     }
@@ -3506,55 +3825,82 @@ def check_r19(report, review):
                        len(listed) == 1, f"; reads of the runs of {ISSUE_REPLY} {listed} (wanted one)")
 
 
-# X, V, D and L: the plain jobs withdraw, verdict and draft of review.lock.yml, run by the job runner after
-# pre_activation with each of gh-aw's jobs that they need stood in for. The head of pull request 7 that the X and V rows
-# review, the commit of main whose check runs F12 read, and another head of it after a push, the head of F4's pull
-# request 68.
+# k2 (aj): F8's comment with one of gh-aw's two markers alone, each its body without the comment that holds the other.
+GH_AW_MARKERS = ("<!-- gh-aw-agentic-workflow:", "<!-- gh-aw-execution:")
+ONE_MARKER_REPLIES = (
+    (GH_AW_MARKERS[0], dict(F8_COMMENT, id=7600000003, body=F8_COMMENT["body"].split("\n\n" + GH_AW_MARKERS[1])[0])),
+    (GH_AW_MARKERS[1], dict(F8_COMMENT, id=7600000004, body=re.sub(r"\n\n<!-- gh-aw-agentic-workflow:.*?-->", "",
+                                                                   F8_COMMENT["body"], flags=re.S))),
+)
+
+
+def check_r20(report, review):
+    """R20, k2 (aj): as k2 (ab), with also a comment of github-actions[bot] that holds one of gh-aw's two markers alone,
+    and no run `reply #7`, in two forms, one with `<!-- gh-aw-agentic-workflow:` alone and one with `<!--
+    gh-aw-execution:` alone: act false in both, since a comment is the posted reply only when it holds neither."""
+    if review_missing(report, "R20", review, ("lock",)):
+        return
+    for marker, comment in ONE_MARKER_REPLIES:
+        held = [m for m in GH_AW_MARKERS if m in comment["body"]]
+        got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"),
+                          resolve_api(items=[OPEN_ISSUE_7], comments=GH_AW_ONLY + [comment]), actor="Robertboy18")
+        report_resolve(report, "R20", f"k2 (aj), as k2 (ab) with also a comment of github-actions[bot] that holds"
+                       f" {marker} alone, and no run `reply #7`", got, STOPPED, held == [marker],
+                       f"; the markers that the comment holds {held} (wanted [{marker!r}])")
+
+
+# X, V, D, L and N: the plain jobs withdraw, verdict and draft of review.lock.yml, run by the job runner after
+# pre_activation with each of gh-aw's jobs that they need stood in for. The head of pull request 7 that the X, V and N
+# rows review, the commit of main whose check runs F12 read, its parent, which the rows give as the base commit of pull
+# request 7, and another head of it after a push, the head of F4's pull request 68.
 IMPORT_HEAD = "1f75be806829420651c007d13be3b3b68d373b54"
+IMPORT_BASE = "dc31d5ca75466673cbfe9c88d67fea70b7ff10a4"
 MOVED_HEAD = F4_PULLS[68]["head"]["sha"]
-# The id of the OSS Verify App, whose check runs repo-pairs/import-approved the import reads.
-OSS_VERIFY_APP_ID = 5447700
-# The reads and the writes of withdraw and verdict; draft makes none.
+# The reads and the writes of withdraw and verdict; draft makes none. The check runs of the import, and the marks of the
+# review runs, which withdraw makes on each review run of a head when post holds the key.
 IMPORT_CHECKS = (f"repos/{REPO}/commits/{IMPORT_HEAD}/check-runs?check_name=repo-pairs/import-approved&filter=all"
                  "&per_page=100")
 CHECK_RUNS = f"repos/{REPO}/check-runs"
-PULL_7 = f"repos/{REPO}/pulls/7"
 PULL_7_FILES = f"repos/{REPO}/pulls/7/files?per_page=100"
+COMPARE = f"repos/{REPO}/compare/{IMPORT_BASE}...{IMPORT_HEAD}"
 ITEM_7_LABELS = f"repos/{REPO}/issues/7/labels"
+APPROVAL_NAME = "repo-pairs/import-approved"
+MARK_NAME = "repo-pairs/review-run"
 # The context that names the App's key in post. A case with the key gives it a stub that no step prints.
 KEY_CONTEXT = "secrets.OSS_VERIFY_APP_PRIVATE_KEY"
-# The jobs that the X and V rows run.
+# The jobs that the X, V and N rows run.
 VERDICT_JOBS = ("withdraw", "verdict")
 
 # F12, the check runs of a commit: `gh api --paginate
 # 'repos/theorem-labs/rocq-linux-process-semantics/commits/<sha>/check-runs?filter=all&per_page=100'` for IMPORT_HEAD
 # gave {"total_count": 66, "check_runs": [...]}, each of GitHub Actions (App 15368); this is one of them, trimmed to id,
-# name, conclusion and app.id. The same read with check_name=repo-pairs/import-approved, as withdraw makes it, answered
-# {"total_count": 0, "check_runs": []}. The earlier approval of the X rows and of V13, a check run
+# name, head_sha, conclusion and app.id. The same read with check_name=repo-pairs/import-approved, as withdraw makes it,
+# answered {"total_count": 0, "check_runs": []}. The earlier approval of the X rows and of V13, a check run
 # repo-pairs/import-approved of App 5447700 with the conclusion success, is that shape with those values, and X6's
-# approval of another App is that shape with the App of GitHub Actions.
-F12_CHECK_RUN = {"id": 149110881495, "name": "trust", "conclusion": "success", "app": {"id": 15368}}
-EARLIER_APPROVAL = dict(F12_CHECK_RUN, id=149200000001, name="repo-pairs/import-approved",
-                        app={"id": OSS_VERIFY_APP_ID})
-OTHER_APP_APPROVAL = dict(F12_CHECK_RUN, id=149200000002, name="repo-pairs/import-approved")
+# approval of another App is that shape with the App of GitHub Actions. The check runs that the stand-in gh makes on a
+# POST, the marks and the approvals of the N rows among them, have that shape with what the POST gives.
+F12_CHECK_RUN = {"id": 149110881495, "name": "trust", "head_sha": IMPORT_HEAD, "conclusion": "success",
+                 "app": {"id": GITHUB_ACTIONS_APP_ID}}
+EARLIER_APPROVAL = dict(F12_CHECK_RUN, id=149200000001, name=APPROVAL_NAME, app={"id": OSS_VERIFY_APP_ID})
+OTHER_APP_APPROVAL = dict(F12_CHECK_RUN, id=149200000002, name=APPROVAL_NAME)
 # F4 and F5, pull request 7 at IMPORT_HEAD and its changed files: the shape of `gh api
 # repos/theorem-labs/rocq-linux-process-semantics/pulls/68` (open, 305 changed files), trimmed to number, state,
-# head.sha and changed_files, and of `gh api --paginate
+# head.sha, base.sha and changed_files, and of `gh api --paginate
 # 'repos/theorem-labs/rocq-linux-process-semantics/pulls/68/files?per_page=100'`, trimmed to filename, status and
 # previous_filename, with the values of case (a): two Markdown files. No merged pull request of this repository
 # renamed a file (`gh api graphql` over the first 100 files of each of its 124 merged pull requests), so V8's rename is
-# that shape with the status renamed and a previous_filename, as GitHub documents it ("List pull requests files").
-IMPORT_PULL = {"number": 7, "state": "open", "head": {"sha": IMPORT_HEAD}, "changed_files": 2}
+# that shape with the status renamed and a previous_filename, as GitHub documents it ("List pull requests files"). F13,
+# the comparison of two commits: `gh api repos/theorem-labs/rocq-linux-process-semantics/compare/<base>...<head>` with
+# IMPORT_BASE and IMPORT_HEAD gave {"status": "ahead", "total_commits": 1, "commits": [...], "files": [...]} with four
+# files, each with filename and status and no previous_filename, as GitHub gives a file that no rename made ("Compare
+# two commits"); the rows give it trimmed to files, with the files of each case in F5's shape.
+IMPORT_PULL = {"number": 7, "state": "open", "head": {"sha": IMPORT_HEAD}, "base": {"sha": IMPORT_BASE},
+               "changed_files": 2}
 IMPORT_FILES = [{"filename": "README.md", "status": "modified"}, {"filename": "SCOPE.md", "status": "modified"}]
 # D1: the draft T, with a backtick, $(id), a line `---` and a last newline, and the draft R of the raw output of D6
 # and D7.
 DRAFT_T = "Thanks for the report on `fork`.\nThe text keeps $(id) as it is.\n---\nThe fix is on main.\n"
 DRAFT_R = "A raw draft that gh-aw did not validate.\n"
-
-
-def check_runs(*runs):
-    """The answer of the read of the import check runs of IMPORT_HEAD (F12's shape) that holds RUNS."""
-    return {"total_count": len(runs), "check_runs": list(runs)}
 
 
 # F11, the agent's output, built from gh-aw v1.4.8's code and docs (the tag's sparse clone), not from the artifact of a
@@ -3592,13 +3938,13 @@ def label_item(kind, number, *names):
     return {"type": kind, "labels": list(names), "item_number": number}
 
 
-# Case (a) of the V rows: the review of IMPORT_HEAD of pull request 7, whose two changed files are Markdown, with one
-# review_verdict item pass, detection accepting the agent's output, the key in post, no earlier check run on the head,
-# and no label on the item.
-IMPORT_CASE = {"event": "workflow_run", "outputs": resolved("review", "pull", 7, IMPORT_HEAD),
-               "validated": [verdict_item("pass")], "raw": None, "pull": IMPORT_PULL, "files": IMPORT_FILES,
-               "checks": [], "api": {}, "fail": [], "key": True, "agent": "success", "detection": "true",
-               "labels": {7: []}}
+# Case (a) of the V rows: the review of IMPORT_HEAD of pull request 7 in run 99, its first attempt, whose two changed
+# files are Markdown, with one review_verdict item pass, detection accepting the agent's output, the key in post, no
+# earlier check run on the head, and no label on the item.
+IMPORT_CASE = {"event": "workflow_run", "run_id": "99", "attempt": "1",
+               "outputs": resolved("review", "pull", 7, IMPORT_HEAD), "validated": [verdict_item("pass")], "raw": None,
+               "pull": IMPORT_PULL, "files": IMPORT_FILES, "checks": [], "api": {}, "fail": [], "key": True,
+               "agent": "success", "detection": "true", "labels": {7: []}}
 # The draft of k2 (h): the job draft for issue 7 in run 99, where the step that resolves the item gives the number 7 and
 # the task draft, with one issue_draft item, the text T, on the event of an opened issue. draft makes no gh call.
 DRAFT_CASE = {"event": "issues", "outputs": resolved("draft", "issue", 7), "validated": [draft_item(DRAFT_T)]}
@@ -3606,39 +3952,63 @@ DRAFT_CASE = {"event": "issues", "outputs": resolved("draft", "issue", 7), "vali
 CASE_RUNS = {}
 
 
+def case_runner(review, wanted, store, given=None, **change):
+    """The job runner of the jobs WANTED of review.lock.yml, with each job that they need but pre_activation and the
+    jobs of GIVEN (those of an earlier attempt of the run, say), in case (a) with the changes CHANGE, the stand-in gh
+    keeping the check runs STORE (CheckRuns). The keys of a case: the event of review_context, the id and the attempt
+    of the run, and the outputs of the resolve step, whose number names the pull request (on workflow_dispatch, the
+    input number too); the items of the validated and of the raw agent output (F11); the stand-in gh's answers of
+    pulls/<number> (pull: one answer, or Answers), of the comparison of its base commit with the head (files, F13), its
+    other answers (api), and the endpoints whose call fails (fail); the check runs of the head when the case starts
+    (checks, F12), which run_case gives the stand-in gh; whether post holds the key; the agent job's result;
+    detection_success; and the labels of each item. The runner stands in for gh-aw's jobs as W4 does, but the agent ends
+    with that result and the output types of the validated output, and detection ends success with that
+    detection_success."""
+    case = dict(IMPORT_CASE, **change)
+    lock, outputs = review["lock"], case["outputs"]
+    ctx = review_context(case["event"])
+    ctx.update({"github.run_id": case["run_id"], "github.run_attempt": case["attempt"]})
+    if case["event"] == "workflow_dispatch":
+        ctx["inputs.number"] = outputs["number"]
+    if case["key"]:
+        ctx[KEY_CONTEXT] = "post-key-stub"
+    pull = case["pull"]
+    base = (pull[0] if isinstance(pull, Answers) else pull)["base"]["sha"]
+    api = {f"repos/{REPO}/pulls/{outputs['number']}": pull,
+           f"repos/{REPO}/compare/{base}...{outputs['head']}": {"files": case["files"]}, **case["api"]}
+    api.update(dict.fromkeys(case["fail"], GH_FAIL))
+    stand_ins = gh_aw_stand_ins(lock)
+    types = ",".join(dict.fromkeys(item["type"] for item in case["validated"]))
+    stand_ins["agent"] = {"result": case["agent"], "outputs": {"output_types": types}}
+    stand_ins["detection"] = {"result": "success", "outputs": {"detection_success": case["detection"]}}
+    pre = {"result": "success", "outputs": dict(case["outputs"], activated="true")}
+    return JobRunner(lock, ctx, jobs=with_needs(lock, wanted), given=dict(given or {}, pre_activation=pre),
+                     stand_ins=stand_ins, api=api, labels=case["labels"], checks=store,
+                     agent_output=agent_output(case["validated"], case["raw"]))
+
+
 def run_case(review, wanted, **change):
-    """The run of the jobs WANTED of review.lock.yml, with each job that they need but pre_activation, by the job runner
-    in case (a) with the changes CHANGE. Its keys: the event of review_context, and the outputs of the resolve step;
-    the items of the validated and of the raw agent output (F11); the stand-in gh's answers of pulls/7 (pull), of its
-    files (files) and of the import check runs of IMPORT_HEAD (checks, F12), its other answers (api), and the endpoints
-    whose call fails (fail); whether post holds the key; the agent job's result; detection_success; and the labels of
-    each item. The runner stands in for gh-aw's jobs as W4 does, but the agent ends with that result and the output
-    types of the validated output, and detection ends success with that detection_success."""
+    """The run of case_runner's jobs, each to its end, on the check runs of the case (checks), made once."""
     case = dict(IMPORT_CASE, **change)
     memo = json.dumps([id(review), list(wanted), case], sort_keys=True)
     if memo not in CASE_RUNS:
-        lock = review["lock"]
-        ctx = review_context(case["event"])
-        if case["key"]:
-            ctx[KEY_CONTEXT] = "post-key-stub"
-        api = {PULL_7: case["pull"], PULL_7_FILES: case["files"], IMPORT_CHECKS: check_runs(*case["checks"]),
-               **case["api"]}
-        api.update(dict.fromkeys(case["fail"], GH_FAIL))
-        stand_ins = gh_aw_stand_ins(lock)
-        types = ",".join(dict.fromkeys(item["type"] for item in case["validated"]))
-        stand_ins["agent"] = {"result": case["agent"], "outputs": {"output_types": types}}
-        stand_ins["detection"] = {"result": "success", "outputs": {"detection_success": case["detection"]}}
-        pre = {"result": "success", "outputs": dict(case["outputs"], activated="true")}
-        CASE_RUNS[memo] = run_jobs(lock, ctx, jobs=with_needs(lock, wanted), given={"pre_activation": pre},
-                                   stand_ins=stand_ins, api=api, labels=case["labels"],
-                                   agent_output=agent_output(case["validated"], case["raw"]))
+        checks = CheckRuns(*case["checks"])
+        try:
+            runner = case_runner(review, wanted, checks, **change)
+            try:
+                runner.advance()
+                CASE_RUNS[memo] = runner.finish()
+            finally:
+                runner.close()
+        finally:
+            checks.close()
     return CASE_RUNS[memo]
 
 
 def import_writes(run):
-    """The calls of RUN that write on a check run, as k2 (a) to (w) count them: each call that writes but the label
-    calls of withdraw, in order, as {"job", "call": (method, endpoint), "input": its --input read as JSON (None when it
-    has none), "token": its GH_TOKEN}."""
+    """The calls of RUN that write on a check run repo-pairs/import-approved, as k2 (a) to (w) count them: each call
+    that writes but the label calls of withdraw and its POST of its mark, in order, as {"job", "call": (method,
+    endpoint), "input": its --input read as JSON (None when it has none), "token": its GH_TOKEN}."""
     out = []
     for jid, job in run["jobs"].items():
         for c in writes(job.get("calls") or []):
@@ -3647,6 +4017,8 @@ def import_writes(run):
                     body = None if c["input"] is None else json.loads(c["input"])
                 except ValueError:
                     body = c["input"]
+                if isinstance(body, dict) and body.get("name") == MARK_NAME:
+                    continue
                 out.append({"job": jid, "call": (c["method"], c["endpoint"]), "input": body, "token": c["token"]})
     return out
 
@@ -3860,10 +4232,10 @@ def check_v8(report, review):
 
 
 def check_v9(report, review):
-    """V9: case (a) with changed_files 3001 and the 3000 files that GitHub lists at most, over 30 pages: none."""
-    report_none(report, review, "V9", "case (a) with 3001 changed files and 3000 listed",
-                pull=dict(IMPORT_PULL, changed_files=3001),
-                files=[{"filename": f"notes/{n}.md", "status": "added"} for n in range(3000)])
+    """V9: case (a) with changed_files 301 and the 300 files that the comparison of two commits lists at most: none."""
+    report_none(report, review, "V9", "case (a) with 301 changed files and 300 listed",
+                pull=dict(IMPORT_PULL, changed_files=301),
+                files=[{"filename": f"notes/{n}.md", "status": "added"} for n in range(300)])
 
 
 def check_v10(report, review):
@@ -3884,10 +4256,11 @@ def check_v11(report, review):
 
 
 def check_v12(report, review):
-    """V12: case (a) with the read of the files failing: verdict fails, and no call writes."""
+    """V12: case (a) with the read of the files, the comparison of the base commit with the head, failing: verdict
+    fails, and no call writes."""
     if review_missing(report, "V12", review, ("lock",)):
         return
-    run = run_case(review, VERDICT_JOBS, fail=[PULL_7_FILES])
+    run = run_case(review, VERDICT_JOBS, fail=[COMPARE])
     got, ended = import_writes(run), results(run, "verdict")
     report(not got and ended == {"verdict": "failure"},
            f"V12    case (a) with the read of the files failing: writes {shown(got)} (wanted none), jobs {ended}"
@@ -3928,6 +4301,53 @@ def check_v16(report, review):
     got = import_writes(run_case(review, VERDICT_JOBS, raw=[verdict_item("blocking")]))
     report(got == [recorded()],
            f"V16    k2 (w), raw output blocking, validated output pass: writes {got} (wanted [{recorded()}])")
+
+
+def check_v17(report, review):
+    """V17, k2 (ak): case (a) where the stand-in gh gives the reviewed head at the first read of pulls/7 and another
+    head at the second, which verdict makes after its read of the files: none, beside case (a), which writes."""
+    if review_missing(report, "V17", review, ("lock",)):
+        return
+    run = run_case(review, VERDICT_JOBS, pull=Answers((IMPORT_PULL, dict(IMPORT_PULL, head={"sha": MOVED_HEAD}))))
+    got, base = import_writes(run), import_writes(run_case(review, VERDICT_JOBS))
+    reads = [c["endpoint"].removeprefix(f"repos/{REPO}/")
+             for c in (run["jobs"].get("verdict") or {}).get("calls") or [] if c["method"] == "GET"]
+    want = ["pulls/7", COMPARE.removeprefix(f"repos/{REPO}/"), "pulls/7"]
+    report(not got and base == [recorded()] and reads == want,
+           f"V17    k2 (ak), case (a) where pulls/7 gives the reviewed head and then another head: writes"
+           f" {shown(got)} (wanted none), verdict's reads {reads} (wanted {want}), beside case (a), which writes"
+           f" {shown(base)} (wanted verdict's POST)")
+
+
+def check_v18(report, review):
+    """V18, k2 (al): case (a) where the one changed file is .github/review.md, which passes the three conditions of the
+    root's R11: none, since condition (d) holds only when no changed file is under .github/; and where the one change
+    is a rename of .github/review.md to docs/review.md: none, since (d) reads the earlier path of a rename too."""
+    for case, file in (("the one changed file .github/review.md",
+                        {"filename": ".github/review.md", "status": "modified"}),
+                       ("the one change a rename of .github/review.md to docs/review.md",
+                        {"filename": "docs/review.md", "status": "renamed", "previous_filename": ".github/review.md"})):
+        report_none(report, review, "V18", f"k2 (al), case (a) with {case}", pull=dict(IMPORT_PULL, changed_files=1),
+                    files=[file])
+
+
+def check_v19(report, review):
+    """V19, k2 (am): as k2 (b), where both reads of pulls/7 give the reviewed head and pulls/7/files lists only the two
+    Markdown files, as for another head pushed and taken back between them, while the comparison of the base commit
+    with the reviewed head lists the .v file: none, since verdict takes the files from that comparison."""
+    report_none(report, review, "V19", "k2 (am), as k2 (b) where pulls/7/files lists only Markdown files and the"
+                " comparison lists the .v file", api={PULL_7_FILES: IMPORT_FILES},
+                files=[IMPORT_FILES[0],
+                       {"filename": "theories/LinuxProcessSem/Sys/Fs/Readdir.v", "status": "modified"}])
+
+
+def check_v20(report, review):
+    """V20, k2 (an): case (a) where the one change is a rename of notes.txt to notes.md: none, since the Markdown
+    condition reads the earlier path of a rename too."""
+    report_none(report, review, "V20", "k2 (an), case (a) with the one change a rename of notes.txt to notes.md",
+                pull=dict(IMPORT_PULL, changed_files=1),
+                files=[{"filename": "notes.md", "status": "renamed", "previous_filename": "notes.txt"}])
+
 
 
 def draft_run(review, **change):
@@ -4135,6 +4555,364 @@ def check_l5(report, review):
                f" (wanted {want})")
 
 
+# N1 to N15, k2 (ao) to (bc): review runs of IMPORT_HEAD made by the job runner on one set of check runs, each in the
+# order that its case asks for, as interleave makes it with the job-level concurrency of the lock file. Run A is case
+# (a) on workflow_run; run B, a run by hand of the same pull request and head, so that the two start in different
+# run-level groups and can be under way at once.
+RUN_A = {"run_id": "101"}
+RUN_B = {"run_id": "102", "event": "workflow_dispatch"}
+# k2 (as): a second earlier approval of the App on the head.
+SECOND_APPROVAL = dict(EARLIER_APPROVAL, id=149200000003)
+
+
+def run_newest(review, runs, order, store=None):
+    """The runs RUNS of a case, each the changes of case (a) for case_runner, with "wanted", the jobs of the run when
+    they are not VERDICT_JOBS, made by the job runner on the check runs STORE (when None, a CheckRuns of its own, with
+    none at the start) by the moves that ORDER(store, *runners) gives (interleave). Returns the finished run of each,
+    and the check runs at the end."""
+    own = store is None
+    store = CheckRuns() if own else store
+    runners = []
+    try:
+        for change in runs:
+            change = dict(change)
+            runners.append(case_runner(review, change.pop("wanted", VERDICT_JOBS), store, **change))
+        interleave(runners, order(store, *runners))
+        return [r.finish() for r in runners], store.all()
+    finally:
+        for r in runners:
+            r.close()
+        if own:
+            store.close()
+
+
+def standing(checks):
+    """The approvals that stand on IMPORT_HEAD in CHECKS: its check runs repo-pairs/import-approved with the conclusion
+    success."""
+    return [c for c in checks if c["name"] == APPROVAL_NAME and c["head_sha"] == IMPORT_HEAD
+            and c.get("conclusion") == "success"]
+
+
+def approvals(checks):
+    """The check runs repo-pairs/import-approved of the App on IMPORT_HEAD in CHECKS, oldest first."""
+    return sorted((c for c in checks if c["name"] == APPROVAL_NAME and c["head_sha"] == IMPORT_HEAD
+                   and c["app"]["id"] == OSS_VERIFY_APP_ID), key=lambda c: c["id"])
+
+
+def marks(checks):
+    """The marks of the App on IMPORT_HEAD in CHECKS, oldest first, each as the id of its run: the last part of its
+    external_id <number>:<head>:<run id>."""
+    return [c["external_id"].rsplit(":", 1)[1] for c in sorted(
+        (c for c in checks if c["name"] == MARK_NAME and c["head_sha"] == IMPORT_HEAD
+         and c["app"]["id"] == OSS_VERIFY_APP_ID), key=lambda c: c["id"])]
+
+
+def check_writes(run, jid):
+    """The writes of the job JID of RUN on check runs, marks included, in order, each as (method, the name that a POST
+    gives or the id that a PATCH names, the conclusion that it gives)."""
+    out = []
+    for c in writes((run["jobs"].get(jid) or {}).get("calls") or []):
+        if c["endpoint"] == CHECK_RUNS or c["endpoint"].startswith(CHECK_RUNS + "/"):
+            body = json.loads(c["input"]) if c["input"] else {}
+            named = body.get("name") if c["method"] == "POST" else int(c["endpoint"].rsplit("/", 1)[1])
+            out.append((c["method"], named, body.get("conclusion")))
+    return out
+
+
+def shown_checks(checks):
+    """The check runs CHECKS as a short list: the id, the name without repo-pairs/, the conclusion, and the run of a
+    mark."""
+    return [" ".join([str(c["id"]), c["name"].removeprefix("repo-pairs/"), str(c.get("conclusion"))]
+                     + ([f"run {c['external_id'].rsplit(':', 1)[1]}"] if c["name"] == MARK_NAME
+                        and c["app"]["id"] == OSS_VERIFY_APP_ID else [])) for c in checks]
+
+
+def mark_by(store, app, run_id):
+    """The move of a case that adds to STORE a mark on IMPORT_HEAD of the App APP for the run RUN_ID, as GitHub shows a
+    mark that no job of the case makes."""
+    return lambda: store.add(name=MARK_NAME, head_sha=IMPORT_HEAD, external_id=f"7:{IMPORT_HEAD}:{run_id}",
+                             status="completed", conclusion="neutral", app={"id": app})
+
+
+def check_n1(report, review):
+    """N1, k2 (ao): case (a) for A, where A's first read of the marks finds a mark of B with a higher id than A's, from
+    a B that is still running (its start job alone has run) or that gave a person verdict: A writes no approval."""
+    if review_missing(report, "N1", review, ("lock",)):
+        return
+    for case, through in (("still running", "withdraw"), ("that gave a person verdict", "verdict")):
+        (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, validated=[verdict_item("person")])],
+                                    lambda store, a, b: [(a, "withdraw", None), (b, through, None),
+                                                         (a, "verdict", None)])
+        got, ended = import_writes(a) + import_writes(b), results(a, *VERDICT_JOBS)
+        order = marks(checks)
+        report(not got and order == ["101", "102"] and set(ended.values()) == {"success"},
+               f"N1     k2 (ao), A's first read finds a newer mark of B, a B {case}: writes {shown(got)} (wanted none),"
+               f" the marks by run, oldest first {order} (wanted ['101', '102']), A's jobs {ended} (wanted each"
+               " success)")
+
+
+def check_n2(report, review):
+    """N2, k2 (ap): case (a) for A, where A's first read finds its own mark the newest, and its second read, after its
+    POST, finds a mark of B with a higher id: A makes one POST of repo-pairs/import-approved with success, then one
+    PATCH of that check run to neutral."""
+    if review_missing(report, "N2", review, ("lock",)):
+        return
+    (a,), checks = run_newest(review, [RUN_A], lambda store, a: [
+        (a, "verdict", "recheck"), mark_by(store, OSS_VERIFY_APP_ID, RUN_B["run_id"]), (a, "verdict", None)])
+    ids = [c["id"] for c in approvals(checks)]
+    got, want = check_writes(a, "verdict"), [("POST", APPROVAL_NAME, "success"), ("PATCH", ids[0] if ids else None,
+                                                                                   "neutral")]
+    report(got == want and not standing(checks),
+           f"N2     k2 (ap), A's second read finds a newer mark of B: verdict's writes {got} (wanted {want}), approvals"
+           f" that stand {shown_checks(standing(checks))} (wanted none)")
+
+
+def check_n3(report, review):
+    """N3, k2 (aq): case (a) for A, where both of A's reads find its own mark the newest, and then B starts on the same
+    head: B's withdraw makes one PATCH of A's approval to neutral and then its mark, so that no approval stands."""
+    if review_missing(report, "N3", review, ("lock",)):
+        return
+    (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))],
+                                lambda store, a, b: [(a, "verdict", None), (b, "withdraw", None)])
+    ids = [c["id"] for c in approvals(checks)]
+    got, want = check_writes(b, "withdraw"), [("PATCH", ids[0] if ids else None, "neutral"), ("POST", MARK_NAME,
+                                                                                               "neutral")]
+    report(import_writes(a) == [recorded()] and got == want and not standing(checks),
+           f"N3     k2 (aq), A approves, then B starts: A writes {shown(import_writes(a))} (wanted verdict's POST), B's"
+           f" withdraw writes {got} (wanted {want}), approvals that stand {shown_checks(standing(checks))} (wanted"
+           " none)")
+
+
+def check_n4(report, review):
+    """N4, k2 (ar): case (a) for B, where the head holds A's mark and no approval, since A gave a person verdict: B
+    makes one POST of repo-pairs/import-approved with success, and nothing patches it."""
+    if review_missing(report, "N4", review, ("lock",)):
+        return
+    (a, b), checks = run_newest(review, [dict(RUN_A, validated=[verdict_item("person")]), RUN_B],
+                                lambda store, a, b: [(a, "verdict", None), (b, "verdict", None)])
+    got = import_writes(a) + import_writes(b)
+    report(got == [recorded()] and [c["external_id"] for c in standing(checks)] == [f"7:{IMPORT_HEAD}"],
+           f"N4     k2 (ar), A gave a person verdict, B passes: writes {shown(got)} (wanted B's POST alone), approvals"
+           f" that stand {shown_checks(standing(checks))} (wanted B's)")
+
+
+def check_n5(report, review):
+    """N5, k2 (as): as k2 (m), from a head with one earlier approval of the App, and with two: the stand-in's record
+    shows withdraw's PATCH of each earlier approval before its POST of its mark."""
+    if review_missing(report, "N5", review, ("lock",)):
+        return
+    for case, earlier in (("one earlier approval", [EARLIER_APPROVAL]),
+                          ("two earlier approvals", [EARLIER_APPROVAL, SECOND_APPROVAL])):
+        got = check_writes(run_case(review, VERDICT_JOBS, checks=earlier, validated=[verdict_item("person")]),
+                           "withdraw")
+        want = [("PATCH", c["id"], "neutral") for c in earlier] + [("POST", MARK_NAME, "neutral")]
+        report(got == want, f"N5     k2 (as), as k2 (m) with {case}: withdraw's writes {got} (wanted {want})")
+
+
+def check_n6(report, review):
+    """N6, k2 (at): case (a) for A, where the head also holds a check run repo-pairs/review-run of another App, GitHub
+    Actions, with a higher id than A's mark: one POST of repo-pairs/import-approved with success, and nothing patches
+    it."""
+    if review_missing(report, "N6", review, ("lock",)):
+        return
+    (a,), checks = run_newest(review, [RUN_A], lambda store, a: [
+        (a, "withdraw", None), mark_by(store, GITHUB_ACTIONS_APP_ID, RUN_B["run_id"]), (a, "verdict", None)])
+    order = [(c["app"]["id"], c["external_id"].rsplit(":", 1)[1]) for c in checks if c["name"] == MARK_NAME]
+    report(import_writes(a) == [recorded()] and order == [(OSS_VERIFY_APP_ID, "101"), (GITHUB_ACTIONS_APP_ID, "102")]
+           and len(standing(checks)) == 1,
+           f"N6     k2 (at), a newer review-run of another App: writes {shown(import_writes(a))} (wanted verdict's POST"
+           f" alone), the review-run check runs by (App, run), oldest first {order}, approvals that stand"
+           f" {shown_checks(standing(checks))} (wanted A's)")
+
+
+def check_n7(report, review):
+    """N7, k2 (au): as k2 (r) for B, from A's approval, where B's approval has a higher check run id than B's mark, and
+    then the start job of another run of the same head, C, runs: its withdraw makes one PATCH of B's approval to
+    neutral, whatever its id, and then its own mark, which is the newest, so that C's verdict decides the head."""
+    if review_missing(report, "N7", review, ("lock",)):
+        return
+    (a, b, c), checks = run_newest(review, [RUN_A, RUN_B, {"run_id": "103", "wanted": ("withdraw",)}],
+                                   lambda store, a, b, c: [(a, "verdict", None), (b, "verdict", None),
+                                                           (c, "withdraw", None)])
+    ids = [x["id"] for x in approvals(checks)]
+    b_mark = next((x["id"] for x in checks if x["name"] == MARK_NAME and x["external_id"].endswith(":102")), None)
+    got = check_writes(c, "withdraw")
+    want = [("PATCH", ids[-1] if ids else None, "neutral"), ("POST", MARK_NAME, "neutral")]
+    report(len(ids) == 2 and b_mark is not None and ids[-1] > b_mark and got == want and not standing(checks)
+           and marks(checks)[-1:] == ["103"],
+           f"N7     k2 (au), B approves above its mark, then C starts: B's approval {ids[-1:]} above B's mark"
+           f" {b_mark}; C's withdraw writes {got} (wanted {want}), approvals that stand"
+           f" {shown_checks(standing(checks))} (wanted none), the newest mark's run {marks(checks)[-1:]} (wanted"
+           " ['103'])")
+
+
+def check_n8(report, review):
+    """N8, k2 (av): case (a) for A, where A's first read finds its own mark the newest, A makes its POST, and its
+    verdict is cancelled before its second read, while B's start job waits: the harness evaluates the group of A's
+    verdict and of B's withdraw from the lock file, each with that job's own needs, and, since both give one group with
+    cancel-in-progress false, runs B's start job only after A's verdict has ended. B's withdraw then makes one PATCH of
+    A's approval to neutral and its mark, so that no approval stands."""
+    if review_missing(report, "N8", review, ("lock",)):
+        return
+    (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))], lambda store, a, b: [
+        (a, "verdict", "record"), (b, "withdraw", None), (a, "verdict", "recheck"), (a, "verdict", CANCEL)])
+    ids = [c["id"] for c in approvals(checks)]
+    got, want = check_writes(b, "withdraw"), [("PATCH", ids[0] if ids else None, "neutral"), ("POST", MARK_NAME,
+                                                                                               "neutral")]
+    groups = [(run["jobs"].get(j) or {}).get("concurrency") for run, j in ((a, "verdict"), (b, "withdraw"))]
+    ended = results(a, "verdict")["verdict"]
+    report(import_writes(a) == [recorded()] and ended == "cancelled" and got == want and not standing(checks),
+           f"N8     k2 (av), A's verdict cancelled after its POST, B's start job asked for before it: the groups of"
+           f" A's verdict and B's withdraw {groups}; A writes {shown(import_writes(a))} (wanted verdict's POST), A's"
+           f" verdict {ended} (wanted cancelled), B's withdraw writes {got} (wanted {want}), approvals that stand"
+           f" {shown_checks(standing(checks))} (wanted none)")
+
+
+def check_n9(report, review):
+    """N9, k2 (aw): as k2 (aq), where B's start job stops after its PATCH and before its POST of its mark: no approval
+    stands, and A's mark stays the newest mark."""
+    if review_missing(report, "N9", review, ("lock",)):
+        return
+    (a, b), checks = run_newest(review, [RUN_A, dict(RUN_B, wanted=("withdraw",))], lambda store, a, b: [
+        (a, "verdict", None), (b, "withdraw", "mark"), (b, "withdraw", CANCEL)])
+    report(import_writes(a) == [recorded()] and not standing(checks) and marks(checks) == ["101"],
+           f"N9     k2 (aw), B's start job stops before its mark: B's withdraw writes {check_writes(b, 'withdraw')},"
+           f" approvals that stand {shown_checks(standing(checks))} (wanted none), the marks by run {marks(checks)}"
+           " (wanted ['101'], A's)")
+
+
+def check_n10(report, review):
+    """N10, k2 (ax): the group of withdraw and of verdict in the lock file, each evaluated by the expression evaluator
+    with only the outputs of the jobs that the job needs: for a pull request's review run whose resolve step gives the
+    number 7 and the head H, both review-state-H; for an issue's run with the number 7 and no head, both
+    review-state-7; each with cancel-in-progress false."""
+    if review_missing(report, "N10", review, ("lock",)):
+        return
+    for case, change, want in (
+            ("a pull request's review run, number 7, head H", {}, f"review-state-{IMPORT_HEAD}"),
+            ("an issue's run, number 7, no head", {"event": "issue_comment", "outputs": resolved("answer", "issue", 7)},
+             "review-state-7")):
+        run = run_case(review, VERDICT_JOBS, **change)
+        got = {j: (run["jobs"].get(j) or {}).get("concurrency") for j in VERDICT_JOBS}
+        report(got == dict.fromkeys(VERDICT_JOBS, {"group": want, "cancel-in-progress": False}),
+               f"N10    k2 (ax), {case}: the job-level concurrency {got} (wanted the group {want!r} with"
+               " cancel-in-progress false in both)")
+
+
+def check_n11(report, review):
+    """N11, k2 (ay): pull requests 7 and 8, whose head is the same commit H, with a review run of each, in the order
+    that the case asks for: 7's start job takes back; 8's start job and verdict run whole, and 8 passes; 7's start job
+    makes its mark; 7's verdict gives a person verdict. The four groups give one value, so the harness runs 7's start
+    job whole before 8's jobs: at the end, the one approval on H is 8's, whose run holds the newest mark."""
+    if review_missing(report, "N11", review, ("lock",)):
+        return
+    seven = {"run_id": "107", "validated": [verdict_item("person")]}
+    eight = {"run_id": "108", "event": "workflow_dispatch", "outputs": resolved("review", "pull", 8, IMPORT_HEAD),
+             "pull": dict(IMPORT_PULL, number=8), "labels": {8: []}}
+    (r7, r8), checks = run_newest(review, [seven, eight], lambda store, r7, r8: [
+        (r7, "withdraw", "mark"), (r8, "verdict", None), (r7, "withdraw", None), (r7, "verdict", None)])
+    stand = [c["external_id"] for c in standing(checks)]
+    report(stand == [f"8:{IMPORT_HEAD}"] and marks(checks)[-1:] == ["108"],
+           f"N11    k2 (ay), pull requests 7 and 8 on one head: approvals that stand {stand} (wanted ['8:<head>']), the"
+           f" marks by run, oldest first {marks(checks)} (wanted 108, 8's, last), all check runs"
+           f" {shown_checks(checks)}")
+
+
+def check_n12(report, review):
+    """N12, k2 (az): A's verdict run again alone in a second attempt, which takes withdraw's outputs from the first,
+    whose verdict failed at its read of the files: where a newer mark of B stands, it writes nothing; where A's mark is
+    still the newest, it writes one approval."""
+    if review_missing(report, "N12", review, ("lock",)):
+        return
+    for case, newer, want in (("a newer mark of B stands", True, []),
+                              ("A's mark is still the newest", False, [recorded()])):
+        store = CheckRuns()
+        try:
+            (first,), _ = run_newest(review, [dict(RUN_A, fail=[COMPARE])], lambda s, a: [(a, "verdict", None)],
+                                     store=store)
+            if newer:
+                run_newest(review, [dict(RUN_B, wanted=("withdraw",))], lambda s, b: [(b, "withdraw", None)],
+                           store=store)
+            given = {j: r for j, r in first["jobs"].items() if j != "verdict"}
+            (again,), checks = run_newest(review, [dict(RUN_A, wanted=("verdict",), attempt="2", given=given)],
+                                          lambda s, a: [(a, "verdict", None)], store=store)
+        finally:
+            store.close()
+        got, ended = import_writes(again), results(first, "verdict")["verdict"]
+        report(got == want and ended == "failure",
+               f"N12    k2 (az), A's verdict again alone, {case}: writes {shown(got)} (wanted {shown(want) or 'none'}),"
+               f" the first attempt's verdict {ended} (wanted failure), the marks by run {marks(checks)}")
+
+
+def check_n13(report, review):
+    """N13, k2 (ba): an issues run for issue 7: no job makes a call on a check run, and the group of withdraw and of
+    verdict each gives review-state-7."""
+    if review_missing(report, "N13", review, ("lock",)):
+        return
+    run = run_case(review, VERDICT_JOBS, event="issues", outputs=resolved("draft", "issue", 7))
+    called = [(c["method"], c["endpoint"]) for c in run["calls"]
+              if re.search(r"/check-runs(?:/|\?|$)", c["endpoint"])]
+    groups = {j: ((run["jobs"].get(j) or {}).get("concurrency") or {}).get("group") for j in VERDICT_JOBS}
+    ended = results(run, *VERDICT_JOBS)
+    report(not called and groups == dict.fromkeys(VERDICT_JOBS, "review-state-7")
+           and set(ended.values()) == {"success"},
+           f"N13    k2 (ba), an issues run for issue 7: calls on check runs {called} (wanted none), groups {groups}"
+           f" (wanted review-state-7 in both), jobs {ended} (wanted each success)")
+
+
+def check_n14(report, review):
+    """N14, k2 (bb): two heads of pull request 7, the older G and the newer H. A run of H passed, so H holds its mark
+    and an approval; then a delayed start job of a run of G runs: it takes back and marks on G alone, its group is
+    review-state-G, and the check runs of H do not change."""
+    if review_missing(report, "N14", review, ("lock",)):
+        return
+    older, before = MOVED_HEAD, []
+    (a, g), checks = run_newest(review, [RUN_A, {"run_id": "102", "wanted": ("withdraw",),
+                                                 "outputs": resolved("review", "pull", 7, older)}],
+                                lambda store, a, g: [(a, "verdict", None), lambda: before.extend(store.all()),
+                                                     (g, "withdraw", None)])
+    on_h = [c for c in checks if c["head_sha"] == IMPORT_HEAD]
+    on_g = [(c["name"], c["external_id"]) for c in checks if c["head_sha"] == older]
+    group = ((g["jobs"].get("withdraw") or {}).get("concurrency") or {}).get("group")
+    got = check_writes(g, "withdraw")
+    report(len(standing(before)) == 1 and on_h == [c for c in before if c["head_sha"] == IMPORT_HEAD]
+           and got == [("POST", MARK_NAME, "neutral")] and on_g == [(MARK_NAME, f"7:{older}:102")]
+           and group == f"review-state-{older}",
+           f"N14    k2 (bb), a delayed start job of a run of the older head G after a run of H passed: its writes {got}"
+           f" (wanted its mark alone), the check runs of G {on_g} (wanted its mark), its group {group!r} (wanted"
+           f" 'review-state-G'), the check runs of H {shown_checks(on_h)} (wanted those before it, with one approval)")
+
+
+def check_n15(report, review):
+    """N15, k2 (bc): GitHub runs A's withdraw again with the jobs that need it, in a second attempt after A passed: it
+    takes back A's approval, makes a new mark with a higher id than each mark on the head, and gives that mark's id as
+    its output; the verdict of that attempt reads it as its own and, as it passes, writes one approval."""
+    if review_missing(report, "N15", review, ("lock",)):
+        return
+    store = CheckRuns()
+    try:
+        (first,), before = run_newest(review, [RUN_A], lambda s, a: [(a, "verdict", None)], store=store)
+        (again,), checks = run_newest(review, [dict(RUN_A, attempt="2")], lambda s, a: [(a, "verdict", None)],
+                                      store=store)
+    finally:
+        store.close()
+    earlier = {c["id"] for c in before}
+    new = [c["id"] for c in checks if c["name"] == MARK_NAME and c["id"] not in earlier]
+    marked = [c["id"] for c in before if c["name"] == MARK_NAME]
+    output = (again["jobs"].get("withdraw") or {}).get("outputs", {}).get("mark")
+    approval = [c["id"] for c in approvals(before)]
+    got, want = check_writes(again, "withdraw"), [("PATCH", approval[0] if approval else None, "neutral"),
+                                                  ("POST", MARK_NAME, "neutral")]
+    recorded_again = [w for w in import_writes(again) if w["job"] == "verdict"]
+    report(len(new) == 1 and new[0] > max(marked, default=0) and output == str(new[0]) and got == want
+           and import_writes(first) == [recorded()] and recorded_again == [recorded()]
+           and len(standing(checks)) == 1,
+           f"N15    k2 (bc), A's withdraw again with the jobs that need it: its writes {got} (wanted {want}), its new"
+           f" marks {new} (wanted one, above the marks before it {marked}), its output mark {output!r} (wanted the"
+           f" new mark's id), the second attempt's verdict writes {shown(recorded_again)} (wanted its POST),"
+           f" approvals that stand {shown_checks(standing(checks))} (wanted one)")
+
+
 def main():
     failures = 0
 
@@ -4187,8 +4965,8 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W7, R1 to R19, X1 to X7, V1 to V16, D1 to D9 and L1 to L5,
-    # the job rows through the job runner (H0).
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W7, R1 to R20, X1 to X7, V1 to V20, D1 to D9, L1 to L5 and
+    # N1 to N15, the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
     repo_dir, t1, t2 = make_scratch_repo()
@@ -4234,6 +5012,7 @@ def main():
             ("R17", lambda: check_r17(report, review)),
             ("R18", lambda: check_r18(report, review)),
             ("R19", lambda: check_r19(report, review)),
+            ("R20", lambda: check_r20(report, review)),
             ("X1", lambda: check_x1(report, review)),
             ("X2", lambda: check_x2(report, review)),
             ("X3", lambda: check_x3(report, review)),
@@ -4257,6 +5036,10 @@ def main():
             ("V14", lambda: check_v14(report, review)),
             ("V15", lambda: check_v15(report, review)),
             ("V16", lambda: check_v16(report, review)),
+            ("V17", lambda: check_v17(report, review)),
+            ("V18", lambda: check_v18(report, review)),
+            ("V19", lambda: check_v19(report, review)),
+            ("V20", lambda: check_v20(report, review)),
             ("D1", lambda: check_d1(report, review)),
             ("D2", lambda: check_d2(report, review)),
             ("D3", lambda: check_d3(report, review)),
@@ -4271,6 +5054,21 @@ def main():
             ("L3", lambda: check_l3(report, review)),
             ("L4", lambda: check_l4(report, review)),
             ("L5", lambda: check_l5(report, review)),
+            ("N1", lambda: check_n1(report, review)),
+            ("N2", lambda: check_n2(report, review)),
+            ("N3", lambda: check_n3(report, review)),
+            ("N4", lambda: check_n4(report, review)),
+            ("N5", lambda: check_n5(report, review)),
+            ("N6", lambda: check_n6(report, review)),
+            ("N7", lambda: check_n7(report, review)),
+            ("N8", lambda: check_n8(report, review)),
+            ("N9", lambda: check_n9(report, review)),
+            ("N10", lambda: check_n10(report, review)),
+            ("N11", lambda: check_n11(report, review)),
+            ("N12", lambda: check_n12(report, review)),
+            ("N13", lambda: check_n13(report, review)),
+            ("N14", lambda: check_n14(report, review)),
+            ("N15", lambda: check_n15(report, review)),
         ):
             try:
                 fn()

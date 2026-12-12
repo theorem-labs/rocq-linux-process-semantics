@@ -300,6 +300,14 @@ jobs:
     runs-on: ubuntu-24.04
     environment: post
     timeout-minutes: 10
+    # withdraw and verdict of each run of a commit, or of an issue's number when the run has no head, share one group:
+    # a start job then comes wholly before or wholly after the verdict of another run of that commit. Each job reads the
+    # key from a job that it needs. The name is not that of the run-level group, review-<head or number>, for which a
+    # job of the run itself would wait.
+    concurrency:
+      group: review-state-${{ needs.pre_activation.outputs.head || needs.pre_activation.outputs.number }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       checks: read
       issues: write
@@ -308,6 +316,7 @@ jobs:
       head: ${{ needs.pre_activation.outputs.head }}
       task: ${{ needs.pre_activation.outputs.task }}
       import_key: ${{ steps.key.outputs.present }}
+      mark: ${{ steps.mark.outputs.id }}
     steps:
       # On every task, with the workflow's own token and no key: the item waits on Theorem until a run whose safe
       # outputs gh-aw accepts sets the final label, so a flagged run or a run that does not end leaves it there.
@@ -353,9 +362,9 @@ jobs:
           repositories: rocq-linux-process-semantics
           permission-checks: write
       # Each earlier approval of the head, a check run repo-pairs/import-approved of the OSS Verify App (App id 5447700)
-      # with the conclusion success, goes to neutral, so that no approval of the head stands while this run reviews it.
-      # A check run of another App stays as it is. A read or a write that fails fails the job, and the agent does not
-      # start.
+      # with the conclusion success, goes to neutral, whatever its id, so that no approval of the head stands while this
+      # run reviews it. A check run of another App stays as it is. A read or a write that fails fails the job, and the
+      # agent does not start.
       - name: Withdraw the earlier approvals of the head
         if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
         env:
@@ -379,21 +388,53 @@ jobs:
               | GH_TOKEN=$APP_TOKEN gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" --input - --silent
             echo "Set the check run $id to neutral."
           done
+      # Only after the withdrawal, the mark of this run on the head: a check run repo-pairs/review-run of the OSS Verify
+      # App, completed from the start, so a run that ends early leaves nothing in progress; each attempt of the job
+      # makes a new one. verdict approves the head only while this mark is the App's newest mark on it, the one with
+      # the highest id, so the newest review run of a head decides its approval. A job that stops before this step
+      # leaves the head with no approval.
+      - name: Mark this run on the head
+        id: mark
+        if: steps.key.outputs.present == 'true' && needs.pre_activation.outputs.task == 'review'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ needs.pre_activation.outputs.number }}
+          HEAD: ${{ needs.pre_activation.outputs.head }}
+        run: |
+          set -euo pipefail
+          id=$(jq -n --arg number "$NUMBER" --arg head "$HEAD" --arg run "$GITHUB_RUN_ID" '{
+              name: "repo-pairs/review-run", head_sha: $head, external_id: "\($number):\($head):\($run)",
+              status: "completed", conclusion: "neutral", output: {title: "Review run \($run) of this head",
+                summary: "The newest check run of this name decides whether its review run approves this head."}}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
+          if ! [[ $id =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::GitHub gave no id of the mark."
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Marked review run $GITHUB_RUN_ID of pull request $NUMBER on $HEAD with the check run $id."
       - name: Say that post holds no key
         if: steps.key.outputs.present != 'true'
         run: |
-          echo "The environment post holds no key of the OSS Verify App, so this job withdrew no approval." \
-            >> "$GITHUB_STEP_SUMMARY"
+          echo "The environment post holds no key of the OSS Verify App, so this job withdrew no approval and made no" \
+            "mark." >> "$GITHUB_STEP_SUMMARY"
   # The import check run: only on a review run that detection accepted, only from the agent's output as gh-aw validated
-  # it, and only with the pull request number and the head that the resolve step read from the API. Whether post holds
-  # the key of the OSS Verify App is withdraw's output import_key, which the prompt reads too, so the job that withdraws
-  # and the job that records cannot disagree on it.
+  # it, only with the pull request number and the head that the resolve step read from the API, and only while the mark
+  # that withdraw made for this run is the newest mark on the head. Whether post holds the key of the OSS Verify App is
+  # withdraw's output import_key, which the prompt reads too, so the job that withdraws and the job that records cannot
+  # disagree on it.
   verdict:
     needs: [agent, detection, withdraw]
     runs-on: ubuntu-24.04
     environment: post
     timeout-minutes: 10
+    # The group of withdraw, with the key from withdraw's outputs.
+    concurrency:
+      group: review-state-${{ needs.withdraw.outputs.head || needs.withdraw.outputs.number }}
+      cancel-in-progress: false
+      queue: max
     permissions:
+      contents: read
       pull-requests: read
     steps:
       # gh-aw's steps "Upload agent artifacts" and "Upload agent output fallback artifact" upload the output that gh-aw
@@ -441,20 +482,39 @@ jobs:
             # of the log, where a line that starts with `::` is a workflow command.
             no "the verdict is $(jq -c '.[0]' <<< "$verdicts"), not pass"
           fi
-          # The pull request and its changed files, from the GitHub API and not from the model.
-          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.sha, .changed_files] | @tsv')
-          IFS=$'\t' read -r state sha changed <<< "$pull"
+          # The pull request, from the GitHub API and not from the model.
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" \
+            --jq '[.state, .head.sha, .base.sha, .changed_files] | @tsv')
+          IFS=$'\t' read -r state sha base changed <<< "$pull"
           if [ "$state" != open ]; then
             no "pull request $NUMBER is $state"
           fi
           if [ "$sha" != "$HEAD" ]; then
             no "the head of pull request $NUMBER is $sha now, not the reviewed head $HEAD"
           fi
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files?per_page=100" \
-            --jq '.[] | [.filename, .previous_filename // empty] | @json')
+          if ! [[ $base =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub gave no base commit of pull request $NUMBER."
+            exit 1
+          fi
+          # The changed files, from a read that names the reviewed head by its commit, each with the earlier path of a
+          # rename. It lists at most 300 files, so a larger pull request gets no approval here.
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD" \
+            --jq '(.files // [])[] | [.filename, .previous_filename // empty] | @json')
           listed=$(jq -s length <<< "$files")
           if [ "$listed" != "$changed" ]; then
-            no "GitHub lists $listed of the $changed changed files"
+            no "the comparison of $base with $HEAD lists $listed of the $changed changed files"
+          fi
+          # The files are those of the head that this job records only while the pull request still has that head
+          # after the list, also when its head moved away and back between the two reads.
+          again=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha)
+          if [ "$again" != "$HEAD" ]; then
+            no "the head of pull request $NUMBER is $again now, not the reviewed head $HEAD"
+          fi
+          # No changed file, and no file that a rename takes away, is under .github/: a change to the review's own rules
+          # waits on a person.
+          automation=$(jq -s 'any(.[][]; startswith(".github/"))' <<< "$files")
+          if [ "$automation" != false ]; then
+            no "a changed file is under .github/"
           fi
           # Each changed file, and each file that a rename takes away, is a Markdown file: its name ends with .md.
           markdown=$(jq -s 'all(.[][]; endswith(".md"))' <<< "$files")
@@ -472,18 +532,77 @@ jobs:
           private-key: ${{ secrets.OSS_VERIFY_APP_PRIVATE_KEY }}
           repositories: rocq-linux-process-semantics
           permission-checks: write
-      - name: Record the import check run
+      # The marks of the head are its check runs repo-pairs/review-run of the App that made this run's mark; a mark of
+      # another App does not count. The newest has the highest id. This run approves the head only when that is its own.
+      - name: Read the marks of the head before the approval
+        id: newest
         if: steps.decide.outputs.record == 'true' && needs.withdraw.outputs.import_key == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+          MARK: ${{ needs.withdraw.outputs.mark }}
+        run: |
+          set -euo pipefail
+          if ! [[ $MARK =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::withdraw gave no mark of this run."
+            exit 1
+          fi
+          checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
+          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.name == "repo-pairs/review-run") | {id, app: .app.id}')
+          newest=$(jq -rs --argjson mark "$MARK" '(map(select(.id == $mark)) | first | .app) as $app
+            | map(select($app != null and .app == $app) | .id) | max // ""' <<< "$marks")
+          if [ "$newest" != "$MARK" ]; then
+            echo "No import check run: the newest mark on $HEAD is ${newest:-none}, not this run's mark $MARK."
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "newest=true" >> "$GITHUB_OUTPUT"
+      - name: Record the import check run
+        id: record
+        if: steps.newest.outputs.newest == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ needs.withdraw.outputs.number }}
           HEAD: ${{ needs.withdraw.outputs.head }}
         run: |
           set -euo pipefail
-          jq -n --arg number "$NUMBER" --arg head "$HEAD" '{name: "repo-pairs/import-approved", head_sha: $head,
+          id=$(jq -n --arg number "$NUMBER" --arg head "$HEAD" '{name: "repo-pairs/import-approved", head_sha: $head,
               external_id: "\($number):\($head)", status: "completed", conclusion: "success"}' \
-            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
-          echo "Recorded repo-pairs/import-approved for pull request $NUMBER on $HEAD."
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
+          if ! [[ $id =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::GitHub gave no id of the import check run."
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Recorded repo-pairs/import-approved $id for pull request $NUMBER on $HEAD."
+      # The same read after the write: when a newer mark stands, this run's approval goes to neutral, as the start job
+      # of that newer run sets each earlier approval.
+      - name: Read the marks of the head after the approval
+        id: recheck
+        if: steps.record.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD: ${{ needs.withdraw.outputs.head }}
+          MARK: ${{ needs.withdraw.outputs.mark }}
+          APPROVAL: ${{ steps.record.outputs.id }}
+        run: |
+          set -euo pipefail
+          checks="repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs"
+          marks=$(gh api --paginate "$checks?check_name=repo-pairs/review-run&filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.name == "repo-pairs/review-run") | {id, app: .app.id}')
+          newest=$(jq -rs --argjson mark "$MARK" '(map(select(.id == $mark)) | first | .app) as $app
+            | map(select($app != null and .app == $app) | .id) | max // ""' <<< "$marks")
+          if [ "$newest" = "$MARK" ]; then
+            echo "The mark $MARK of this run is still the newest on $HEAD, so the approval $APPROVAL stands."
+            exit 0
+          fi
+          jq -n --arg newest "${newest:-none}" '{conclusion: "neutral", output: {
+              title: "A newer review run of this head started",
+              summary: "A newer review run made the mark \($newest) on this head: this approval no longer stands."}}' \
+            | gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$APPROVAL" --input - --silent
+          echo "Set the approval $APPROVAL to neutral: the newest mark on $HEAD is ${newest:-none}, not this run's" \
+            "mark $MARK."
       - name: Say that post holds no key
         if: needs.withdraw.outputs.import_key != 'true'
         run: |
