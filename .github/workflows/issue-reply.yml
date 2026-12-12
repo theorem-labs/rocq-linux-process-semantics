@@ -1,0 +1,60 @@
+# Posts the approved reply to an issue as one comment, then takes off the
+# label waits-on-theorem.
+#
+# The OSSV controller starts this workflow on main after a person at Theorem
+# approves the text of a draft reply that the review workflow made. It posts
+# with the workflow's own GitHub token, so the author of the comment is
+# github-actions[bot], and the controller tells from that comment that the
+# reply posted. It runs no model, reads no secret and checks out nothing.
+#
+# The inputs reach the script only through env, never as expressions in its
+# text, so the reply posts byte for byte and no part of it runs.
+name: Issue reply
+run-name: 'reply #${{ inputs.number }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: The number of the issue.
+        required: true
+        type: string
+      reply:
+        description: The approved text, which posts byte for byte.
+        required: true
+        type: string
+
+permissions: {}
+
+cache-mode: none
+
+jobs:
+  reply:
+    name: Post the reply
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # the comment, and the removal of waits-on-theorem
+    steps:
+      - name: Post the reply and take off waits-on-theorem
+        env:
+          NUMBER: ${{ inputs.number }}
+          REPLY: ${{ inputs.reply }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The number goes into each endpoint, so it must be a whole number.
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The input number is not a positive whole number."
+            exit 1
+          fi
+          reply=$(mktemp)
+          printf '%s' "$REPLY" > "$reply"
+          jq -n --rawfile body "$reply" '{body: $body}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --input -
+          # GitHub answers 404 for a label that the issue does not carry, and a review run or a person can take
+          # waits-on-theorem off at any time. So a 404 is no error here; each other error fails the step.
+          if ! err=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem" \
+              --silent 2>&1); then
+            grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
+          fi
