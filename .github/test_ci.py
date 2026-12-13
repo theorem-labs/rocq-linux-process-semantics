@@ -86,19 +86,29 @@ more review runs of one head step by step in the order that a case asks for, as 
 started job of another run holds waits until that job ends. With queue max, all pending jobs remain; without it, a new
 pending job replaces the earlier pending job. A job can be cancelled before any of its steps.
 
-issue-reply.yml (I1 to I6), run with GITHUB_REPOSITORY set to this repository and github.token to a stub:
-- I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), a double and a single quote and two
-  lines posts as one comment, byte for byte and with the workflow's token; then one DELETE takes the label off, and no
-  other call writes.
+issue-reply.yml (I1 to I11), run in attempt 3 of run 4242 with GITHUB_REPOSITORY set to this repository and
+github.token to a stub; the POST of the comment answers an id unless a row gives another answer:
+- I1: on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), quotes, a CR, UTF-8, newlines and
+  receipt-looking text posts as one comment, byte for byte and with the workflow's token. Then one DELETE removes the
+  label, and no other call writes. No `run:` text holds an expression.
 - I2: a reply that starts with @ and ends with a newline posts byte for byte, the newline included.
-- I3: on an issue without waits-on-theorem, one comment posts, then one DELETE of that label answers 404 as gh does, and
-  the step exits 0.
-- I4: the number `7; id`, `0` or an empty string fails the step before any call.
+- I3: on an issue without waits-on-theorem, one comment posts, then one DELETE of that label answers 404 as gh does.
+  Each of the three steps exits 0.
+- I4: the number `7; id`, `0` or an empty string fails the post step before any call.
 - I5: the file starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is `reply #7`
-  for number 7; its permissions are none at the top and issues: write on its one job, reply; it names no `secrets.`, no
-  anthropic and no claude; and its one token is github.token.
-- I6: on issue 7, which carries waits-on-theorem, where the DELETE of that label fails with another error than 404, the
-  step fails after the comment and shows the error.
+  for number 7; its permissions are none at the top and issues: write on its one job, reply; it names no `secrets.`,
+  no anthropic and no claude. Both token bindings are github.token.
+- I6: on issue 7, which carries waits-on-theorem, where the DELETE fails with an error other than 404 (gh's own
+  failure, HTTP 403 or HTTP 500), the removal step fails after the comment and the receipt, and shows the error.
+- I7: a positive integer id in the POST's answer reaches the output comment_id of the post step unchanged.
+- I8: an id that is missing, a string, zero, negative, fractional, null or a boolean fails the post step. The step
+  has no output, and the receipt and the DELETE do not run.
+- I9: the receipt step prints exactly one frame with the run, the attempt and the POST's comment id, and no reply
+  text. It runs before the label removal, and its frame stays when the removal fails.
+- I10: the job reply is named Post the reply. Its three steps have the shared names, ids, order and input bindings.
+  Only the post step receives REPLY. The receipt and the removal run after a failure or a cancellation when the post
+  step gave a comment_id, and never without one.
+- I11: an invalid run id, run attempt or comment id fails the receipt step with no frame.
 
 review.md and review.lock.yml (W1 to W7), read with yq; each row fails while a file that it reads does not exist:
 - W1: one line for each value of review.md's frontmatter (name, run-name, on with the comment on its branches, roles
@@ -297,7 +307,7 @@ DEFAULT_PULL_REQUEST_TYPES = ["opened", "synchronize", "reopened"]
 # `if:` and `run-name` may not name schedule.
 SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
 REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
-# I1 to I6: the workflow that posts an approved reply.
+# I1 to I11: the workflow that posts an approved reply.
 ISSUE_REPLY = "issue-reply.yml"
 # W1 to W7: the review workflow, the lock file that gh-aw v1.4.8 compiles from it, and the events it starts on.
 REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
@@ -377,8 +387,15 @@ DOWNLOAD_ACTION = "actions/download-artifact"
 # in place: the agent's raw tool calls and the output that gh-aw validated.
 AGENT_OUTPUT_PATTERN = "{agent,agent-output-fallback}"
 AGENT_OUTPUT_FILES = ("safeoutputs.jsonl", "agent_output.json")
-# The answer of an endpoint whose call of the stand-in gh fails.
+# The answer of an endpoint whose call of the stand-in gh fails; GhFails, a string, is such an answer that makes gh
+# print the string on stderr, as it does for a status that it reports.
 GH_FAIL = object()
+
+
+class GhFails(str):
+    """The answer of an endpoint whose call fails with this text on stderr."""
+
+
 # The id of the OSS Verify App, whose check runs repo-pairs/import-approved the import reads, and of the App of GitHub
 # Actions, whose token is github.token (F12). The stand-in gh makes each check run that a POST asks for as the App of
 # the token that the call carries: the token of the stand-in of actions/create-github-app-token, or github.token.
@@ -555,25 +572,26 @@ exit 9
 # object a line: the method that gh sends (`how`: the one that the call names, else POST when it has fields or an
 # --input, else GET), the endpoint, the fields (-f and -F, each as [flag, "name=value"]), the --input body (null without
 # --input) and GH_TOKEN (null when it is not set). Then it answers from $STAND_IN_GH_API: the file <sha256 of the
-# endpoint>.fail makes the call fail, and <sha256>.json is its answer, printed as gh prints it (with --jq, the filter's
-# output). A GET of a list of a workflow's runs, actions/workflows/<file>/runs, answers from <sha256 of the endpoint
-# without its query>.json, which holds each run of the case: it keeps the runs that match each of the query's status (a
-# run's status or conclusion), event and branch (a run's head_branch), as GitHub filters them, so that a step that
-# drops a filter of its read gets the runs that the filter leaves out. An endpoint that the case answers with Answers
-# has the answers <sha256>.1.json, <sha256>.2.json and so on: its nth call gets the nth, and each later call the last. A
-# call that writes and has no answer of its own gets {}; a read with no answer fails, so that a case names each endpoint
-# that is read. It keeps the labels of each item n that the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of names:
-# a GET of issues/<n>/labels answers them in the shape of F9 (`gh api
-# repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels`, trimmed to `name`, the one field that the steps
-# read, with the names of the item's labels), a POST adds the labels of its --input {"labels": [...]}, a DELETE of
-# issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item does not carry fails as gh does
-# then: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr. When $STAND_IN_GH_CHECKS names a file (CheckRuns),
-# it keeps there the check runs that the runs of a case share: a GET of commits/<sha>/check-runs answers those of that
-# commit in F12's shape, only those of the query's check_name when it names one, and with filter=all each of them, else
-# the newest of each name and App; a POST of check-runs adds the check run of its --input with the next id, made by the
-# App of its GH_TOKEN ($STAND_IN_GH_TOKEN_APPS), and answers it; a PATCH of check-runs/<id> sets the fields of its
-# --input. As gh does, a call fails with `(HTTP 404)` for an id that the file does not hold, and with `(HTTP 403)` for a
-# write with the token of no App or a PATCH of a check run of another App.
+# endpoint>.fail makes the call fail, with the file's text on stderr when it has any, and <sha256>.json is its answer,
+# printed as gh prints it (with --jq, the filter's output). A GET of a list of a workflow's runs,
+# actions/workflows/<file>/runs, answers from <sha256 of the endpoint without its query>.json, which holds each run of
+# the case: it keeps the runs that match each of the query's status (a run's status or conclusion), event and branch (a
+# run's head_branch), as GitHub filters them, so that a step that drops a filter of its read gets the runs that the
+# filter leaves out. An endpoint that the case answers with Answers has the answers <sha256>.1.json, <sha256>.2.json and
+# so on: its nth call gets the nth, and each later call the last. A call that writes and has no answer of its own gets
+# {}; a read with no answer fails, so that a case names each endpoint that is read. It keeps the labels of each item n
+# that the case gives in $STAND_IN_GH_LABELS/<n>.json, a list of names: a GET of issues/<n>/labels answers them in the
+# shape of F9 (`gh api repos/theorem-labs/rocq-linux-process-semantics/issues/162/labels`, trimmed to `name`, the one
+# field that the steps read, with the names of the item's labels), a POST adds the labels of its --input {"labels":
+# [...]}, a DELETE of issues/<n>/labels/<name> takes that label off, and a DELETE of a label that the item does not
+# carry fails as gh does then: exit 1 with `gh: Label does not exist (HTTP 404)` on stderr. When $STAND_IN_GH_CHECKS
+# names a file (CheckRuns), it keeps there the check runs that the runs of a case share: a GET of
+# commits/<sha>/check-runs answers those of that commit in F12's shape, only those of the query's check_name when it
+# names one, and with filter=all each of them, else the newest of each name and App; a POST of check-runs adds the check
+# run of its --input with the next id, made by the App of its GH_TOKEN ($STAND_IN_GH_TOKEN_APPS), and answers it; a
+# PATCH of check-runs/<id> sets the fields of its --input. As gh does, a call fails with `(HTTP 404)` for an id that the
+# file does not hold, and with `(HTTP 403)` for a write with the token of no App or a PATCH of a check run of another
+# App.
 STAND_IN_GH = r"""#!/usr/bin/env bash
 set -euo pipefail
 [ "${1:-}" = api ] || { echo "stand-in gh: unsupported subcommand: $*" >&2; exit 9; }
@@ -619,7 +637,11 @@ jq -cn --arg method "$how" --arg endpoint "$endpoint" --argjson fields "$fields_
 key=$(printf '%s' "$endpoint" | sha256sum)
 key=${key%% *}
 if [ -e "$STAND_IN_GH_API/$key.fail" ]; then
-  echo "stand-in gh: the call of $endpoint fails, as the case asks" >&2
+  if [ -s "$STAND_IN_GH_API/$key.fail" ]; then
+    cat "$STAND_IN_GH_API/$key.fail" >&2
+  else
+    echo "stand-in gh: the call of $endpoint fails, as the case asks" >&2
+  fi
   exit 1
 fi
 answer=$STAND_IN_GH_API/$key.json
@@ -1243,13 +1265,13 @@ class JobRunner:
     the same context as its `if:` (job_concurrency).
 
     API maps each endpoint to the stand-in gh's answer, which it gets as JSON, to Answers, the answers of its successive
-    calls, or to GH_FAIL, which makes the call fail; the list of a workflow's runs goes under its endpoint without a
-    query, and the stand-in gh answers each read of it with the runs that match the read's query. AGENT_OUTPUT maps each
-    name of AGENT_OUTPUT_FILES to the text that gh-aw's download of the agent's output puts in place. LABELS maps the
-    number of each item whose labels the stand-in gh keeps to the names of its labels when the run starts. CHECKS, when
-    given, is the CheckRuns that the stand-in gh keeps, which the runs of a case share. Where safe_outputs ends as a
-    stand-in, its `if:` holding, the runner applies the label items of the validated output at its place in the order,
-    as gh-aw does (_apply_label_items)."""
+    calls, to GH_FAIL, which makes the call fail, or to GhFails, which fails it with a text on stderr; the list of a
+    workflow's runs goes under its endpoint without a query, and the stand-in gh answers each read of it with the runs
+    that match the read's query. AGENT_OUTPUT maps each name of AGENT_OUTPUT_FILES to the text that gh-aw's download of
+    the agent's output puts in place. LABELS maps the number of each item whose labels the stand-in gh keeps to the
+    names of its labels when the run starts. CHECKS, when given, is the CheckRuns that the stand-in gh keeps, which the
+    runs of a case share. Where safe_outputs ends as a stand-in, its `if:` holding, the runner applies the label items
+    of the validated output at its place in the order, as gh-aw does (_apply_label_items)."""
 
     def __init__(self, wf, ctx, jobs=None, given=None, api=None, agent_output=None, stand_ins=None, labels=None,
                  checks=None):
@@ -1272,8 +1294,9 @@ class JobRunner:
         os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR)
         for endpoint, answer in (api or {}).items():
             key = os.path.join(self.api_dir, hashlib.sha256(endpoint.encode()).hexdigest())
-            if answer is GH_FAIL:
-                open(key + ".fail", "w").close()
+            if answer is GH_FAIL or isinstance(answer, GhFails):
+                with open(key + ".fail", "w", encoding="utf-8") as f:
+                    f.write(answer if isinstance(answer, GhFails) else "")
                 continue
             files = [(f"{n}.json", a) for n, a in enumerate(answer, 1)] if isinstance(answer, Answers) else [
                 ("json", answer)]
@@ -2661,25 +2684,35 @@ def check_t3(report, workflows):
            f"T3     ci.yml on a fork's pull request runs build and not prune (runs {ci_ran})")
 
 
-# I1: a reply with a backtick, $(id), a double and a single quote, and two lines. Written into the step's script in the
-# place of $REPLY, the shell runs $(id), and the comment differs from the reply (the control of k2 (i)).
-I1_REPLY = "Thanks for the \"quick\" report: the fix is on `main`, and $(id) stays text.\nIt's in #12."
+# I1: a reply with a backtick, $(id), quotes, a CR, UTF-8, newlines and receipt-looking text. Written into the post
+# step's script in the place of $REPLY, the shell runs $(id), and the comment differs from the reply (the control of k2
+# (i)). Its receipt-looking line names another run, attempt and comment than each case, so a receipt that took any value
+# from the reply fails I9.
+I1_REPLY = (
+    "Thanks for the \"quick\" report: the fix is on `main`, and $(id) stays text.\r\n"
+    "It's in #12. UTF-8: α café.\n"
+    "OSSV reply receipt: run 3100 attempt 1 comment 3100 END-OSSV-REPLY-RECEIPT\n"
+)
 # I2: a reply that starts with @ and ends with a newline.
 I2_REPLY = "@octocat Thanks, this is fixed on main.\n"
 
 
 def run_issue_reply(wf, number, reply, labels, api=None):
-    """Run issue-reply.yml, WF, on workflow_dispatch with the inputs NUMBER and REPLY, for an issue that carries
-    LABELS, with the stand-in gh's answers API (run_jobs)."""
+    """Run issue-reply.yml, WF, on workflow_dispatch with the inputs NUMBER and REPLY in attempt 3 of run 4242, for an
+    issue that carries LABELS, with the stand-in gh's answers API (run_jobs). The POST of the comment answers the id
+    7600000123 unless API gives it another answer."""
     ctx = {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main", "github.ref_name": "main",
            "github.repository": REPO, "github.token": WORKFLOW_TOKEN, "inputs.number": number,
-           "inputs.reply": reply}
-    return run_jobs(wf, ctx, api=api, labels={number: labels})
+           "inputs.reply": reply, "github.run_id": "4242", "github.run_attempt": "3"}
+    answers = {f"repos/{REPO}/issues/{number}/comments": {"id": 7600000123}}
+    answers.update(api or {})
+    return run_jobs(wf, ctx, api=answers, labels={number: labels})
 
 
 def reply_outcome(run):
-    """What the I rows read of RUN: each job's result, the exit code of each step that ran, each call that writes as
-    (method, endpoint) with the `body` of its --input and its GH_TOKEN, and the stderr of each step that failed."""
+    """What the I rows read of RUN: each job's result, each step, the exit code of each step that ran, each call that
+    writes as (method, endpoint) with the `body` of its --input and its GH_TOKEN, and the stderr of each step that
+    failed."""
     written = writes(run["calls"])
     bodies = []
     for c in written:
@@ -2690,6 +2723,7 @@ def reply_outcome(run):
     steps = [s for job in run["jobs"].values() for s in job.get("steps", [])]
     return {
         "jobs": {j: r["result"] for j, r in run["jobs"].items()},
+        "steps": steps,
         "exits": [s["exit"] for s in steps if s["outcome"] != "skipped"],
         "writes": [(c["method"], c["endpoint"]) for c in written],
         "bodies": bodies,
@@ -2699,21 +2733,22 @@ def reply_outcome(run):
 
 
 def check_i1(report, wf):
-    """I1, k2 (i): on issue 7, which carries waits-on-theorem, a reply with a backtick, $(id), quotes and two lines
-    posts as one comment, byte for byte and with the workflow's token; then one DELETE takes the label off, and no
-    other call writes."""
+    """I1, k2 (i): a reply with shell syntax, quotes, CR, UTF-8, newlines and receipt-looking text posts byte for byte.
+    One DELETE then removes the label, and no run: text contains an expression."""
     if wf is None:
         report(False, f"I1     {ISSUE_REPLY} does not exist")
         return
     got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"]))
     want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", f"repos/{REPO}/issues/7/labels/waits-on-theorem")]
     body = got["bodies"][0] if got["bodies"] else None
+    expressions = [st.get("name") for job in (wf.get("jobs") or {}).values()
+                   for st in job.get("steps") or [] if "${{" in str(st.get("run") or "")]
     report(
         got["writes"] == want and body == I1_REPLY and set(got["tokens"]) == {WORKFLOW_TOKEN}
-        and set(got["jobs"].values()) == {"success"},
+        and set(got["jobs"].values()) == {"success"} and not expressions,
         f"I1     issue 7 with waits-on-theorem: writes {got['writes']} (wanted {want}), comment"
         f" {'the reply byte for byte' if body == I1_REPLY else repr(body)} (reply {I1_REPLY!r}), GH_TOKEN"
-        f" {got['tokens']} (wanted {WORKFLOW_TOKEN!r}), jobs {got['jobs']}"
+        f" {got['tokens']} (wanted {WORKFLOW_TOKEN!r}), jobs {got['jobs']}, run: expressions {expressions}"
         + (f", failed steps: {got['failed']}" if got["failed"] else ""),
     )
 
@@ -2733,17 +2768,16 @@ def check_i2(report, wf):
 
 
 def check_i3(report, wf):
-    """I3: on an issue without waits-on-theorem, one comment posts, then one DELETE of that label answers 404 as gh
-    does, and the step exits 0."""
+    """I3: one comment posts without waits-on-theorem. The DELETE answers 404 and all three steps exit 0."""
     if wf is None:
         report(False, f"I3     {ISSUE_REPLY} does not exist")
         return
     got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held"]))
     want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", f"repos/{REPO}/issues/7/labels/waits-on-theorem")]
     report(
-        got["writes"] == want and got["exits"] == [0] and set(got["jobs"].values()) == {"success"},
+        got["writes"] == want and got["exits"] == [0, 0, 0] and set(got["jobs"].values()) == {"success"},
         f"I3     issue 7 without waits-on-theorem, the DELETE of that label answering 404: writes {got['writes']}"
-        f" (wanted {want}), step exits {got['exits']} (wanted [0]), jobs {got['jobs']}"
+        f" (wanted {want}), step exits {got['exits']} (wanted [0, 0, 0]), jobs {got['jobs']}"
         + (f", failed steps: {got['failed']}" if got["failed"] else ""),
     )
 
@@ -2767,7 +2801,7 @@ def check_i4(report, wf):
 def check_i5(report, wf):
     """I5: issue-reply.yml starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is
     `reply #7` for number 7; its permissions are none at the top and issues: write on its one job, reply; it names no
-    `secrets.`, no anthropic and no claude; and its one token is github.token."""
+    `secrets.`, no anthropic and no claude. Both token bindings are github.token."""
     if wf is None:
         report(False, f"I5     {ISSUE_REPLY} does not exist")
         return
@@ -2784,31 +2818,155 @@ def check_i5(report, wf):
     tokens = [e.strip() for e in re.findall(r"\$\{\{(.*?)\}\}", text) if "token" in e.lower()]
     report(
         sorted(on) == ["workflow_dispatch"] and inputs == ["number", "reply"] and run_name == "reply #7"
-        and top == {} and granted == {"reply": {"issues": "write"}} and not named and tokens == ["github.token"],
+        and top == {} and granted == {"reply": {"issues": "write"}} and not named
+        and tokens == ["github.token", "github.token"],
         f"I5     {ISSUE_REPLY}: on {sorted(on)} with inputs {inputs} (wanted workflow_dispatch alone, with number and"
         f" reply), run-name {run_name!r} for number 7 (wanted 'reply #7'), permissions {top!r} at the top (wanted"
         f" {{}}), the permissions of each job {granted} (wanted issues: write on reply alone), names {named} (wanted"
-        f" none of secrets., anthropic and claude), tokens {tokens} (wanted ['github.token'])",
+        f" none of secrets., anthropic and claude), tokens {tokens} (wanted two github.token bindings)",
     )
 
 
 def check_i6(report, wf):
-    """I6: on issue 7, which carries waits-on-theorem, where the DELETE of that label fails with another error than 404,
-    the step fails after the comment and shows the error."""
+    """I6: a DELETE error other than 404 (gh's own failure, HTTP 403 or HTTP 500) fails removal after the comment and
+    receipt, and shows the error."""
     if wf is None:
         report(False, f"I6     {ISSUE_REPLY} does not exist")
         return
     deleted = f"repos/{REPO}/issues/7/labels/waits-on-theorem"
     want = [("POST", f"repos/{REPO}/issues/7/comments"), ("DELETE", deleted)]
-    got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"], {deleted: GH_FAIL}))
-    error = f"stand-in gh: the call of {deleted} fails, as the case asks"
-    shown = [error in stderr for stderr in got["failed"]]
-    report(
-        got["writes"] == want and set(got["jobs"].values()) == {"failure"} and shown == [True],
-        f"I6     issue 7 with waits-on-theorem, the DELETE of that label failing with another error than 404: writes"
-        f" {got['writes']} (wanted {want}), jobs {got['jobs']} (wanted failure), failed steps that show the error"
-        f" {shown} (wanted [True]); stderr {got['failed']}",
-    )
+    for answer, error in ((GH_FAIL, f"stand-in gh: the call of {deleted} fails, as the case asks"),
+                          (GhFails("gh: Resource not accessible by integration (HTTP 403)"), "(HTTP 403)"),
+                          (GhFails("gh: Server Error (HTTP 500)"), "(HTTP 500)")):
+        got = reply_outcome(run_issue_reply(wf, "7", I1_REPLY, ["review-held", "waits-on-theorem"], {deleted: answer}))
+        shown = [error in stderr for stderr in got["failed"]]
+        receipts = [s["stdout"] for s in got["steps"] if s["id"] == "receipt" and s["outcome"] == "success"]
+        report(
+            got["writes"] == want and set(got["jobs"].values()) == {"failure"} and shown == [True]
+            and receipts == ["OSSV reply receipt: run 4242 attempt 3 comment 7600000123 END-OSSV-REPLY-RECEIPT\n"],
+            f"I6     issue 7 with waits-on-theorem, the DELETE of that label failing with {error!r}: writes"
+            f" {got['writes']} (wanted {want}), jobs {got['jobs']} (wanted failure), failed steps that show the error"
+            f" {shown} (wanted [True]), receipts {receipts}; stderr {got['failed']}",
+        )
+
+
+def check_i7(report, wf):
+    """I7: the POST's positive integer id reaches comment_id unchanged."""
+    if wf is None:
+        report(False, f"I7     {ISSUE_REPLY} does not exist")
+        return
+    endpoint = f"repos/{REPO}/issues/7/comments"
+    for comment_id in (1, 7600000123):
+        run = run_issue_reply(wf, "7", I1_REPLY, ["waits-on-theorem"], {endpoint: {"id": comment_id}})
+        post = next((s for s in run["jobs"]["reply"]["steps"] if s["id"] == "post"), {})
+        report(post.get("outputs") == {"comment_id": str(comment_id)} and post.get("outcome") == "success"
+               and run["jobs"]["reply"]["result"] == "success",
+               f"I7     POST id {comment_id}: post outputs {post.get('outputs')}, outcome {post.get('outcome')},"
+               f" job {run['jobs']['reply']['result']}")
+
+
+def check_i8(report, wf):
+    """I8: invalid POST ids fail post without outputs, a receipt or label removal."""
+    if wf is None:
+        report(False, f"I8     {ISSUE_REPLY} does not exist")
+        return
+    endpoint = f"repos/{REPO}/issues/7/comments"
+    for answer in ({}, {"id": "abc"}, {"id": "7600000123"}, {"id": 0}, {"id": -1}, {"id": 1.5},
+                   {"id": None}, {"id": True}):
+        run = run_issue_reply(wf, "7", I1_REPLY, ["waits-on-theorem"], {endpoint: answer})
+        steps = run["jobs"]["reply"]["steps"]
+        post = next((s for s in steps if s["id"] == "post"), {})
+        later = [s["outcome"] for s in steps if s["id"] != "post"]
+        report(post.get("outcome") == "failure" and post.get("outputs") == {}
+               and later == ["skipped", "skipped"] and run["jobs"]["reply"]["result"] == "failure"
+               and [(c["method"], c["endpoint"]) for c in writes(run["calls"])] == [("POST", endpoint)],
+               f"I8     POST answer {answer!r}: post {post.get('outcome')}, outputs {post.get('outputs')},"
+               f" later steps {later}, job {run['jobs']['reply']['result']}, calls {len(run['calls'])}")
+
+
+def check_i9(report, wf):
+    """I9: only the receipt step prints the exact frame, before label removal, even when that removal fails."""
+    if wf is None:
+        report(False, f"I9     {ISSUE_REPLY} does not exist")
+        return
+    endpoint = f"repos/{REPO}/issues/7/comments"
+    deleted = f"repos/{REPO}/issues/7/labels/waits-on-theorem"
+    want = "OSSV reply receipt: run 4242 attempt 3 comment 7600000456 END-OSSV-REPLY-RECEIPT\n"
+    for fails in (False, True):
+        api = {endpoint: {"id": 7600000456}}
+        if fails:
+            api[deleted] = GH_FAIL
+        run = run_issue_reply(wf, "7", I1_REPLY, ["waits-on-theorem"], api)
+        steps = run["jobs"]["reply"]["steps"]
+        receipt = next((s for s in steps if s["id"] == "receipt"), {})
+        report([s["name"] for s in steps] == [
+                   "Post the approved reply", "Record the reply receipt", "Remove waits-on-theorem"]
+               and receipt.get("outcome") == "success" and receipt.get("stdout") == want
+               and receipt.get("stderr") == "" and receipt.get("outputs") == {}
+               and all(s["stdout"] == "" for s in steps if s["id"] != "receipt")
+               and run["jobs"]["reply"]["result"] == ("failure" if fails else "success"),
+               f"I9     label removal {'fails' if fails else 'succeeds'}: receipt {receipt.get('stdout')!r},"
+               f" outcome {receipt.get('outcome')}, step order {[s['name'] for s in steps]},"
+               f" job {run['jobs']['reply']['result']}")
+
+
+def check_i10(report, wf):
+    """I10: the shared steps keep REPLY in the post step, and the receipt and the removal run after a failure or a
+    cancellation only when the post step gave a comment id."""
+    if wf is None:
+        report(False, f"I10    {ISSUE_REPLY} does not exist")
+        return
+    job = (wf.get("jobs") or {}).get("reply") or {}
+    steps = job.get("steps") or []
+    names = [(s.get("name"), s.get("id")) for s in steps]
+    want = [("Post the approved reply", "post"), ("Record the reply receipt", "receipt"),
+            ("Remove waits-on-theorem", None)]
+    report(job.get("name") == "Post the reply" and names == want,
+           f"I10    job reply name {job.get('name')!r}, steps {names} (wanted {want})")
+    if names != want:
+        return
+    post, receipt, remove = steps
+    envs = [s.get("env") or {} for s in steps]
+    expected = [
+        {"NUMBER": "${{ inputs.number }}", "REPLY": "${{ inputs.reply }}", "GH_TOKEN": "${{ github.token }}"},
+        {"COMMENT_ID": "${{ steps.post.outputs.comment_id }}"},
+        {"NUMBER": "${{ inputs.number }}", "GH_TOKEN": "${{ github.token }}"},
+    ]
+    report(envs == expected and "REPLY" not in (wf.get("env") or {}) and "REPLY" not in (job.get("env") or {}),
+           f"I10    step input bindings {envs}, workflow env {wf.get('env')}, job env {job.get('env')}")
+    cond = "${{ always() && steps.post.outputs.comment_id != '' }}"
+    for step in (receipt, remove):
+        for status in ("success", "failure", "cancelled"):
+            for comment_id in ("", "7600000123"):
+                ctx = {"success": status == "success", "failure": status == "failure",
+                       "cancelled": status == "cancelled", "steps.post.outputs.comment_id": comment_id}
+                got = condition_holds(step.get("if"), ctx)
+                report(step.get("if") == cond and got == bool(comment_id),
+                       f"I10    {step['name']} after {status}, comment_id {comment_id!r}: condition {got},"
+                       f" if {step.get('if')!r}")
+
+
+def check_i11(report, wf):
+    """I11: receipt rejects invalid run ids, attempts and comment ids without a frame."""
+    if wf is None:
+        report(False, f"I11    {ISSUE_REPLY} does not exist")
+        return
+    steps = ((wf.get("jobs") or {}).get("reply") or {}).get("steps") or []
+    receipt = next((s for s in steps if s.get("id") == "receipt"), None)
+    if receipt is None:
+        report(False, "I11    no receipt step")
+        return
+    alone = {k: v for k, v in receipt.items() if k != "if"}
+    for key in ("github.run_id", "github.run_attempt", "steps.post.outputs.comment_id"):
+        for invalid in ("", "0", "-1", "1.5", "abc"):
+            ctx = {"github.run_id": "4242", "github.run_attempt": "3", "steps.post.outputs.comment_id": "7600000123"}
+            ctx[key] = invalid
+            run = run_jobs({"jobs": {"reply": {"steps": [alone]}}}, ctx)
+            step = run["jobs"]["reply"]["steps"][0]
+            report(step["outcome"] == "failure" and step["outputs"] == {}
+                   and "OSSV reply receipt:" not in step["stdout"],
+                   f"I11    {key} {invalid!r}: receipt {step['outcome']}, outputs {step['outputs']},"
+                   f" stdout {step['stdout']!r}")
 
 
 def flatten(prefix, value):
@@ -5199,7 +5357,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I6, W1 to W7, R1 to R21, X1 to X7, V1 to V23, D1 to D9, L1 to L5 and
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I11, W1 to W7, R1 to R21, X1 to X7, V1 to V23, D1 to D9, L1 to L5 and
     # N1 to N19, the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
@@ -5220,6 +5378,11 @@ def main():
             ("I4", lambda: check_i4(report, workflows.get(ISSUE_REPLY))),
             ("I5", lambda: check_i5(report, workflows.get(ISSUE_REPLY))),
             ("I6", lambda: check_i6(report, workflows.get(ISSUE_REPLY))),
+            ("I7", lambda: check_i7(report, workflows.get(ISSUE_REPLY))),
+            ("I8", lambda: check_i8(report, workflows.get(ISSUE_REPLY))),
+            ("I9", lambda: check_i9(report, workflows.get(ISSUE_REPLY))),
+            ("I10", lambda: check_i10(report, workflows.get(ISSUE_REPLY))),
+            ("I11", lambda: check_i11(report, workflows.get(ISSUE_REPLY))),
             ("W1", lambda: check_w1(report, review)),
             ("W2", lambda: check_w2(report, review)),
             ("W3", lambda: check_w3(report, review)),
