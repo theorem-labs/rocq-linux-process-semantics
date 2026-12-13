@@ -202,14 +202,13 @@ permissions:
 runs-on: ubuntu-24.04
 engine:
   id: claude
-  # The four ids are a marked stand-in, not the ids of a federation rule, so the engine cannot sign in with them.
   auth:
     type: github-oidc
     provider: anthropic
-    federation-rule-id: FROM-OSSV-1271
-    organization-id: FROM-OSSV-1271
-    service-account-id: FROM-OSSV-1271
-    workspace-id: FROM-OSSV-1271
+    federation-rule-id: fdrl_01BarV7LTTiNBu93F9u7WgZu
+    organization-id: 5fd73c3e-8a2c-4166-b80d-fb5ce0c1b4a6
+    service-account-id: svac_01WdHTLcJPEfiPttcuLK1hGT
+    workspace-id: wrkspc_01Qr1iUVcow4jdgQM7Amfks5
 checkout:
   pull-request: false
 steps:
