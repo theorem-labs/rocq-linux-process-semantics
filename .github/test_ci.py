@@ -3149,8 +3149,9 @@ def check_w1(report, review):
            f"W1     steps {[s.get('name') for s in steps]} (wanted 'Gather the Linux and QEMU source' alone), with"
            f" LINUX_COMMIT {env.get('LINUX_COMMIT')!r} and QEMU_COMMIT {env.get('QEMU_COMMIT')!r} (wanted"
            f" {LINUX_COMMIT!r} and {QEMU_COMMIT!r}), parts of the fetch missing from its script {missing}")
-    value("tools.github capabilities", {k: v for k, v in (tools.get("github") or {}).items() if k != "version"},
-          {"min-integrity": "none", "toolsets": ["context", "repos", "issues", "pull_requests", "actions"]})
+    value("tools.github", tools.get("github"),
+          {"version": "v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6",
+           "min-integrity": "none", "toolsets": ["context", "repos", "issues", "pull_requests", "actions"]})
     value("tools.bash", tools.get("bash"), ["cat", "grep", "ls", "head", "tail", "wc", "sort", "uniq"])
     value("tools.cli-proxy", tools.get("cli-proxy"), False)
     value("the tools (no edit)", sorted(tools), ["bash", "cli-proxy", "github"])
