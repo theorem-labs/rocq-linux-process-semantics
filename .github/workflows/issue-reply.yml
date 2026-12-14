@@ -1,0 +1,96 @@
+# The controller connects a posted reply to its run only through the receipt:
+# the run, its attempt and the comment id that the POST returned. The receipt
+# step receives no reply text, so the reply cannot forge a receipt. It comes
+# before the label removal, so a failed removal cannot prevent it. always()
+# lets it run after a cancellation, but only when the POST gave a comment id.
+# The receipt is best effort: runner loss after the POST can prevent it, so a
+# missing receipt does not prove that nothing posted.
+#
+# The workflow's own token makes github-actions[bot] the author of the
+# comment, which the controller checks. The inputs reach the scripts only
+# through env, never as expressions in their text, so the reply posts byte for
+# byte and no part of it runs.
+name: Issue reply
+run-name: 'reply #${{ inputs.number }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: The number of the issue.
+        required: true
+        type: string
+      reply:
+        description: The approved text, which posts byte for byte.
+        required: true
+        type: string
+
+permissions: {}
+
+cache-mode: none
+
+jobs:
+  reply:
+    name: Post the reply
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # the comment, and the removal of waits-on-theorem
+    steps:
+      - name: Post the approved reply
+        id: post
+        env:
+          NUMBER: ${{ inputs.number }}
+          REPLY: ${{ inputs.reply }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ $NUMBER =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The input number is not a positive whole number."
+            exit 1
+          fi
+          reply=$(mktemp)
+          trap 'rm -f -- "$reply"' EXIT
+          printf '%s' "$REPLY" > "$reply"
+          comment_id=$(
+            jq -n --rawfile body "$reply" '{body: $body}' \
+              | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+                  --input - --jq '.id | select(type == "number" and . > 0 and floor == .)'
+          )
+          if ! [[ $comment_id =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The reply POST returned no positive integer comment id."
+            exit 1
+          fi
+          printf 'comment_id=%s\n' "$comment_id" >> "$GITHUB_OUTPUT"
+
+      - name: Record the reply receipt
+        id: receipt
+        if: ${{ always() && steps.post.outputs.comment_id != '' }}
+        env:
+          COMMENT_ID: ${{ steps.post.outputs.comment_id }}
+        run: |
+          set -euo pipefail
+          for value in "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$COMMENT_ID"; do
+            if ! [[ $value =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::The reply receipt requires three positive integers."
+              exit 1
+            fi
+          done
+          printf 'OSSV reply receipt: run %s attempt %s comment %s END-OSSV-REPLY-RECEIPT\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$COMMENT_ID"
+
+      # GitHub answers 404 for a label that the issue does not carry, and a
+      # review run or a person can remove waits-on-theorem at any time, so the
+      # step accepts a 404.
+      - name: Remove waits-on-theorem
+        if: ${{ always() && steps.post.outputs.comment_id != '' }}
+        env:
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! err=$(gh api --method DELETE \
+              "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/waits-on-theorem" \
+              --silent 2>&1); then
+            grep -Fq '(HTTP 404)' <<< "$err" || { echo "$err" >&2; exit 1; }
+          fi

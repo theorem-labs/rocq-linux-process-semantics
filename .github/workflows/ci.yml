@@ -25,14 +25,13 @@ jobs:
   # main's dune cache, which a pull request's lanes restore first. The build on
   # Rocq's development version and `opam install` run once a day on main, in
   # workflows of their own that gate nothing (.github/workflows/rocq-dev.yml
-  # and opam-install.yml). The tests of the review workflow have their own
-  # workflow, .github/workflows/review-tests.yml.
+  # and opam-install.yml).
   checks:
     name: Conflict markers and the gates' tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       # A merge conflict left in a file no compiler reads has no other gate.
@@ -55,6 +54,51 @@ jobs:
           echo "no conflict markers (searched every tracked file)"
       - name: The gates decide what they are meant to decide
         run: python3 .github/test_ci.py
+      # review.lock.yml and .github/aw/actions-lock.json are what gh-aw
+      # v1.4.8 writes from review.md (`gh aw compile --strict review`); the
+      # rules files that its prompt imports at run time are no input of the
+      # compile. A pull request that edits review.md and does not compile
+      # again would merge a stale lock file, and gh-aw's own check of the
+      # lock file fails only on main, after the merge. So this step compiles
+      # with the pinned gh-aw, and fails unless the two files are what it
+      # writes and it writes no other file. gh-aw reads actions-lock.json as
+      # its cache of the commit SHA of each action's tag and writes it back
+      # unchanged, so a compile alone passes a SHA that a change writes into
+      # both files: hence the pin of its sha256 below. A change of an
+      # action's pin updates that line.
+      - name: review.lock.yml is the compile of review.md
+        env:
+          GH_AW_URL: https://github.com/github/gh-aw/releases/download/v1.4.8/linux-amd64
+          GH_AW_SHA256: 706ecc3eb412d19e0fa4059c87bf8e18c945e61d1e599792697e76886a567826
+          ACTIONS_LOCK_SHA256: e86252da2deba75ac0661aee6c2e64f075185b4929fe9db5dd353779c0b48e6d
+        run: |
+          set -euo pipefail
+          gh_aw=$RUNNER_TEMP/gh-aw
+          curl -fsSL --retry 3 -o "$gh_aw" "$GH_AW_URL"
+          if ! echo "$GH_AW_SHA256  $gh_aw" | sha256sum -c -; then
+            echo "::error::the download of $GH_AW_URL is not the gh-aw v1.4.8 whose sha256 this step pins"
+            exit 1
+          fi
+          chmod +x "$gh_aw"
+          if ! echo "$ACTIONS_LOCK_SHA256  .github/aw/actions-lock.json" | sha256sum -c -; then
+            echo "::error::.github/aw/actions-lock.json is not the file whose sha256 this step pins:" \
+                 "a change of an action's pin updates ACTIONS_LOCK_SHA256 in ci.yml"
+            exit 1
+          fi
+          "$gh_aw" compile --strict --no-check-update review
+          if ! git diff --exit-code -- .github/workflows/review.lock.yml .github/aw/actions-lock.json; then
+            echo "::error::review.lock.yml or .github/aw/actions-lock.json is not the compile of review.md:" \
+                 "compile again with gh-aw v1.4.8 (gh aw compile --strict review) and commit what it writes"
+            exit 1
+          fi
+          written=$(git status --porcelain --untracked-files=all)
+          if [ -n "$written" ]; then
+            echo "$written"
+            echo "::error::gh-aw v1.4.8's compile of review.md changes or adds the files above, which the tree" \
+                 "must hold as it writes them: compile again with gh-aw v1.4.8 and commit what it writes"
+            exit 1
+          fi
+          echo "review.lock.yml and .github/aw/actions-lock.json are what gh-aw v1.4.8 writes, and it wrote no other file"
 
   # Each lane runs .github/actions/rocq-lane, whose comments say how it
   # restores and saves dune's cache. On a push to main a lane builds the
@@ -85,7 +129,7 @@ jobs:
           - rocq: '9.3'
             dune: '3.24.2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2
           persist-credentials: false
