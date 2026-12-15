@@ -11,10 +11,10 @@
 # through env, never as expressions in their text, so the reply posts byte for
 # byte and no part of it runs.
 name: Issue reply
-# A dispatch's request_id, which `legion gh` sends and finds this run by after
-# a lost answer (cybermonklabs/legion, docs/deployment.md), ends the title; a
-# run with none keeps the title before it. review.md's resolve step reads the
-# title with or without it.
+# A dispatch's request_id, which `legion gh` sends once
+# cybermonklabs/legion#9592 lands, and finds this run by after a lost answer,
+# ends the title; a run with none keeps the title before it. review.md's
+# resolve step reads the title with or without it.
 run-name: "reply #${{ inputs.number }}${{ inputs.request_id && format(' · {0}', inputs.request_id) || '' }}"
 
 on:

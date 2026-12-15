@@ -4,8 +4,8 @@
 # writes review.lock.yml and .github/aw/actions-lock.json, and ci.yml's job `checks` fails while they differ from what
 # it writes.
 name: review
-# A dispatch's request_id, which `legion gh` sends and finds this run by after a lost answer (cybermonklabs/legion,
-# docs/deployment.md), ends the title; a run with none keeps the title before it.
+# A dispatch's request_id, which `legion gh` sends once cybermonklabs/legion#9592 lands, and finds this run by after a
+# lost answer, ends the title; a run with none keeps the title before it.
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Review of run {0}', github.event.workflow_run.id)
   || github.event_name == 'workflow_dispatch' && format('Pull request {0}', inputs.number)
