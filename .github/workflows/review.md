@@ -4,11 +4,13 @@
 # writes review.lock.yml and .github/aw/actions-lock.json, and ci.yml's job `checks` fails while they differ from what
 # it writes.
 name: review
+# A dispatch's request_id, which `legion gh` sends and finds this run by after a lost answer (cybermonklabs/legion,
+# docs/deployment.md), ends the title; a run with none keeps the title before it.
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Review of run {0}', github.event.workflow_run.id)
   || github.event_name == 'workflow_dispatch' && format('Pull request {0}', inputs.number)
   || github.event_name == 'issues' && format('Issue {0}', github.event.issue.number)
-  || format('Comment on item {0}', github.event.issue.number) }}
+  || format('Comment on item {0}', github.event.issue.number) }}${{ inputs.request_id && format(' · {0}', inputs.request_id) || '' }}
 on:
   workflow_run:
     workflows: [CI]
@@ -30,6 +32,11 @@ on:
         description: The number of the pull request or issue
         required: true
         type: string
+      request_id:
+        description: The id `legion gh` gives a dispatch, which this run's title carries; leave it empty
+        type: string
+        required: false
+        default: ""
   roles: all
   permissions:
     pull-requests: read

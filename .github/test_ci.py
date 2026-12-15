@@ -313,6 +313,8 @@ ISSUE_REPLY = "issue-reply.yml"
 REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
 REVIEW_LOCK = "review.lock.yml"
 REVIEW_EVENTS = ("workflow_run", "workflow_dispatch", "issues", "issue_comment")
+# The request_id that `legion gh` gives a run by hand: 16 lowercase hex digits, which the run's title ends with.
+REQUEST_ID = "0123456789abcdef"
 # Any id: the compiled `if:` of activation compares the repository of a workflow_run with github.repository_id.
 REPO_ID = 1
 # The plain jobs of the frontmatter's `jobs:`, which the job runner runs; W4 stands in for each other job but
@@ -3077,6 +3079,9 @@ def check_w1(report, review):
            and all(re.search(r"\b7\b", names[e]) for e in ("issues", "issue_comment")),
            f"W1     run-name for run 4242 of CI and item 7: {names} (wanted 'Review of run 4242' on workflow_run,"
            " 'Pull request 7' on workflow_dispatch, and the number 7 on issues and issue_comment)")
+    keyed = interpolate(str(front.get("run-name") or ""),
+                        dict(review_context("workflow_dispatch"), **{"inputs.request_id": REQUEST_ID}))
+    value(f"run-name for item 7 by hand with the request_id {REQUEST_ID}", keyed, f"Pull request 7 · {REQUEST_ID}")
     value("on.workflow_run", on.get("workflow_run"),
           {"workflows": ["CI"], "types": ["completed"], "branches": ["a?**"]})
     comment = branches_comment(review["front_text"])
@@ -3086,8 +3091,10 @@ def check_w1(report, review):
     value("on.issues", on.get("issues"), {"types": ["opened"]})
     value("on.issue_comment", on.get("issue_comment"), {"types": ["created"]})
     dispatch = on.get("workflow_dispatch")
-    value("the inputs of on.workflow_dispatch", sorted((dispatch.get("inputs") or {}) if isinstance(dispatch, dict)
-                                                       else []), ["number"])
+    inputs = (dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else {}
+    value("the inputs of on.workflow_dispatch", sorted(inputs), ["number", "request_id"])
+    value("on.workflow_dispatch.inputs.request_id (type, required, default)",
+          [(inputs.get("request_id") or {}).get(k) for k in ("type", "required", "default")], ["string", False, ""])
     value("on.roles", on.get("roles"), "all")
     value("the skip-roles keys", [k for k in keys_of(front) if k == "skip-roles"], [])
     value("on.permissions", on.get("permissions"), {"pull-requests": "read", "issues": "read"})
