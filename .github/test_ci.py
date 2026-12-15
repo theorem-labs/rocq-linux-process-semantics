@@ -95,9 +95,10 @@ github.token to a stub; the POST of the comment answers an id unless a row gives
 - I3: on an issue without waits-on-theorem, one comment posts, then one DELETE of that label answers 404 as gh does.
   Each of the three steps exits 0.
 - I4: the number `7; id`, `0` or an empty string fails the post step before any call.
-- I5: the file starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is `reply #7`
-  for number 7; its permissions are none at the top and issues: write on its one job, reply; it names no `secrets.`,
-  no anthropic and no claude. Both token bindings are github.token.
+- I5: the file starts on workflow_dispatch alone, with exactly the inputs number, reply and request_id (an optional
+  string, empty by default); its run-name is `reply #7` for number 7, and `reply #7 · <request_id>` when `legion gh`
+  gives a request_id; its permissions are none at the top and issues: write on its one job, reply; it names no
+  `secrets.`, no anthropic and no claude. Both token bindings are github.token.
 - I6: on issue 7, which carries waits-on-theorem, where the DELETE fails with an error other than 404 (gh's own
   failure, HTTP 403 or HTTP 500), the removal step fails after the comment and the receipt, and shows the error.
 - I7: a positive integer id in the POST's answer reaches the output comment_id of the post step unchanged.
@@ -174,8 +175,8 @@ answers (F1 to F10), each row reading its outputs:
 - R16: each read of the step, failing in turn, ends it non-zero with no output act true; its outputs are exactly act,
   task, kind, number and head, and pre_activation exposes each; each gh call carries github.token as GH_TOKEN; its
   script holds no ${{ }} and it names no secret.
-- R17, k2 (ac): as k2 (ab), with also a successful workflow_dispatch run `reply #7` on main whose comment holds both
-  markers: act true.
+- R17, k2 (ac): as k2 (ab), with also a successful workflow_dispatch run on main whose comment holds both markers,
+  titled `reply #7` or `reply #7 · <request_id>`: act true. Titled `reply #7` and another ending: act false.
 - R18, k2 (ae) to (ag): a pull request into main from this repository's branch release/v1.2.3, of theorem-publisher[bot]
   or of an author who reads read, on workflow_run and on workflow_dispatch: act false, and then pre_activation alone
   runs and no gh call is made; a fork's pull request from its branch release/x by an author who reads read: act true,
@@ -2801,9 +2802,10 @@ def check_i4(report, wf):
 
 
 def check_i5(report, wf):
-    """I5: issue-reply.yml starts on workflow_dispatch alone, with exactly the inputs number and reply; its run-name is
-    `reply #7` for number 7; its permissions are none at the top and issues: write on its one job, reply; it names no
-    `secrets.`, no anthropic and no claude. Both token bindings are github.token."""
+    """I5: issue-reply.yml starts on workflow_dispatch alone, with exactly the inputs number, reply and request_id (an
+    optional string, empty by default); its run-name is `reply #7` for number 7, and `reply #7 · <request_id>` when
+    `legion gh` gives a request_id; its permissions are none at the top and issues: write on its one job, reply; it
+    names no `secrets.`, no anthropic and no claude. Both token bindings are github.token."""
     if wf is None:
         report(False, f"I5     {ISSUE_REPLY} does not exist")
         return
@@ -2811,19 +2813,25 @@ def check_i5(report, wf):
         text = f.read()
     on = normalize_on(wf)
     dispatch = on.get("workflow_dispatch")
-    inputs = sorted((dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else [])
+    declared = (dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else {}
+    inputs = sorted(declared)
+    request_id = [(declared.get("request_id") or {}).get(k) for k in ("type", "required", "default")]
     run_name = interpolate(str(wf.get("run-name") or ""), {"inputs.number": "7"})
+    keyed = interpolate(str(wf.get("run-name") or ""), {"inputs.number": "7", "inputs.request_id": REQUEST_ID})
     top = wf.get("permissions")
     granted = {jid: job.get("permissions") if isinstance(job, dict) else job
                for jid, job in (wf.get("jobs") or {}).items()}
     named = [word for word in ("secrets.", "anthropic", "claude") if word in text.lower()]
     tokens = [e.strip() for e in re.findall(r"\$\{\{(.*?)\}\}", text) if "token" in e.lower()]
     report(
-        sorted(on) == ["workflow_dispatch"] and inputs == ["number", "reply"] and run_name == "reply #7"
+        sorted(on) == ["workflow_dispatch"] and inputs == ["number", "reply", "request_id"]
+        and request_id == ["string", False, ""] and run_name == "reply #7" and keyed == f"reply #7 · {REQUEST_ID}"
         and top == {} and granted == {"reply": {"issues": "write"}} and not named
         and tokens == ["github.token", "github.token"],
-        f"I5     {ISSUE_REPLY}: on {sorted(on)} with inputs {inputs} (wanted workflow_dispatch alone, with number and"
-        f" reply), run-name {run_name!r} for number 7 (wanted 'reply #7'), permissions {top!r} at the top (wanted"
+        f"I5     {ISSUE_REPLY}: on {sorted(on)} with inputs {inputs} (wanted workflow_dispatch alone, with number,"
+        f" reply and request_id), request_id's type, required and default {request_id} (wanted ['string', False, ''])"
+        f", run-name {run_name!r} for number 7 (wanted 'reply #7') and {keyed!r} with the request_id {REQUEST_ID}"
+        f" (wanted 'reply #7 · {REQUEST_ID}'), permissions {top!r} at the top (wanted"
         f" {{}}), the permissions of each job {granted} (wanted issues: write on reply alone), names {named} (wanted"
         f" none of secrets., anthropic and claude), tokens {tokens} (wanted two github.token bindings)",
     )
@@ -3564,15 +3572,15 @@ MARKED_REPLY = {"id": 7600000002, "user": {"login": "github-actions[bot]", "type
 OTHER_REPLIES = (8, 70)
 
 
-def reply_run(number, event="workflow_dispatch", branch="main"):
-    """A successful run of issue-reply.yml titled `reply #<NUMBER>`, of the event EVENT, whose head branch is BRANCH:
-    the shape of a run of `gh api
+def reply_run(number, event="workflow_dispatch", branch="main", title=None):
+    """A successful run of issue-reply.yml titled TITLE, by default `reply #<NUMBER>`, of the event EVENT, whose head
+    branch is BRANCH: the shape of a run of `gh api
     'repos/theorem-labs/rocq-linux-process-semantics/actions/workflows/ci.yml/runs?status=success&per_page=1'`, trimmed
     to display_title, which the step reads, and to status, conclusion, event and head_branch, by which GitHub filters
     the list, with the run-name of issue-reply.yml as display_title. The head branch of a pull request's run is the
     branch of the pull request, in a fork too."""
-    return {"display_title": f"reply #{number}", "status": "completed", "conclusion": "success", "event": event,
-            "head_branch": branch}
+    return {"display_title": title or f"reply #{number}", "status": "completed", "conclusion": "success",
+            "event": event, "head_branch": branch}
 
 
 def reply_runs(*runs):
@@ -3956,14 +3964,21 @@ def check_r16(report, review):
 
 
 def check_r17(report, review):
-    """R17, k2 (ac): as k2 (ab), with also a successful workflow_dispatch run `reply #7` of issue-reply.yml on main,
-    whose comment holds both markers: act true."""
+    """R17, k2 (ac): as k2 (ab), with also a successful workflow_dispatch run of issue-reply.yml on main, whose comment
+    holds both markers, titled `reply #7`, or `reply #7 · <request_id>` when `legion gh` started it: act true. Titled
+    `reply #7` and another ending (capital hex digits, 15 digits, no ` · `), it is no run of issue 7: act false."""
     if review_missing(report, "R17", review, ("lock",)):
         return
-    api = resolve_api(items=[OPEN_ISSUE_7], comments=GH_AW_ONLY + [MARKED_REPLY], runs=OTHER_REPLIES + (7,))
-    got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"), api, actor="Robertboy18")
-    report_resolve(report, "R17", "k2 (ac), as k2 (ab) with also a successful workflow_dispatch run `reply #7` on main"
-                   " whose comment holds both markers", got, resolved("answer", "issue", 7))
+    for title, want in (("reply #7", resolved("answer", "issue", 7)),
+                        (f"reply #7 · {REQUEST_ID}", resolved("answer", "issue", 7)),
+                        (f"reply #7 · {REQUEST_ID.upper()}", STOPPED), (f"reply #7 · {REQUEST_ID[:-1]}", STOPPED),
+                        (f"reply #7 {REQUEST_ID}", STOPPED)):
+        api = resolve_api(items=[OPEN_ISSUE_7], comments=GH_AW_ONLY + [MARKED_REPLY],
+                          runs=OTHER_REPLIES + (reply_run(7, title=title),))
+        got = run_resolve(review, "issue_comment", comment_event(OPEN_ISSUE_7, "Robertboy18"), api,
+                          actor="Robertboy18")
+        report_resolve(report, "R17", f"k2 (ac), as k2 (ab) with also a successful workflow_dispatch run {title!r} on"
+                       " main whose comment holds both markers", got, want)
 
 
 # k2 (af): a fork's pull request from its branch release/x by an outside author, cbarraford, who reads read: FORK_PULL

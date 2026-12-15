@@ -130,10 +130,10 @@ on:
         if [ "$kind" = issue ] && [ "$GITHUB_EVENT_NAME" != issues ]; then
           # The first reply to an issue has posted once issue-reply.yml posted it: a comment of github-actions[bot]
           # that holds neither marker that gh-aw puts on each comment of this workflow, or a successful run of
-          # issue-reply.yml titled `reply #<number>`, whatever the reply holds. Only a workflow_dispatch run on main
-          # counts: to start one takes write access, and it runs main's copy of the file. A pull request, a fork's
-          # too, runs its own copy of the file on pull_request, with any run-name, and GitHub lists that run under
-          # this workflow as well.
+          # issue-reply.yml titled `reply #<number>`, or `reply #<number> · <request_id>` when `legion gh` started it,
+          # whatever the reply holds. Only a workflow_dispatch run on main counts: to start one takes write access, and
+          # it runs main's copy of the file. A pull request, a fork's too, runs its own copy of the file on
+          # pull_request, with any run-name, and GitHub lists that run under this workflow as well.
           plain=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" --jq '.[]
             | select(.user.login == "github-actions[bot]")
             | select((.body // "")
@@ -145,7 +145,7 @@ on:
             runs="repos/$repo/actions/workflows/issue-reply.yml/runs"
             query="status=success&event=workflow_dispatch&branch=main&per_page=100"
             titles=$(gh api --paginate "$runs?$query" --jq '.workflow_runs[].display_title')
-            if grep -Fqx -- "reply #$number" <<< "$titles"; then
+            if grep -Eqx -- "reply #$number( · [0-9a-f]{16})?" <<< "$titles"; then
               posted=true
             fi
           fi
