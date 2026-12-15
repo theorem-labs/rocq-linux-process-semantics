@@ -4,11 +4,13 @@
 # writes review.lock.yml and .github/aw/actions-lock.json, and ci.yml's job `checks` fails while they differ from what
 # it writes.
 name: review
+# A dispatch's request_id, which `legion gh` sends once cybermonklabs/legion#9592 lands, and finds this run by after a
+# lost answer, ends the title; a run with none keeps the title before it.
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Review of run {0}', github.event.workflow_run.id)
   || github.event_name == 'workflow_dispatch' && format('Pull request {0}', inputs.number)
   || github.event_name == 'issues' && format('Issue {0}', github.event.issue.number)
-  || format('Comment on item {0}', github.event.issue.number) }}
+  || format('Comment on item {0}', github.event.issue.number) }}${{ inputs.request_id && format(' · {0}', inputs.request_id) || '' }}
 on:
   workflow_run:
     workflows: [CI]
@@ -30,6 +32,11 @@ on:
         description: The number of the pull request or issue
         required: true
         type: string
+      request_id:
+        description: The id `legion gh` gives a dispatch, which this run's title carries; leave it empty
+        type: string
+        required: false
+        default: ""
   roles: all
   permissions:
     pull-requests: read
@@ -123,10 +130,10 @@ on:
         if [ "$kind" = issue ] && [ "$GITHUB_EVENT_NAME" != issues ]; then
           # The first reply to an issue has posted once issue-reply.yml posted it: a comment of github-actions[bot]
           # that holds neither marker that gh-aw puts on each comment of this workflow, or a successful run of
-          # issue-reply.yml titled `reply #<number>`, whatever the reply holds. Only a workflow_dispatch run on main
-          # counts: to start one takes write access, and it runs main's copy of the file. A pull request, a fork's
-          # too, runs its own copy of the file on pull_request, with any run-name, and GitHub lists that run under
-          # this workflow as well.
+          # issue-reply.yml titled `reply #<number>`, or `reply #<number> · <request_id>` when `legion gh` started it,
+          # whatever the reply holds. Only a workflow_dispatch run on main counts: to start one takes write access, and
+          # it runs main's copy of the file. A pull request, a fork's too, runs its own copy of the file on
+          # pull_request, with any run-name, and GitHub lists that run under this workflow as well.
           plain=$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" --jq '.[]
             | select(.user.login == "github-actions[bot]")
             | select((.body // "")
@@ -138,7 +145,7 @@ on:
             runs="repos/$repo/actions/workflows/issue-reply.yml/runs"
             query="status=success&event=workflow_dispatch&branch=main&per_page=100"
             titles=$(gh api --paginate "$runs?$query" --jq '.workflow_runs[].display_title')
-            if grep -Fqx -- "reply #$number" <<< "$titles"; then
+            if grep -Eqx -- "reply #$number( · [0-9a-f]{16})?" <<< "$titles"; then
               posted=true
             fi
           fi

@@ -11,7 +11,11 @@
 # through env, never as expressions in their text, so the reply posts byte for
 # byte and no part of it runs.
 name: Issue reply
-run-name: 'reply #${{ inputs.number }}'
+# A dispatch's request_id, which `legion gh` sends once
+# cybermonklabs/legion#9592 lands, and finds this run by after a lost answer,
+# ends the title; a run with none keeps the title before it. review.md's
+# resolve step reads the title with or without it.
+run-name: "reply #${{ inputs.number }}${{ inputs.request_id && format(' · {0}', inputs.request_id) || '' }}"
 
 on:
   workflow_dispatch:
@@ -24,6 +28,11 @@ on:
         description: The approved text, which posts byte for byte.
         required: true
         type: string
+      request_id:
+        description: The id `legion gh` gives a dispatch, which this run's title carries; leave it empty
+        type: string
+        required: false
+        default: ""
 
 permissions: {}
 
