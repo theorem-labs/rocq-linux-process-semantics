@@ -316,8 +316,9 @@ Proof.
   assert (E1 : b1 = Z_to_bv 8 111) by (apply bv_eq; rewrite H1; reflexivity).
   subst b0 b1. unfold ifreq_name.
   apply orb_true_iff in H2 as [H2 | H2]; apply Z.eqb_eq in H2.
-  - cbn. rewrite ?H2. cbn. reflexivity.
-  - cbn. rewrite ?H2. cbn. rewrite ?H2. cbn. reflexivity.
+  all: cbn [firstn bytes_before];
+    do 3 (rewrite ?H0, ?H1, ?H2; cbn [Z.eqb Pos.eqb bytes_before]);
+    reflexivity.
 Qed.
 
 (** UNDER THE LAUNCH CONDITION, THE ANSWER FOR "lo" IS c0dd863a's:
