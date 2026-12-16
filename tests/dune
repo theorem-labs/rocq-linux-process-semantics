@@ -256,6 +256,30 @@
    netlink/linux-6.18.55-cos-x86_64.json
    --out NetlinkKatCos61855Control.v --control)))
 
+; The same kernel in a network namespace fixture.sh filled: a device named
+; "127.0.0.1" with an alternative name, secondary, point-to-point and IPv6
+; addresses, a fifteen-byte name, a name above ASCII and a device that is
+; down.  Six devices' RTM_NEWLINK messages take two datagrams.
+(rule
+ (targets NetlinkKatCos61855Netns.v)
+ (deps
+  %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+  netlink/linux-6.18.55-cos-x86_64-netns-fixture.json)
+ (action
+  (run python3 %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+   netlink/linux-6.18.55-cos-x86_64-netns-fixture.json
+   --out NetlinkKatCos61855Netns.v)))
+
+(rule
+ (targets NetlinkKatCos61855NetnsControl.v)
+ (deps
+  %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+  netlink/linux-6.18.55-cos-x86_64-netns-fixture.json)
+ (action
+  (run python3 %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+   netlink/linux-6.18.55-cos-x86_64-netns-fixture.json
+   --out NetlinkKatCos61855NetnsControl.v --control)))
+
 ; LinuxProcessSemantics.Common is a theory of its own (theories/Common/dune)
 ; and must be named here: VdsoReservedWitness.v requires AxSymExec3, AsanPlan
 ; and AsanPlanSound from it.  Its files are reachable by path without this

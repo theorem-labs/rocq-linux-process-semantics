@@ -465,6 +465,7 @@ Definition read_witness (fd buf count : word) (i : SyscallInput) (m : Model)
       then ret_outcome (errno_ret EFAULT) m      (* [vfs_read]'s access_ok *)
       else witness_eventfd_read fd ctx buf count i m
   | Some (FdDgram _) => Unmodeled              (* the read waits: [ReadWrite.read_spec] *)
+  | Some (FdNetlink _) => Unmodeled           (* see [ReadWrite.read_spec] *)
   | Some (FdAnon id af) =>
       (* the [FdFileRW] arm above on the descriptor's own contents and
          offset, behind FMODE_READ: [ReadWrite.read_spec] *)
@@ -524,7 +525,7 @@ Lemma read_witness_ok : forall fd buf count i m,
 Proof.
   intros. unfold read_spec, read_witness.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null *)
       eapply bind_step; [apply input_ok|]. cbv beta.
       eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
@@ -571,6 +572,10 @@ Proof.
       - eapply bind_step; [apply modify_ok|]. apply pure_ok.
       - destruct (read_bytes_map (in_wmem i) buf (Z_to_bv 64 1)); cbv beta iota;
           [apply unmodeled_intro | apply pure_ok]. }
+  9:{ (* netlink socket: declined *)
+      eapply bind_step; [apply input_ok|]. cbv beta.
+      eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
+      srw Hfd. apply unmodeled_intro. }
   - (* channel *)
     destruct (negb (w_is0 ch)) eqn:Hm.
     { eapply bind_step; [apply input_ok|]. cbv beta.
@@ -1029,6 +1034,7 @@ Definition write_witness (fd buf count : word) (i : SyscallInput) (m : Model)
       then ret_outcome (errno_ret EFAULT) m      (* [vfs_write]'s access_ok *)
       else witness_eventfd_write fd ctx buf count i m
   | Some (FdDgram _) => Unmodeled              (* see [ReadWrite.write_spec] *)
+  | Some (FdNetlink _) => Unmodeled           (* see [ReadWrite.write_spec] *)
   | Some (FdAnon id af) =>
       (* [ReadWrite.write_spec]'s unnamed-file arm: the [FdFileW] middle
          without O_APPEND, the [FdFileA] one with it *)
@@ -1095,7 +1101,7 @@ Proof.
   intros. unfold write_spec, write_range_gate, write_file_tail,
     write_fault_keep, write_ledger, write_witness.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null *)
       destruct wr; cbn [negb]; cbv beta iota.
       2:{ eapply bind_step; [apply input_ok|]. cbv beta.
@@ -1170,6 +1176,10 @@ Proof.
               destruct (access_okb buf (bv_unsigned count)); [ | apply pure_ok ]
             | ].
           all: apply unmodeled_intro. }
+  9:{ (* netlink socket: declined *)
+      eapply bind_step; [apply input_ok|]. cbv beta.
+      eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
+      srw Hfd. apply unmodeled_intro. }
   - destruct (w_is0 ch) eqn:Hm.
     { eapply bind_step; [apply input_ok|].
       cbv beta. eapply bind_step; [apply get_model_ok|].
@@ -1440,6 +1450,7 @@ Definition pread64_witness (fd buf count pos : word) (i : SyscallInput)
   | Some (FdSocket _) => ret_outcome (errno_ret ESPIPE) m
   | Some (FdStream _ _ _) => ret_outcome (errno_ret ESPIPE) m   (* a socket file *)
   | Some (FdDgram _) => ret_outcome (errno_ret ESPIPE) m      (* a socket file *)
+  | Some (FdNetlink _) => ret_outcome (errno_ret ESPIPE) m   (* a socket file *)
   | Some (FdEventfd _) => ret_outcome (errno_ret ESPIPE) m    (* no FMODE_PREAD *)
   | Some (FdFileW _ _) => ret_outcome (errno_ret EBADF) m
   | Some (FdFileA _ _) => ret_outcome (errno_ret EBADF) m
@@ -1492,7 +1503,7 @@ Proof.
   intros. unfold pread64_spec, pread64_witness.
   destruct (ppos_einvalb pos) eqn:Hpos; [apply pure_ok|].
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null *)
     destruct rd; cbn [negb]; cbv beta iota;
       [ destruct (access_okb buf (bv_unsigned count)) eqn:Hok; cbn [negb];
@@ -1609,6 +1620,10 @@ Proof.
     eapply bind_step; [apply input_ok|]. cbv beta.
     eapply bind_step; [apply get_model_ok|].
     cbv beta iota zeta; srw Hfd. apply unmodeled_intro.
+  - (* netlink socket: a socket file, -ESPIPE *)
+    eapply bind_step; [apply input_ok|]. cbv beta.
+    eapply bind_step; [apply get_model_ok|].
+    cbv beta iota zeta; srw Hfd. apply pure_ok.
   - (* no such descriptor *)
     eapply bind_step; [apply input_ok|]. cbv beta.
     eapply bind_step; [apply get_model_ok|].
@@ -1629,6 +1644,7 @@ Definition pwrite64_witness (fd buf count pos : word) (i : SyscallInput)
   | Some (FdFileA _ _) => Unmodeled        (* see [ReadWrite.pwrite64_spec] *)
   | Some (FdStream _ _ _) => ret_outcome (errno_ret ESPIPE) m   (* a socket file *)
   | Some (FdDgram _) => ret_outcome (errno_ret ESPIPE) m      (* a socket file *)
+  | Some (FdNetlink _) => ret_outcome (errno_ret ESPIPE) m   (* a socket file *)
   | Some (FdEventfd _) => ret_outcome (errno_ret ESPIPE) m    (* no FMODE_PWRITE *)
   | Some FdUrandom => ret_outcome (errno_ret EBADF) m   (* read-only *)
   | Some (FdDevNull _ wr) =>
@@ -1694,7 +1710,7 @@ Proof.
   intros. unfold pwrite64_spec, pwrite64_witness.
   destruct (ppos_einvalb pos) eqn:Hpos; [apply pure_ok|].
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (eapply bind_step; [apply input_ok|]; cbv beta;
          (eapply bind_step; [apply get_model_ok|]);
          cbv beta iota zeta; srw Hfd; apply pure_ok).
@@ -1885,6 +1901,7 @@ Definition writev_witness (fd iov iovcnt : word) (i : SyscallInput) (m : Model)
                else Unmodeled                      (* the per-segment loop declines *)
          end)
   | Some (FdDgram _) => Unmodeled                (* declined whole *)
+  | Some (FdNetlink _) => Unmodeled             (* declined whole *)
   | Some FdUrandom => ret_outcome (errno_ret EBADF) m   (* read-only *)
   | Some (FdDevNull _ wr) =>
       if negb wr then ret_outcome (errno_ret EBADF) m
@@ -2029,7 +2046,7 @@ Proof.
   intros. unfold writev_witness, writev_spec, writev_file_arm,
     write_fault_keep, writev_ledger.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null *)
       destruct wr.
       2:{ wvw_open Hfd. apply pure_ok. }
@@ -2095,6 +2112,8 @@ Proof.
       eapply bind_step; [|apply pure_ok].
       eapply bind_step; [apply modify_ok|].
       unfold record_copyins. eapply bind_step; [apply pure_ok|apply pure_ok]. }
+  9:{ (* netlink socket: declined *)
+      wvw_open Hfd. unfold writev_buf_gap. apply unmodeled_intro. }
   - destruct (w_is0 ch) eqn:Hm.
     { wvw_open Hfd. srw Hm. apply pure_ok. }
     destruct (import_iovecs (in_mem i) iov (iovcnt32 iovcnt)) as [iovs| |] eqn:Hiv.
@@ -2312,7 +2331,7 @@ Definition pwritev2_witness (fd iov iovcnt pos_l pos_h flags : word)
   | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
   | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
   | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-  | Some (FdDgram _) => Unmodeled   (* declined: [ReadWrite.pwritev2_spec] *)
+  | Some (FdDgram _) | Some (FdNetlink _) => Unmodeled   (* declined: [ReadWrite.pwritev2_spec] *)
   end.
 
 Lemma pwritev2_witness_ok : forall fd iov iovcnt pos_l pos_h flags i m,
@@ -2327,7 +2346,7 @@ Proof.
   destruct (Z.eqb (bv_signed pos_l) (-1)%Z); cbv beta iota; [apply unmodeled_intro|].
   destruct (ppos_einvalb pos_l); cbv beta iota; [apply pure_ok|].
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (wvw_open Hfd; apply unmodeled_intro).
   2:{ wvw_open Hfd. apply pure_ok. }
   destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag.
@@ -2830,6 +2849,7 @@ Definition lseek_witness (fd off whence : word) (m : Model)
       | FdSocket _ => ret_outcome (errno_ret ESPIPE) m  (* a socket has no offset *)
       | FdStream _ _ _ => ret_outcome (errno_ret ESPIPE) m   (* a socket file *)
       | FdDgram _ => ret_outcome (errno_ret ESPIPE) m       (* a socket file *)
+      | FdNetlink _ => ret_outcome (errno_ret ESPIPE) m     (* a socket file *)
       | FdEventfd _ => ret_outcome (Z_to_bv 64 0) m        (* [noop_llseek]'s 0 *)
       | FdPipe _ _ => ret_outcome (errno_ret ESPIPE) m
       | FdDevNull _ _ => ret_outcome (Z_to_bv 64 0) m
@@ -2918,7 +2938,7 @@ Lemma lseek_witness_ok : forall fd off whence i m,
 Proof.
   intros. unfold lseek_spec, lseek_witness.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw;
          [ eapply bind_step; [apply get_model_ok|];
            cbv beta iota; srw Hfd; apply pure_ok |]).
@@ -3022,6 +3042,9 @@ Proof.
         cbv beta iota; srw Hfd; srw Hag; srw Hbase; srw Hdst. apply pure_ok.
     + eapply bind_step; [apply get_model_ok|].
       cbv beta iota; srw Hfd; srw Hag; srw Hbase. apply unmodeled_intro.
+  - (* netlink socket: -ESPIPE, as for any socket *)
+    eapply bind_step; [apply get_model_ok|].
+    cbv beta iota; srw Hfd. apply pure_ok.
   - eapply bind_step; [apply get_model_ok|].
     cbv beta iota; srw Hfd. apply pure_ok.
 Qed.

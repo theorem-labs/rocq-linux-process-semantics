@@ -544,7 +544,7 @@ Record FinProcInput := mkFinProcInput {
        measure shape while leaving it in reach of the equivalence
        shapes, and would make [finite_input_surjection] false, since a
        launch that ignores SIGPIPE is as finite as one that does not *);
-  fin_sigpipe_terminal : bool;
+  fin_sigpipe_terminal : bool
     (* whether the model follows a SIGPIPE at SIG_DFL into the death it
        causes, mirroring [State.in_sigpipe_terminal] and appended LAST
        as that field is.  A FIELD RATHER THAN A PIN for the same reason
@@ -555,8 +555,9 @@ Record FinProcInput := mkFinProcInput {
   fin_ifaces : list Iface
     (* the launch environment's network interfaces, mirroring
        [State.in_ifaces] and appended LAST as that field is.
-       [Run.valid_input] has no clause on it, and every interface set is
-       as finite as any other *)
+       [Run.valid_input] asks only that "lo" be at index 1
+       ([Run.lo_index_1_b]), and every interface set is as finite as any
+       other *)
 }.
 
 (** The process input a [FinProcInput] denotes.  Built with

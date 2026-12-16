@@ -220,9 +220,9 @@ Proof.
   intros reads e i m o He. unfold record_copyins, bind, pure. split.
   - destruct o as [e' m' evs|].
     + intros (x & m1 & evs1 & evs2 & H1 & H2 & H3).
-      inversion H1; subst. inversion H2; subst.
+      cbv beta in H1, H2. inversion H1; subst. inversion H2; subst.
       rewrite He, app_nil_r. reflexivity.
-    + intros [H1 | (x & m1 & evs1 & H1 & H2)]; discriminate.
+    + intros [H1 | (x & m1 & evs1 & H1 & H2)]; cbv beta in *; discriminate.
   - intros ->. exists e, m, [], []. split; [reflexivity|].
     split; [rewrite He, app_nil_r; reflexivity | reflexivity].
 Qed.
@@ -231,9 +231,9 @@ Theorem siocgifindex_law : siocgif_law_of siocgifindex_spec.
 Proof.
   intros argp ifs i m ifr w Hc Hw. unfold siocgifindex_spec. rewrite Hc.
   split.
-  - intros dev Hf o. rewrite Hf, Hw. unfold ifr_ok_eff.
+  - intros dev Hf o. rewrite Hf, Hw. cbv beta iota. unfold ifr_ok_eff.
     apply record_pure_iff. reflexivity.
-  - intros Hf o. rewrite Hf. unfold ifr_enodev_eff, err_ret, ret_only.
+  - intros Hf o. rewrite Hf. cbv beta iota. unfold ifr_enodev_eff, err_ret, ret_only.
     apply record_pure_iff. reflexivity.
 Qed.
 
@@ -338,7 +338,7 @@ Proof.
   unfold lo_index_1_b in Hlo.
   destruct (ifaces_find_name ifs [Z_to_bv 8 108; Z_to_bv 8 111]) as [dev|];
     [|discriminate Hlo].
-  apply Z.eqb_eq in Hlo. rewrite Hlo. reflexivity.
+  apply Z.eqb_eq in Hlo. cbv beta iota. rewrite Hlo. reflexivity.
 Qed.
 
 (** ... on every input a named launch admits, from the model the run
@@ -476,7 +476,7 @@ Proof.
   { unfold ctl_socket_eafnosupport.
     match goal with |- context [if ?b then _ else _] =>
       replace b with true by (vm_compute; reflexivity) end.
-    reflexivity. }
+    cbv beta iota. unfold err_ret, ret_only, pure. reflexivity. }
   destruct (Hall _ Hp) as (eff & m' & evs & Heq & Hne).
   injection Heq as <- _ _. apply Hne. reflexivity.
 Qed.
