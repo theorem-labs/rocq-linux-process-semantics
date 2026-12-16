@@ -28,10 +28,10 @@
       read at a count of 2^32 or more raises it unless it is at
       [KTIME_MAX]; every rise restarts the count at 0
       ([sstep_clock_age_reset]).  A read is [clock_read_step], by the
-      system call or the vDSO entry.  Each law also holds for any step
-      relation that keeps its rule ([age_law_of] and its siblings), and
-      a control beside each shows a relation that breaks one rule
-      breaking the law.
+      system call or the vDSO entry.  Each law is also stated for any
+      step relation ([age_law_of] and its siblings) and holds of the
+      specification that sets its rule; each control is that
+      specification with one rule changed, and the law is false of it.
     - THE WAIT LAW ([ppoll_timeout_moves_the_clocks],
       [pselect6_timeout_moves_the_clocks],
       [nanosleep_completed_moves_the_clocks]): a wait that ran out its
@@ -847,8 +847,8 @@ Qed.
     whose [clock_age] is 2^32 or more returns a reading above
     [clock_last], unless [clock_last] is [KTIME_MAX], the largest reading
     below [CLOCK_NS_ENVELOPE]: 2^32 reads take at least 2^32
-    instructions, and every monotonic clock source moves within that
-    time ([Kernel.Time.PosixTimers.clock_spin_due_b]). *)
+    instructions, and the model takes it that the clock moves by 1 ns
+    or more in that many ([Kernel.Time.PosixTimers.clock_spin_due_b]). *)
 Theorem clock_spin_law : forall segs cid c c' bs,
   mono_clock_id cid -> clock_read_step segs cid c c' bs ->
   (2 ^ 32 <= clock_age (cfg_model c) cid)%Z ->
@@ -867,8 +867,17 @@ Qed.
     [m] to [m'] that is a successful read of clock [cid] answering [r]
     ns.  At the model's own steps ([model_step], [model_read]) they are
     [clock_age_law], [clock_spin_law], [sstep_clock_bound] and
-    [sstep_clock_age_reset]; each control below plants one rule the model
-    does not have and the law fails. *)
+    [sstep_clock_age_reset].  Each also holds of the specification that
+    sets its rule: the age and spin laws of
+    [Kernel.Time.PosixTimers.clock_gettime_spec] ([gettime_age_law],
+    [gettime_spin_law]), the bound and reset laws of
+    [Kernel.Time.Hrtimer.clocks_after_timeout] ([wait_bound_law],
+    [wait_reset_law]).  Each control below is that same specification
+    with ONE rule changed -- the save that records a CLOCK_MONOTONIC
+    reading, the count its gate reads, the saturation of a wait, the
+    reset in a wait's CLOCK_MONOTONIC setter -- and the law is false of
+    it.  So each law rests on the rule its control changes: it is not
+    true of the model's specification whatever that rule says. *)
 Definition age_law_of (st : Model -> Model -> Prop) (rd : Z -> Model -> Model -> Z -> Prop)
     : Prop :=
   (forall m m' cid, st m m' ->
@@ -897,13 +906,21 @@ Definition model_read (cid : Z) (m m' : Model) (r : Z) : Prop :=
   exists segs ms ms' bs,
     clock_read_step segs cid (mkCfg ms m) (mkCfg ms' m') bs /\ timespec_ns bs = r.
 
-(** A model the controls start from: every clock at [t], CLOCK_MONOTONIC's
-    count at [a], every other count at 0. *)
-Definition ctl_model (t a : Z) : Model :=
-  let m := mkModel [] (mkVmMaps [] [] (Z_to_bv 64 0) (Z_to_bv 64 0) 0) IEof [] None None None in
-  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-    (mkTimeState (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 0)
-       (Z_to_bv 64 a) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+(** The steps of a specification [spec] of [clock_gettime]'s shape, and
+    its reads: outcomes that write one timespec at [tp] and return 0. *)
+Definition spec_step (spec : word -> word -> Sys SyscallEffect) (m m' : Model) : Prop :=
+  exists clkid tp i eff evs, spec clkid tp i m (Ok eff m' evs).
+
+Definition spec_read (spec : word -> word -> Sys SyscallEffect) (cid : Z) (m m' : Model)
+    (r : Z) : Prop :=
+  exists clkid tp i bs, bv_unsigned clkid = cid
+    /\ spec clkid tp i m (Ok (mkEffect (Z_to_bv 64 0) [(tp, bs)] []) m' [])
+    /\ timespec_ns bs = r.
+
+(** The steps of a wait that ran out its timeout, by a function [f] of
+    the timeout and the model. *)
+Definition wait_step (f : Z -> Model -> Model) (m m' : Model) : Prop :=
+  exists k, m' = f k m.
 
 Corollary model_age_law : age_law_of model_step model_read.
 Proof.
@@ -914,49 +931,10 @@ Proof.
     exact (proj2 clock_age_law segs cid (mkCfg ms m) (mkCfg ms' m') bs Hid Hr).
 Qed.
 
-(** CONTROL for the age law: a read that leaves CLOCK_MONOTONIC where it
-    was and does not count, recording the same reading with
-    [State.with_clock] rather than [State.with_clock_read]. *)
-Definition ctl_read_uncounted (cid : Z) (m m' : Model) (r : Z) : Prop :=
-  cid = CLOCK_MONOTONIC /\ r = bv_unsigned (m_clock m) /\ m' = with_clock (m_clock m) m.
-
-Lemma ctl_age_law_fails : ~ age_law_of (fun _ _ => False) ctl_read_uncounted.
-Proof.
-  intros [_ H].
-  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 0)
-                  (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0)) 0%Z
-                  (or_introl eq_refl) (conj eq_refl (conj eq_refl eq_refl))).
-  assert (E1 : clock_age (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by reflexivity.
-  assert (E2 : clock_last (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by reflexivity.
-  assert (E3 : clock_age (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0))
-                 CLOCK_MONOTONIC = 0%Z) by reflexivity.
-  assert (E4 : clock_last (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0))
-                 CLOCK_MONOTONIC = 0%Z) by reflexivity.
-  rewrite E1, E2, E3, E4 in Hc.
-  assert (Hf : (0 + 1 <= 0)%Z) by (apply Hc; lia). lia.
-Qed.
-
 Corollary model_spin_law : spin_law_of model_read.
 Proof.
   intros cid m m' r Hid (segs & ms & ms' & bs & Hr & <-).
   exact (clock_spin_law segs cid (mkCfg ms m) (mkCfg ms' m') bs Hid Hr).
-Qed.
-
-(** CONTROL for the spin law: a read at a count of 2^32 that answers the
-    recorded reading again. *)
-Definition ctl_read_stuck (cid : Z) (m m' : Model) (r : Z) : Prop :=
-  cid = CLOCK_MONOTONIC /\ r = bv_unsigned (m_clock m) /\ m' = with_clock_read (m_clock m) m.
-
-Lemma ctl_spin_law_fails : ~ spin_law_of ctl_read_stuck.
-Proof.
-  intros H.
-  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 (2 ^ 32))
-                  (with_clock_read (m_clock (ctl_model 0 (2 ^ 32))) (ctl_model 0 (2 ^ 32))) 0%Z
-                  (or_introl eq_refl) (conj eq_refl (conj eq_refl eq_refl))).
-  assert (E1 : clock_age (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = (2 ^ 32)%Z) by reflexivity.
-  assert (E2 : clock_last (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = 0%Z) by reflexivity.
-  rewrite E1, E2 in Hc. unfold KTIME_MAX in Hc.
-  assert (Hf : (0 < 0)%Z) by (apply Hc; lia). lia.
 Qed.
 
 Corollary model_bound_law : bound_law_of model_step.
@@ -965,48 +943,189 @@ Proof.
   exact (sstep_clock_bound segs (mkCfg ms m) evs (mkCfg ms' m') cid Hs).
 Qed.
 
-(** CONTROL for the bound: a wait of 1 ns whose raise does not stop at
-    [KTIME_MAX]. *)
-Definition ctl_wait_unsaturated (m m' : Model) : Prop :=
-  m' = with_clock (Z_to_bv 64 (bv_unsigned (m_clock m) + 1)) m.
-
-Lemma ctl_bound_law_fails : ~ bound_law_of ctl_wait_unsaturated.
-Proof.
-  intros H.
-  assert (Hc := H (ctl_model KTIME_MAX 0)
-                  (with_clock (Z_to_bv 64 (bv_unsigned (m_clock (ctl_model KTIME_MAX 0)) + 1))
-                     (ctl_model KTIME_MAX 0)) CLOCK_MONOTONIC eq_refl).
-  assert (E1 : clock_last (ctl_model KTIME_MAX 0) CLOCK_MONOTONIC = KTIME_MAX)
-    by (vm_compute; reflexivity).
-  assert (E2 : clock_last (with_clock (Z_to_bv 64 (bv_unsigned (m_clock (ctl_model KTIME_MAX 0)) + 1))
-                             (ctl_model KTIME_MAX 0)) CLOCK_MONOTONIC = (KTIME_MAX + 1)%Z)
-    by (vm_compute; reflexivity).
-  rewrite E1, E2 in Hc.
-  assert (Hf : (KTIME_MAX + 1 <= KTIME_MAX)%Z) by (apply Hc; lia). lia.
-Qed.
-
 Corollary model_reset_law : reset_law_of model_step.
 Proof.
   intros m m' cid (segs & ms & evs & ms' & Hs).
   exact (sstep_clock_age_reset segs (mkCfg ms m) evs (mkCfg ms' m') cid Hs).
 Qed.
 
-(** CONTROL for the reset: a rise of CLOCK_MONOTONIC by 1 ns that keeps
-    its count. *)
-Definition ctl_raise_keeping_count (m : Model) : Model :=
+Lemma gettime_age_law : age_law_of (spec_step clock_gettime_spec) (spec_read clock_gettime_spec).
+Proof.
+  split.
+  - intros m m' cid (clkid & tp & i & eff & evs & Hs).
+    apply check_clock_gettime_complete_ok in Hs.
+    destruct (check_clock_gettime_tf _ _ _ _ _ _ _ Hs) as [Hp _].
+    split; [apply clock_age_nonneg|].
+    exact (proj1 (proj2 (proj2 (time_post_clock _ _ Hp cid)))).
+  - intros cid m m' r Hid (clkid & tp & i & bs & <- & Hs & <-) Hlt Hle.
+    destruct (clock_gettime_count _ _ _ _ _ _ _ Hid Hs eq_refl)
+      as (bs0 & Heff & _ & Hl & Ha & _).
+    injection Heff as Hb. subst bs0.
+    rewrite Ha. rewrite Hl in Hle.
+    destruct (clock_last m (bv_unsigned clkid) <? timespec_ns bs)%Z eqn:E;
+      [apply Z.ltb_lt in E; lia|].
+    destruct (clock_age m (bv_unsigned clkid) <? 2 ^ 32)%Z eqn:E2; [lia|].
+    apply Z.ltb_ge in E2. lia.
+Qed.
+
+Lemma gettime_spin_law : spin_law_of (spec_read clock_gettime_spec).
+Proof.
+  intros cid m m' r Hid (clkid & tp & i & bs & <- & Hs & <-).
+  destruct (clock_gettime_count _ _ _ _ _ _ _ Hid Hs eq_refl)
+    as (bs0 & Heff & _ & _ & _ & Hsp).
+  injection Heff as Hb. subst bs0. exact Hsp.
+Qed.
+
+Lemma wait_bound_law : bound_law_of (wait_step clocks_after_timeout).
+Proof.
+  intros m m' cid (k & ->).
+  exact (proj1 (proj2 (time_post_clock _ _ (proj1 (clocks_after_timeout_kept k m)) cid))).
+Qed.
+
+Lemma wait_reset_law : reset_law_of (wait_step clocks_after_timeout).
+Proof.
+  intros m m' cid (k & ->).
+  exact (proj2 (proj2 (proj2 (time_post_clock _ _ (proj1 (clocks_after_timeout_kept k m)) cid)))).
+Qed.
+
+(** Where the controls are shown false: a model whose three clocks read
+    [t] and whose CLOCK_MONOTONIC count is [a], every other count 0; a
+    call [clock_gettime(CLOCK_MONOTONIC, 4096)] with those 16 bytes
+    writable; and the reading of 0 ns. *)
+Definition ctl_model (t a : Z) : Model :=
+  let m := mkModel [] (mkVmMaps [] [] (Z_to_bv 64 0) (Z_to_bv 64 0) 0) IEof [] None None None in
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-    (mkTimeState (Z_to_bv 64 (bv_unsigned (m_clock m) + 1)) (m_raw m) (m_boot m) (m_real m)
-       (m_clock_age m) (m_raw_age m) (m_boot_age m)).
+    (mkTimeState (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 0)
+       (Z_to_bv 64 a) (Z_to_bv 64 0) (Z_to_bv 64 0)).
 
-Definition ctl_rise_kept (m m' : Model) : Prop := m' = ctl_raise_keeping_count m.
+Definition ctl_input : SyscallInput :=
+  mkInput (Z_to_bv 64 113)
+    [Z_to_bv 64 1; Z_to_bv 64 4096; Z_to_bv 64 0; Z_to_bv 64 0; Z_to_bv 64 0; Z_to_bv 64 0]
+    (fun _ => None)
+    (fun a => if ((4096 <=? bv_unsigned a) && (bv_unsigned a <? 4112))%Z
+              then Some (Z_to_bv 8 0) else None).
 
-Lemma ctl_reset_law_fails : ~ reset_law_of ctl_rise_kept.
+Definition ctl_ts0 : list byte := repeat (Z_to_bv 8 0) 16.
+
+(** CONTROL for the age law: [clock_gettime_spec] with its CLOCK_MONOTONIC
+    reading recorded by [State.with_clock], which does not count it, in
+    place of [State.with_clock_read].  A reading of the recorded 0 ns at a
+    count of 0 leaves the count at 0, where the law asks for 1. *)
+Definition ctl_gettime_uncounted (clkid tp : word) : Sys SyscallEffect :=
+  if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC
+  then monotone_read m_clock m_clock_age with_clock tp
+  else clock_gettime_spec clkid tp.
+
+Lemma ctl_age_law_fails :
+  ~ age_law_of (spec_step ctl_gettime_uncounted) (spec_read ctl_gettime_uncounted).
+Proof.
+  intros [_ H].
+  assert (Hs : ctl_gettime_uncounted (Z_to_bv 64 1) (Z_to_bv 64 4096) ctl_input (ctl_model 0 0)
+                 (Ok (mkEffect (Z_to_bv 64 0) [(Z_to_bv 64 4096, ctl_ts0)] [])
+                     (with_clock (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 0)) [])).
+  { apply (check_monotone_read_sound_ok m_clock m_clock_age with_clock).
+    vm_compute. reflexivity. }
+  assert (Hrd : spec_read ctl_gettime_uncounted CLOCK_MONOTONIC (ctl_model 0 0)
+                  (with_clock (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 0))
+                  (timespec_ns ctl_ts0)).
+  { exists (Z_to_bv 64 1), (Z_to_bv 64 4096), ctl_input, ctl_ts0.
+    split; [reflexivity|]. split; [exact Hs | reflexivity]. }
+  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 0)
+                  (with_clock (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 0))
+                  (timespec_ns ctl_ts0) (or_introl eq_refl) Hrd).
+  assert (E1 : clock_age (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by (vm_compute; reflexivity).
+  assert (E2 : clock_last (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by (vm_compute; reflexivity).
+  assert (E3 : clock_age (with_clock (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 0))
+                 CLOCK_MONOTONIC = 0%Z) by (vm_compute; reflexivity).
+  assert (E4 : clock_last (with_clock (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 0))
+                 CLOCK_MONOTONIC = 0%Z) by (vm_compute; reflexivity).
+  rewrite E1, E2, E3, E4 in Hc.
+  assert (Hf : (0 + 1 <= 0)%Z) by (apply Hc; lia). lia.
+Qed.
+
+(** CONTROL for the spin law: [clock_gettime_spec] whose CLOCK_MONOTONIC
+    gate reads a count of 0 whatever the model holds, so it never asks
+    for a rise; the save still counts.  At a count of 2^32 it admits the
+    recorded 0 ns again. *)
+Definition ctl_gettime_ignores_count (clkid tp : word) : Sys SyscallEffect :=
+  if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC
+  then monotone_read m_clock (fun _ => Z_to_bv 64 0) with_clock_read tp
+  else clock_gettime_spec clkid tp.
+
+Lemma ctl_spin_law_fails : ~ spin_law_of (spec_read ctl_gettime_ignores_count).
+Proof.
+  intros H.
+  assert (Hs : ctl_gettime_ignores_count (Z_to_bv 64 1) (Z_to_bv 64 4096) ctl_input
+                 (ctl_model 0 (2 ^ 32))
+                 (Ok (mkEffect (Z_to_bv 64 0) [(Z_to_bv 64 4096, ctl_ts0)] [])
+                     (with_clock_read (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 (2 ^ 32)))
+                     [])).
+  { apply (check_monotone_read_sound_ok m_clock (fun _ => Z_to_bv 64 0) with_clock_read).
+    vm_compute. reflexivity. }
+  assert (Hrd : spec_read ctl_gettime_ignores_count CLOCK_MONOTONIC (ctl_model 0 (2 ^ 32))
+                  (with_clock_read (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 (2 ^ 32)))
+                  (timespec_ns ctl_ts0)).
+  { exists (Z_to_bv 64 1), (Z_to_bv 64 4096), ctl_input, ctl_ts0.
+    split; [reflexivity|]. split; [exact Hs | reflexivity]. }
+  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 (2 ^ 32))
+                  (with_clock_read (Z_to_bv 64 (timespec_ns ctl_ts0)) (ctl_model 0 (2 ^ 32)))
+                  (timespec_ns ctl_ts0) (or_introl eq_refl) Hrd).
+  assert (E1 : clock_age (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = (2 ^ 32)%Z)
+    by (vm_compute; reflexivity).
+  assert (E2 : clock_last (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = 0%Z)
+    by (vm_compute; reflexivity).
+  assert (E3 : timespec_ns ctl_ts0 = 0%Z) by (vm_compute; reflexivity).
+  rewrite E1, E2, E3 in Hc. unfold KTIME_MAX in Hc.
+  assert (Hf : (0 < 0)%Z) by (apply Hc; lia). lia.
+Qed.
+
+(** CONTROL for the bound: [clocks_after_timeout] whose wait does not
+    stop at [KTIME_MAX] ([Kernel.Time.Hrtimer.wait_clock] without its
+    [Z.min]).  A wait of 1 ns from [KTIME_MAX] carries the clock past it. *)
+Definition ctl_wait_clock_unsaturated (prev : word) (k : Z) : word :=
+  Z_to_bv 64 (Z.max (bv_unsigned prev) (bv_unsigned prev + k)).
+
+Definition ctl_clocks_after_unsaturated_timeout (k : Z) (m : Model) : Model :=
+  with_boot (ctl_wait_clock_unsaturated (m_boot m) k)
+    (with_raw (ctl_wait_clock_unsaturated (m_raw m) (k / 2))
+       (with_clock (ctl_wait_clock_unsaturated (m_clock m) k) m)).
+
+Lemma ctl_bound_law_fails : ~ bound_law_of (wait_step ctl_clocks_after_unsaturated_timeout).
+Proof.
+  intros H.
+  assert (Hc := H (ctl_model KTIME_MAX 0)
+                  (ctl_clocks_after_unsaturated_timeout 1 (ctl_model KTIME_MAX 0)) CLOCK_MONOTONIC
+                  (ex_intro _ 1%Z eq_refl)).
+  assert (E1 : clock_last (ctl_model KTIME_MAX 0) CLOCK_MONOTONIC = KTIME_MAX)
+    by (vm_compute; reflexivity).
+  assert (E2 : clock_last (ctl_clocks_after_unsaturated_timeout 1 (ctl_model KTIME_MAX 0))
+                 CLOCK_MONOTONIC = (KTIME_MAX + 1)%Z) by (vm_compute; reflexivity).
+  rewrite E1, E2 in Hc.
+  assert (Hf : (KTIME_MAX + 1 <= KTIME_MAX)%Z) by (apply Hc; lia). lia.
+Qed.
+
+(** CONTROL for the reset: [clocks_after_timeout] whose CLOCK_MONOTONIC
+    setter keeps the count where the clock rises ([State.with_clock]
+    without [State.clock_age_rise]).  A wait of 1 ns from 0 at a count of
+    1 raises the clock and leaves the count at 1. *)
+Definition ctl_with_clock_keeping_count (t : word) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+    (mkTimeState t (m_raw m) (m_boot m) (m_real m) (m_clock_age m) (m_raw_age m)
+       (m_boot_age m)).
+
+Definition ctl_clocks_after_timeout_keeping_count (k : Z) (m : Model) : Model :=
+  with_boot (wait_clock (m_boot m) k)
+    (with_raw (wait_clock (m_raw m) (k / 2))
+       (ctl_with_clock_keeping_count (wait_clock (m_clock m) k) m)).
+
+Lemma ctl_reset_law_fails : ~ reset_law_of (wait_step ctl_clocks_after_timeout_keeping_count).
 Proof.
   intros H.
   assert (Hlt : (clock_last (ctl_model 0 1) CLOCK_MONOTONIC
-                 < clock_last (ctl_raise_keeping_count (ctl_model 0 1)) CLOCK_MONOTONIC)%Z)
-    by (vm_compute; reflexivity).
-  assert (Hc := H (ctl_model 0 1) _ CLOCK_MONOTONIC eq_refl Hlt).
+                 < clock_last (ctl_clocks_after_timeout_keeping_count 1 (ctl_model 0 1))
+                     CLOCK_MONOTONIC)%Z) by (vm_compute; reflexivity).
+  assert (Hc := H (ctl_model 0 1) (ctl_clocks_after_timeout_keeping_count 1 (ctl_model 0 1))
+                  CLOCK_MONOTONIC (ex_intro _ 1%Z eq_refl) Hlt).
   vm_compute in Hc. discriminate Hc.
 Qed.
 

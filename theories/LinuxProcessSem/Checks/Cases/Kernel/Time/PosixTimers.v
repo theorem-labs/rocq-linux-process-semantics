@@ -573,11 +573,11 @@ Proof. check_eq. Qed.
 (* ------------------------------------------------------------------
    The read count and its 2^32 rule
    ([Kernel.Time.PosixTimers.clock_spin_due_b]).  2^32 readings take at
-   least 2^32 instructions, and every monotonic clock source moves in
-   that time, so a reading that leaves the clock where it was is
-   counted, and from 2^32 such readings on the next must advance.  No
-   run can be made to read the clock 2^32 times without it moving, so
-   every case here is model-internal state.
+   least 2^32 instructions, and the model takes it that the clock moves
+   by 1 ns or more in that many, so a reading that leaves the clock where
+   it was is counted, and from 2^32 such readings on the next must
+   advance.  Every case here is model-internal state: no run can be made
+   to read the clock 2^32 times without it moving.
    ------------------------------------------------------------------ *)
 
 (** The 2^32nd reading that leaves CLOCK_MONOTONIC where it was is

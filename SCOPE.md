@@ -479,12 +479,12 @@ not apply.
   refuses a reading that does not rise above the recorded one, unless
   the recorded reading is `KTIME_MAX`, above which no reading exists
   (`PosixTimers.clock_spin_due_b`). The reason: 2^32 readings take at
-  least 2^32 instructions, which is about 0.4 s or more on any real
-  machine, and every clock source that a monotonic clock reads counts on
-  through that time (on riscv the `time` CSR, which the platform's
-  timebase drives at megahertz rates). A machine whose clock source
-  stops, or a kernel that holds the clock still for that long (the
-  clamp of a counter that seems to run back, in
+  least 2^32 instructions, and the assumption is only that the clock
+  source a monotonic clock reads advances the clock by at least 1 ns
+  within that many instructions (on riscv the source is the `time` CSR,
+  which counts at the device tree's `timebase-frequency`). A machine
+  whose clock source stops, or a kernel that holds the clock still for
+  that long (the clamp of a counter that seems to run back, in
   `timekeeping_cycles_to_ns`), makes this assumption false. The count
   is what lets a proof show that a loop which reads the clock until a
   deadline ends (`Checks.ClockLaws.clock_spin_law`).

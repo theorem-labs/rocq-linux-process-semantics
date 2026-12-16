@@ -4891,8 +4891,8 @@ Record TimeState := mkTimeState {
        it never passes 2^32.  From 2^32 on, a reading must be above
        [timest_clock], unless the clock is at [Uapi.KTIME_MAX]
        ([Kernel.Time.PosixTimers.clock_spin_due_b]): 2^32 readings take
-       at least 2^32 instructions, about 0.4 s or more on any real
-       machine, and every monotonic clock source moves within that time.
+       at least 2^32 instructions, and the model takes it that a
+       monotonic clock source moves the clock by 1 ns or more in that many.
        It counts readings and not instructions, so the instruction step
        leaves the model as it is.  It starts at 0. *);
   timest_raw_age : word

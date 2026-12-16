@@ -103,15 +103,14 @@ Definition timespec_ok_b (bs : list byte) (prev : word) : bool :=
 
     THE ONE PREMISE OF THE READING CONDITION THAT IS NOT A FACT OF THE
     KERNEL'S CODE, and SCOPE.md states it.  2^32 readings take at least
-    2^32 instructions, which is about 0.4 s or more on any real machine,
-    and every clocksource a monotonic clock reads counts on through that
-    time: on riscv the clocksource is the [time] CSR
+    2^32 instructions, and the premise is only that the clocksource a
+    monotonic clock reads advances the clock by at least 1 ns within
+    that many instructions.  On riscv the clocksource is the [time] CSR
     ([riscv_clocksource], drivers/clocksource/timer-riscv.c, Linux
-    v6.18.46), which the platform's timebase drives at megahertz rates.
-    So 2^32 readings that all return one nanosecond are a trace no
-    machine gives, and refusing the next one rejects no run.  A count of
-    readings rather than of instructions keeps the instruction step from
-    touching the model ([State.TimeState.timest_clock_age]). *)
+    v6.18.46), which counts at the rate the device tree's
+    [timebase-frequency] gives.  A count of readings rather than of
+    instructions keeps the instruction step from touching the model
+    ([State.TimeState.timest_clock_age]). *)
 Definition clock_spin_due_b (prev age : word) : bool :=
   (clock_age_cap <=? bv_unsigned age)%Z && (bv_unsigned prev <? KTIME_MAX)%Z.
 
