@@ -69,7 +69,7 @@ Definition dump_of (req : NlReq) (seq : Z) (L : list Iface) : list nlpat :=
 Definition index_lt (a b : Iface) : Prop := (if_index a < if_index b)%Z.
 
 Definition nl_dump_law_of (D : NlReq -> Z -> list Iface -> list nlpat) : Prop :=
-  forall req seq ifs, NoDup (map if_index ifs) ->
+  forall req seq ifs, List.NoDup (map if_index ifs) ->
     exists L, Permutation ifs L /\ Sorted index_lt L /\ D req seq ifs = dump_of req seq L.
 
 Lemma iface_insert_perm : forall i l, Permutation (iface_insert i l) (i :: l).
@@ -114,11 +114,11 @@ Proof.
 Qed.
 
 Lemma ifaces_by_index_sorted : forall ifs,
-  NoDup (map if_index ifs) -> Sorted index_lt (ifaces_by_index ifs).
+  List.NoDup (map if_index ifs) -> Sorted index_lt (ifaces_by_index ifs).
 Proof.
   induction ifs as [|i r IH]; intros Hnd; cbn [ifaces_by_index fold_right].
   - constructor.
-  - fold (ifaces_by_index r). cbn [map] in Hnd. apply NoDup_cons_iff in Hnd as [Hn Hnd].
+  - fold (ifaces_by_index r). cbn [map] in Hnd. apply List.NoDup_cons_iff in Hnd as [Hn Hnd].
     apply iface_insert_sorted; [exact (IH Hnd)|].
     intro Hin. apply Hn.
     eapply Permutation_in; [|exact Hin].
@@ -145,9 +145,9 @@ Lemma ctl_dump_law_fails : ~ nl_dump_law_of nl_dump_unsorted.
 Proof.
   intros H.
   destruct (H NrLink 0%Z [ctl_if2; lo_iface]) as (L & Hp & Hs & He).
-  { cbn [map]. apply NoDup_cons.
+  { cbn [map]. apply List.NoDup_cons.
     - cbn. intros [Hc|[]]. discriminate Hc.
-    - apply NoDup_cons; [intros []|constructor]. }
+    - apply List.NoDup_cons; [intros []|constructor]. }
   apply Permutation_length_2_inv in Hp as [-> | ->].
   - apply Sorted_inv in Hs as [_ Hh]. apply HdRel_inv in Hh.
     unfold index_lt in Hh. cbn in Hh. lia.
@@ -172,7 +172,7 @@ Proof.
   destruct (negb (nl_idle_b st)); [discriminate|].
   destruct (w_is0 count) eqn:Hz.
   { apply check_ret_only_ok_iff in Hs as (-> & _ & _).
-    cbn in Hret. subst count. vm_compute in Hz. discriminate Hz. }
+    cbn [eff_ret] in Hret. subst count. vm_compute in Hz. discriminate Hz. }
   destruct (NL_SEND_MAX <? bv_unsigned count)%Z eqn:Hmax; [discriminate|].
   apply Z.ltb_ge in Hmax. unfold NL_SEND_MAX in Hmax.
   rewrite Hc, Hr in Hs.
@@ -181,7 +181,7 @@ Proof.
     apply (check_nl_early_ok_iff fd st eff m m1 evs1 i) in He.
     apply nl_send_early_ok_iff in He.
     destruct He as [(-> & _ & _) | (_ & (e & Hin & ->) & _ & _)];
-      cbn in Hret; subst count.
+      cbn [eff_ret] in Hret; subst count.
     + rewrite errno_ret_unsigned in Hmax by (unfold ENOBUFS; lia).
       unfold two_pow_64, ENOBUFS in Hmax. lia.
     + cbn in Hin. unfold ENOMEM, EOVERFLOW, E2BIG in Hin.
@@ -337,7 +337,7 @@ Proof.
   rewrite (ifreq_name_of_lo ifr Hn), Hn. cbn [negb].
   unfold lo_index_1_b in Hlo.
   destruct (ifaces_find_name ifs [Z_to_bv 8 108; Z_to_bv 8 111]) as [dev|];
-    [|discriminate Hlo].
+    cbv beta iota in Hlo; [|discriminate Hlo].
   apply Z.eqb_eq in Hlo. cbv beta iota. rewrite Hlo. reflexivity.
 Qed.
 

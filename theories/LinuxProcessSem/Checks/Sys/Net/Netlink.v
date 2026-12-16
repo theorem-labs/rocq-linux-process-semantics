@@ -464,3 +464,75 @@ Proof.
     unfold nl_set in H. sys_unfold. inv_ok.
   - eapply nl_take_no_unmodeled; exact H.
 Qed.
+
+(* ------------------------------------------------------------- frames *)
+
+(** What the two acceptors may leave: the model as it was, or the model
+    with one netlink socket's state rewritten; never an event.  The frame
+    proofs over every dispatcher arm ([Checks.VmMapsDisjoint],
+    [Checks.KillFree], [Checks.ClockFrame]) take these instead of opening
+    the acceptors. *)
+Lemma check_nl_early_model : forall fd st eff m m' evs,
+  check_nl_early fd st eff m = CheckOk m' evs ->
+  evs = [] /\ (m' = m \/ exists st', m' = nl_model fd st' m).
+Proof.
+  intros fd st [ret ws zs us cs cis] m m' evs H. unfold check_nl_early in H.
+  destruct ws; [|discriminate]; destruct zs; [|discriminate];
+    destruct us; [|discriminate]; destruct cs; [|discriminate];
+    destruct cis; [|discriminate].
+  destruct (bv_eqb ret (errno_ret ENOBUFS)).
+  { injection H as <- <-. split; [reflexivity|]. right. eauto. }
+  destruct ((negb (nl_bound st) && errno_ret_in nl_autobind_errnos ret)%bool);
+    [|discriminate].
+  injection H as <- <-. split; [reflexivity|]. left. reflexivity.
+Qed.
+
+Lemma check_nl_send_model : forall fd st buf count i eff m m' evs,
+  check_nl_send fd st buf count i eff m = CheckOk m' evs ->
+  evs = [] /\ (m' = m \/ exists st', m' = nl_model fd st' m).
+Proof.
+  intros fd st buf count i eff m m' evs H. unfold check_nl_send in H.
+  destruct (negb (nl_idle_b st)); [discriminate|].
+  destruct (w_is0 count).
+  { apply check_ret_only_ok_iff in H as (_ & -> & ->). split; [reflexivity|].
+    left. reflexivity. }
+  destruct (NL_SEND_MAX <? bv_unsigned count)%Z; [discriminate|].
+  destruct (copy_bytes_map (in_mem i) buf (bv_unsigned count)) as [bs|].
+  - destruct (nl_request bs) as [[req seq]|]; [|discriminate].
+    destruct (check_nl_early fd st eff m) as [m1 evs1| |] eqn:He.
+    + injection H as <- <-. exact (check_nl_early_model _ _ _ _ _ _ He).
+    + apply check_ret_only_copyins_ok_iff in H as (_ & -> & ->).
+      split; [reflexivity|]. right. eauto.
+    + apply check_ret_only_copyins_ok_iff in H as (_ & -> & ->).
+      split; [reflexivity|]. right. eauto.
+  - destruct (check_nl_early fd st eff m) as [m1 evs1| |] eqn:He.
+    + injection H as <- <-. exact (check_nl_early_model _ _ _ _ _ _ He).
+    + apply check_ret_only_ok_iff in H as (_ & -> & ->).
+      split; [reflexivity|]. right. eauto.
+    + apply check_ret_only_ok_iff in H as (_ & -> & ->).
+      split; [reflexivity|]. right. eauto.
+Qed.
+
+Lemma check_nl_recv_model : forall fd st nonblock buf size i eff m m' evs,
+  check_nl_recv fd st nonblock buf size i eff m = CheckOk m' evs ->
+  evs = [] /\ (m' = m \/ exists st', m' = nl_model fd st' m).
+Proof.
+  intros fd st nonblock buf size i eff m m' evs H. unfold check_nl_recv in H.
+  destruct (nl_queue st) as [|q0 q].
+  { destruct (nonblock && nl_live st); [|discriminate].
+    apply check_ret_only_ok_iff in H as (_ & -> & ->). split; [reflexivity|].
+    left. reflexivity. }
+  destruct (negb (nl_recv_room_b st (bv_unsigned size))); [discriminate|].
+  destruct (read_bytes_map (in_wmem i) buf size) as [w|]; [|discriminate].
+  destruct (nl_recv_cands st (bv_unsigned size)) as [|c cs]; [discriminate|].
+  destruct eff as [ret ws zs us cps cis].
+  destruct ws as [|[dst bs] [|w2 ws]];
+    destruct zs; try discriminate; destruct us; try discriminate;
+    destruct cps; try discriminate; destruct cis; try discriminate.
+  - destruct ((nl_live st && bv_eqb ret (errno_ret ENOBUFS))%bool); [|discriminate].
+    injection H as <- <-. split; [reflexivity|]. right. eauto.
+  - destruct ((bv_eqb dst buf && bv_eqb ret (Z_to_bv 64 (Z.of_nat (length bs))))%bool);
+      [|discriminate].
+    destruct (nl_first_match (c :: cs) bs); [|discriminate].
+    injection H as <- <-. split; [reflexivity|]. right. eauto.
+Qed.

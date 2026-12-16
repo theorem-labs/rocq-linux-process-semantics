@@ -465,6 +465,8 @@ Ltac kf_done H Hoff Hk :=
   | exact (check_sigpipe_write_kf _ _ _ _ H Hoff Hk)
   | exact (check_sigpipe_writev_kf _ _ _ _ _ H Hoff Hk)
   | elim (check_readv_gap_frame _ _ H)
+  | (apply check_nl_send_model in H; destruct H as (-> & [-> | (? & ->)]))
+  | (apply check_nl_recv_model in H; destruct H as (-> & [-> | (? & ->)]))
   | kf_stream H Hoff Hk
   | exact (check_readv_imported_kf _ _ _ _ _ _ _ _ H Hoff Hk)
   | (match type of Hoff with
@@ -1124,8 +1126,7 @@ Lemma check_sendto_kf : forall i fd buf count flags addrp eff m m' evs,
   check_sendto i fd buf count flags addrp eff m = CheckOk m' evs -> kill_post m m' evs.
 Proof.
   intros i fd buf count flags addrp eff m m' evs H Hoff Hk.
-  unfold check_sendto, check_access_ok_zero, check_send_on_socket,
-    check_nl_send, check_nl_early, nl_model in H.
+  unfold check_sendto, check_access_ok_zero, check_send_on_socket in H.
   kf_frame H m Hoff Hk.
 Qed.
 
@@ -1151,8 +1152,7 @@ Lemma check_recvfrom_kf : forall i fd buf size eff m m' evs,
   check_recvfrom i fd buf size eff m = CheckOk m' evs -> kill_post m m' evs.
 Proof.
   intros i fd buf size eff m m' evs H Hoff Hk.
-  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer,
-    check_nl_recv, nl_model in H.
+  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer in H.
   kf_frame H m Hoff Hk.
 Qed.
 

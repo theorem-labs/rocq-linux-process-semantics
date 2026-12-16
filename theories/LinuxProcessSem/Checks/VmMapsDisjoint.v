@@ -1792,6 +1792,8 @@ Ltac vm_done H :=
   | apply check_sigpipe_write_frame in H; exact H
   | apply check_sigpipe_writev_frame in H; exact H
   | elim (check_readv_gap_frame _ _ H)
+  | (apply check_nl_send_model in H; destruct H as (_ & [-> | (? & ->)]))
+  | (apply check_nl_recv_model in H; destruct H as (_ & [-> | (? & ->)]))
   | (eapply check_open_result_frame in H;
      [exact H | intros; reflexivity]) ].
 
@@ -2698,8 +2700,7 @@ Lemma check_recvfrom_frame : forall i fd buf size eff m m' evs,
   m_vmmaps m' = m_vmmaps m.
 Proof.
   intros i fd buf size eff m m' evs H.
-  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer,
-    check_nl_recv, nl_model in H.
+  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer in H.
   vm_frame3 H.
 Qed.
 
@@ -2717,8 +2718,7 @@ Lemma check_sendto_frame : forall i fd buf count flags addrp eff m m' evs,
   m_vmmaps m' = m_vmmaps m.
 Proof.
   intros i fd buf count flags addrp eff m m' evs H.
-  unfold check_sendto, check_access_ok_zero, check_send_on_socket,
-    check_nl_send, check_nl_early, nl_model in H.
+  unfold check_sendto, check_access_ok_zero, check_send_on_socket in H.
   vm_frame3 H.
 Qed.
 
