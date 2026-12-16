@@ -1475,8 +1475,12 @@ Qed.
       is one Linux never reaches.
     - OTHERWISE, A CALL THAT MAY NOT WAIT moves any [k] that
       [State.stream_send_ok] allows, appended to the peer's queue; and
-      when some data is already queued ([State.stream_send_may_refuse])
-      it may instead be -EAGAIN.  An empty queue is never refused.
+      it may instead be -EAGAIN only where [sock_alloc_send_pskb] may
+      refuse the first skb ([State.stream_send_may_refuse]): data is
+      queued, and [State.stream_wmem_bound], the most truesize those
+      bytes can hold, does not lie below the writer's [sk_sndbuf].
+      Where it does, Linux surely admits the first skb, and the send
+      moves bytes.  An empty queue is never refused.
     - A BLOCKING CALL is answered only where it cannot sleep
       ([State.stream_send_fits_one]): it moves all [n] bytes.  Anywhere
       else it might sleep forever, and declines.
@@ -1513,7 +1517,8 @@ Definition stream_send (id : word) (side : bool) (st : StreamEnd)
         record_copyins (ledger (Z.to_nat k)) (ret_only (Z_to_bv 64 k)) in
       if nonblock then
         let moved := (k <- choose (fun k => stream_send_ok q s n k) ;; send k) in
-        if stream_send_may_refuse q then alt (err_ret EAGAIN) moved else moved
+        if stream_send_may_refuse (m_kernel m) q s then alt (err_ret EAGAIN) moved
+        else moved
       else if stream_send_fits_one q s n then send n
       else unmodeled               (* a blocking send that may sleep forever *)
   end.

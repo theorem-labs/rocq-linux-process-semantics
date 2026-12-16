@@ -358,6 +358,8 @@ Definition set_killed (sig : word) : Sys unit := modify (with_killed sig).
 
 
 Definition set_clock (t : word) : Sys unit := modify (with_clock t).
+Definition set_raw (t : word) : Sys unit := modify (with_raw t).
+Definition set_boot (t : word) : Sys unit := modify (with_boot t).
 
 (* =========================================================================
    Introduction lemmas — building admissible outcomes compositionally.

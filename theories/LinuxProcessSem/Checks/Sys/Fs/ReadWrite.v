@@ -830,7 +830,8 @@ Definition check_stream_send (id : word) (side : bool) (st : StreamEnd)
         let k := bv_unsigned (eff_ret eff) in
         if ((1 <=? k) && (k <=? n) && (Z.min n (Z.min (s / 2 - 64) 32768) <=? k)
             && (q + k <=? s + s / 2))%Z then sent k
-        else if stream_send_may_refuse q then check_ret_only eff (errno_ret EAGAIN) m []
+        else if stream_send_may_refuse (m_kernel m) q s
+        then check_ret_only eff (errno_ret EAGAIN) m []
         else CheckReject
       else if stream_send_fits_one q s n then sent n
       else CheckUnmodeled
@@ -878,11 +879,11 @@ Proof.
       apply Z.leb_le in H1. apply Z.leb_le in H2. apply Z.leb_le in H3.
       apply Z.leb_le in H4.
       assert (Hok : stream_send_ok q s n k) by (unfold stream_send_ok; lia).
-      destruct (stream_send_may_refuse q); cbv beta iota; [apply alt_r|];
+      destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota; [apply alt_r|];
         (eapply bind_ok0; [apply (choose_ok _ k); exact Hok|]); cbv beta;
         (eapply bind_ok0; [apply modify_ok|]);
         (apply record_copyins_ok_empty; [reflexivity|apply pure_ok]).
-    + destruct (stream_send_may_refuse q); cbv beta iota in H |- *; [|discriminate].
+    + destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota in H |- *; [|discriminate].
       apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
       apply alt_l. apply pure_ok.
   - (* a blocking call: only the send that cannot sleep *)
@@ -924,7 +925,7 @@ Proof.
               && (q + bv_unsigned (eff_ret eff) <=? s + s / 2))%Z;
       cbv beta iota in H.
     + now apply check_ret_only_copyins_no_unmodeled in H.
-    + destruct (stream_send_may_refuse q); cbv beta iota in H;
+    + destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota in H;
         [now apply check_ret_only_no_unmodeled in H|discriminate].
   - destruct (stream_send_fits_one q s n); cbv beta iota in H |- *;
       [now apply check_ret_only_copyins_no_unmodeled in H|apply unmodeled_intro].
@@ -968,7 +969,7 @@ Proof.
   destruct (negb (Z.eqb (Z.of_nat (length bs)) c)); cbv beta iota in H |- *;
     [exfalso; exact (unmodeled_no_ok _ _ _ _ _ H)|].
   destruct nonblock; cbv beta iota in H |- *.
-  - destruct (stream_send_may_refuse q); cbv beta iota in H |- *.
+  - destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota in H |- *.
     1: destruct H as [H|H].
     1: { (* the refusal: an errno is never a count, so only the second
           test can accept it *)
@@ -1023,7 +1024,7 @@ Proof.
     [reflexivity|].
   destruct nonblock; cbv beta iota in H |- *.
   - exfalso.
-    destruct (stream_send_may_refuse q); cbv beta iota in H.
+    destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota in H.
     + destruct H as [H|H].
       * unfold err_ret in H. exact (ret_only_no_unmodeled _ _ _ H).
       * apply bind_choose_unmodeled_inv in H. destruct H as (k & _ & H).

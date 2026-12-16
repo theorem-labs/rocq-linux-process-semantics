@@ -633,3 +633,58 @@ Example a6_bind_af_inet_on_a_pair_end_is_einval :
   | None => False
   end.
 Proof. vm_compute. split; [|split]; reflexivity. Qed.
+
+(* =========================================================================
+   PART 4 — the room a send may take, counted in true size
+
+   [State.stream_send_may_refuse] lets a send that may not wait answer
+   -EAGAIN only where [sock_alloc_send_pskb] (net/core/sock.c, Linux
+   v6.18.46) may refuse its first skb, which it does once the writer's
+   [sk_wmem_alloc], the TRUESIZE of the skbs still queued on the peer,
+   reaches [sk_sndbuf].  The payload bytes are a lower bound on that
+   truesize and [State.stream_wmem_bound] an upper bound; the model
+   refuses no send whose upper bound lies below [sk_sndbuf].
+   ========================================================================= *)
+
+(** One byte queued on the peer under the default [sk_sndbuf] of 212992:
+    the bound is [1 + 2 * 4096 + 256 + 4096 + 32768 = 45313], below it, so
+    the first skb of the next send is surely admitted.  A non-blocking
+    one-byte write then moves its byte, and -EAGAIN is REFUSED: the model
+    before this change admitted it on any nonempty queue. *)
+Definition one_queued : list (SyscallInput * SyscallEffect) :=
+  pair_nb ++ [(write_in 3 1, write_ok 1)].
+
+Example room_surely_left_send_is_not_refused :
+  is_ok (after one_queued (write_in 3 1) (write_ok 1)) = true
+  /\ after one_queued (write_in 3 1) (errno_eff EAGAIN) = Some CheckReject.
+Proof. split; check_eq. Qed.
+
+(** The boundary of the bound under the default [sk_sndbuf]: 20 queued
+    bytes bound the truesize at [20 * 8449 + 36864 = 205844 < 212992], so
+    -EAGAIN is still refused; 21 bound it at [214293], so it is admitted.
+    The model does not carry where the skbs begin, and 21 one-byte sends
+    are 21 skbs. *)
+Example room_bound_boundary :
+  after (pair_nb ++ [(write_in 3 20, write_ok 20)]) (write_in 3 1) (errno_eff EAGAIN)
+    = Some CheckReject
+  /\ is_ok (after (pair_nb ++ [(write_in 3 21, write_ok 21)]) (write_in 3 1)
+                  (errno_eff EAGAIN)) = true.
+Proof. split; check_eq. Qed.
+
+(** A SEND WHOSE PAYLOAD FITS BUT WHOSE TRUE SIZE DOES NOT IS NOT SURELY
+    ACCEPTED.  With SO_SNDBUF at its floor (4608), eight one-byte writes
+    queue 8 bytes, far below 4608, but eight skbs: each has a truesize of
+    at least [SKB_TRUESIZE(SKB_DATA_ALIGN(1))] = 64 + 256 + 320 = 640
+    (include/linux/skbuff.h, with the riscv64 defconfig's measured
+    [struct sk_buff] and [struct skb_shared_info] sizes, see
+    [State.default_kernel]), 5120 in all, so Linux refuses the ninth
+    write's skb.  The model admits that -EAGAIN; it admits the move too,
+    since it does not carry truesize. *)
+Definition eight_tiny_queued : list (SyscallInput * SyscallEffect) :=
+  pair_nb ++ [(setsockopt_in 3 1 7 100, setsockopt_ok)]
+  ++ repeat (write_in 3 1, write_ok 1) 8.
+
+Example payload_fits_true_size_does_not :
+  is_ok (after eight_tiny_queued (write_in 3 1) (errno_eff EAGAIN)) = true
+  /\ is_ok (after eight_tiny_queued (write_in 3 1) (write_ok 1)) = true.
+Proof. split; check_eq. Qed.

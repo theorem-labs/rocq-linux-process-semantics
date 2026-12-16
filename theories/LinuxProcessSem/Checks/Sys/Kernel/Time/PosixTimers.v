@@ -37,7 +37,122 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
     [CheckOk (with_clock ...) ...] rather than [CheckOk m] — an
     accepted per-call or [CLOCK_PROCESS_CPUTIME_ID] call leaves
     the model where it was.  Those two are then separated by the
-    predicate alone. *)
+    predicate alone.  [CLOCK_MONOTONIC_RAW] and [CLOCK_BOOTTIME] take the
+    monotonic arm's shape against their own fields, through
+    [check_monotone_read]. *)
+
+(** [Kernel.Time.PosixTimers.monotone_read] as an acceptor: the
+    monotonic arm of [check_clock_gettime] below, read against [last] and
+    recorded by [save]. *)
+Definition check_monotone_read (last : Model -> word)
+    (save : word -> Model -> Model) (i : SyscallInput) (tp : word)
+    (eff : SyscallEffect) (m : Model) : check_result :=
+  if negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)
+  then CheckUnmodeled
+  else
+  match copy_bytes_map (in_wmem i) tp 16 with
+  | None =>
+      if negb (access_okb tp 16)
+      then check_ret_only eff (errno_ret EFAULT) m []
+      else CheckUnmodeled
+  | Some _ =>
+      match eff with
+      | mkEffectU r [(a, bs)] [] [] [] [] =>
+          if bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp
+             && timespec_ok_b bs (last m)
+          then CheckOk (save (Z_to_bv 64 (timespec_ns bs)) m) []
+          else CheckReject
+      | _ => CheckReject
+      end
+  end.
+
+Lemma check_monotone_read_sound_ok : forall last save i tp eff m m' evs,
+  check_monotone_read last save i tp eff m = CheckOk m' evs ->
+  monotone_read last save tp i m (Ok eff m' evs).
+Proof.
+  intros last save i tp [ret ws zs us cs copyins] m m' evs H.
+  unfold check_monotone_read in H. unfold monotone_read.
+  eapply bind_ok0; [apply get_model_ok|]. cbv beta.
+  destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
+    [discriminate|]. cbv iota.
+  eapply bind_ok0; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst; cbv iota.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in H |- *;
+        [|discriminate].
+      apply check_ret_only_ok_iff in H as (Heq & -> & ->).
+      inversion Heq; subst. apply pure_ok. }
+  destruct ws as [|[a bs] ws']; [discriminate|].
+  destruct ws' as [|? ?]; [|discriminate].
+  destruct zs as [|? ?]; [|discriminate].
+  destruct us as [|? ?]; [|discriminate].
+  destruct cs as [|? ?]; [|discriminate].
+  destruct copyins as [|? ?]; [|discriminate].
+  destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
+            && timespec_ok_b bs (last m)) eqn:Hok; [|discriminate].
+  inversion H; clear H; subst.
+  apply andb_true_iff in Hok as [Hok1 Hts].
+  apply andb_true_iff in Hok1 as [Hr Ha].
+  apply bv_eqb_eq in Hr. apply bv_eqb_eq in Ha. subst.
+  eapply bind_ok0; [apply (choose_ok _ bs); exact Hts|].
+  eapply bind_ok0; [apply modify_ok|].
+  apply pure_ok.
+Qed.
+
+Lemma check_monotone_read_sound_unmodeled : forall last save i tp eff m,
+  check_monotone_read last save i tp eff m = CheckUnmodeled ->
+  monotone_read last save tp i m Unmodeled.
+Proof.
+  intros last save i tp [ret ws zs us cs copyins] m H.
+  unfold check_monotone_read in H. unfold monotone_read.
+  eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta.
+  destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
+    cbv iota; [apply unmodeled_intro|].
+  eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst; cbv iota.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in H |- *;
+        [now apply check_ret_only_no_unmodeled in H|apply unmodeled_intro]. }
+  exfalso. cbv iota in H.
+  destruct ws as [|[a bs] ws']; [discriminate|].
+  destruct ws' as [|? ?]; [|discriminate].
+  destruct zs as [|? ?]; [|discriminate].
+  destruct us as [|? ?]; [|discriminate].
+  destruct cs as [|? ?]; [|discriminate].
+  destruct copyins as [|? ?]; [|discriminate].
+  destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
+            && timespec_ok_b bs (last m)); discriminate.
+Qed.
+
+Lemma check_monotone_read_complete_ok : forall last save i tp eff m m' evs,
+  monotone_read last save tp i m (Ok eff m' evs) ->
+  check_monotone_read last save i tp eff m = CheckOk m' evs.
+Proof.
+  intros last save i tp eff m m' evs H.
+  unfold monotone_read in H. unfold check_monotone_read.
+  sys_unfold; inv_ok.
+  destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
+    cbv iota in *; inv_ok.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst;
+    cbv iota in *; inv_ok.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *; inv_ok.
+      now apply check_ret_only_ok_iff. }
+  cbv iota. bool_true. reflexivity.
+Qed.
+
+Lemma check_monotone_read_complete_unmodeled : forall last save i tp m eff,
+  monotone_read last save tp i m Unmodeled ->
+  check_monotone_read last save i tp eff m = CheckUnmodeled.
+Proof.
+  intros last save i tp m eff H.
+  unfold monotone_read in H. unfold check_monotone_read.
+  sys_unfold; inv_ok.
+  destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
+    cbv iota in *; [reflexivity|]. inv_ok.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst;
+    cbv iota in *.
+  - inv_ok.
+  - destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *;
+      [inv_ok|reflexivity].
+Qed.
 Definition check_clock_gettime (i : SyscallInput) (clkid tp : word)
     (eff : SyscallEffect) (m : Model) : check_result :=
   if clockid_percall_b clkid then
@@ -70,6 +185,10 @@ Definition check_clock_gettime (i : SyscallInput) (clkid tp : word)
         | _ => CheckReject
         end
     end
+  else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW
+  then check_monotone_read m_raw with_raw i tp eff m
+  else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME
+  then check_monotone_read m_boot with_boot i tp eff m
   else if negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC) then CheckUnmodeled
   else if negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)
   then CheckUnmodeled
@@ -145,6 +264,12 @@ Proof.
     rewrite Hdst1. cbv iota.
     eapply bind_ok0; [apply (choose_ok _ bs); exact Hts|].
     apply pure_ok. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW) eqn:Hraw;
+    cbv iota in H |- *.
+  { exact (check_monotone_read_sound_ok _ _ _ _ _ _ _ _ H). }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME) eqn:Hboot;
+    cbv iota in H |- *.
+  { exact (check_monotone_read_sound_ok _ _ _ _ _ _ _ _ H). }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     [discriminate|]. cbv iota.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta.
@@ -208,6 +333,12 @@ Proof.
     destruct copyins as [|? ?]; [|discriminate].
     destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
               && cputime_ok_b bs); discriminate. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW) eqn:Hraw;
+    cbv iota in H |- *.
+  { exact (check_monotone_read_sound_unmodeled _ _ _ _ _ _ H). }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME) eqn:Hboot;
+    cbv iota in H |- *.
+  { exact (check_monotone_read_sound_unmodeled _ _ _ _ _ _ H). }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     cbv iota; [apply unmodeled_intro|].
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta.
@@ -248,6 +379,12 @@ Proof.
     2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *; inv_ok.
         now apply check_ret_only_ok_iff. }
     cbv iota. bool_true. reflexivity. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW) eqn:Hraw;
+    cbv iota in *.
+  { exact (check_monotone_read_complete_ok _ _ _ _ _ _ _ _ H). }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME) eqn:Hboot;
+    cbv iota in *.
+  { exact (check_monotone_read_complete_ok _ _ _ _ _ _ _ _ H). }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     cbv iota in *; inv_ok.
   destruct (negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
@@ -279,6 +416,12 @@ Proof.
     - inv_ok.
     - destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *;
         [inv_ok|reflexivity]. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW) eqn:Hraw;
+    cbv iota in *.
+  { exact (check_monotone_read_complete_unmodeled _ _ _ _ _ _ H). }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME) eqn:Hboot;
+    cbv iota in *.
+  { exact (check_monotone_read_complete_unmodeled _ _ _ _ _ _ H). }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     cbv iota in *; [reflexivity|]. inv_ok.
   destruct (negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)) eqn:Henv;

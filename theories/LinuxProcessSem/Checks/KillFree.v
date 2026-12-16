@@ -828,7 +828,7 @@ Lemma check_clock_gettime_kf : forall i clkid tp eff m m' evs,
   check_clock_gettime i clkid tp eff m = CheckOk m' evs -> kill_post m m' evs.
 Proof.
   intros i clkid tp eff m m' evs H Hoff Hk.
-  unfold check_clock_gettime in H.
+  unfold check_clock_gettime, check_monotone_read in H.
   kf_frame H m Hoff Hk.
 Qed.
 

@@ -2162,7 +2162,7 @@ Lemma check_clock_gettime_frame : forall i clkid tp eff m m' evs,
   m_vmmaps m' = m_vmmaps m.
 Proof.
   intros i clkid tp eff m m' evs H.
-  unfold check_clock_gettime in H. vm_frame2 H.
+  unfold check_clock_gettime, check_monotone_read in H. vm_frame2 H.
 Qed.
 
 Lemma check_clock_getres_frame : forall i clkid tp eff m m' evs,

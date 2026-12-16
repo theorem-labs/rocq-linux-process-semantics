@@ -28,6 +28,23 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
 Definition clock_gettime_bytes (t : Z) : list byte :=
   Z_to_le_bytes 8 (t / 1000000000) ++ Z_to_le_bytes 8 (t mod 1000000000).
 
+(** [Kernel.Time.PosixTimers.monotone_read]'s witness: the monotonic
+    one below, against [last]. *)
+Definition monotone_read_witness (last : Model -> word)
+    (save : word -> Model -> Model) (tp : word) (i : SyscallInput)
+    (m : Model) : outcome SyscallEffect :=
+  if negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)
+  then Unmodeled
+  else match copy_bytes_map (in_wmem i) tp 16 with
+       | None =>
+           if negb (access_okb tp 16) then ret_outcome (errno_ret EFAULT) m
+           else Unmodeled                         (* unwritable destination *)
+       | Some _ =>
+           let bs := clock_gettime_bytes (bv_unsigned (last m)) in
+           Ok (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
+              (save (Z_to_bv 64 (timespec_ns bs)) m) []
+       end.
+
 Definition clock_gettime_witness (clkid tp : word) (i : SyscallInput)
     (m : Model) : outcome SyscallEffect :=
   if clockid_percall_b clkid then
@@ -55,6 +72,10 @@ Definition clock_gettime_witness (clkid tp : word) (i : SyscallInput)
         Ok (mkEffect (Z_to_bv 64 0) [(tp, clock_gettime_bytes 0)] [])
            m []
     end
+  else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW
+  then monotone_read_witness m_raw with_raw tp i m
+  else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME
+  then monotone_read_witness m_boot with_boot tp i m
   else if negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC) then Unmodeled
   else if negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)
   then Unmodeled
@@ -104,6 +125,34 @@ Proof.
     try (rewrite Z.mul_comm; symmetry; apply Z.div_mod; lia).
 Qed.
 
+Lemma monotone_read_witness_ok : forall last save tp i m,
+  monotone_read last save tp i m (monotone_read_witness last save tp i m).
+Proof.
+  intros. unfold monotone_read, monotone_read_witness.
+  eapply bind_step; [apply get_model_ok|]. cbv beta.
+  destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
+    [apply unmodeled_intro|].
+  eapply bind_step; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hw.
+  2:{ cbv iota. destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota;
+        [|apply unmodeled_intro].
+      unfold err_ret, ret_only, ret_outcome. apply pure_ok. }
+  apply negb_false_iff, Z.ltb_lt in Henv.
+  pose proof (bv_unsigned_in_range 64 (last m)).
+  destruct (clock_gettime_bytes_ns (bv_unsigned (last m)))
+    as [Hns [Hnsec Hlen]]; [lia|].
+  eapply bind_step.
+  { apply (choose_ok _ (clock_gettime_bytes (bv_unsigned (last m)))).
+    unfold timespec_ok_b. rewrite Hlen, Hns, Hnsec. cbn [Nat.eqb].
+    pose proof (Z.mod_pos_bound (bv_unsigned (last m)) 1000000000).
+    rewrite (proj2 (Z.ltb_lt _ 1000000000)) by lia.
+    rewrite (proj2 (Z.leb_le _ _)) by lia.
+    rewrite (proj2 (Z.ltb_lt _ CLOCK_NS_ENVELOPE)) by lia.
+    reflexivity. }
+  eapply bind_step; [apply modify_ok|].
+  apply pure_ok.
+Qed.
+
 Lemma clock_gettime_witness_ok : forall i clkid tp m,
   clock_gettime_spec clkid tp i m (clock_gettime_witness clkid tp i m).
 Proof.
@@ -134,6 +183,10 @@ Proof.
       unfold cputime_ok_b. rewrite Hlen0, Hnsec0. cbn [Nat.eqb].
       reflexivity. }
     apply pure_ok. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW) eqn:Hraw.
+  { apply monotone_read_witness_ok. }
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME) eqn:Hboot.
+  { apply monotone_read_witness_ok. }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     [apply unmodeled_intro|].
   eapply bind_step; [apply get_model_ok|]. cbv beta.

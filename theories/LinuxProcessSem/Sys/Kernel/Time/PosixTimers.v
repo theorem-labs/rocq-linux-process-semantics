@@ -234,7 +234,7 @@ Definition cputime_ok_b (bs : list byte) : bool :=
     model field read, none written, each call's reading independently
     arbitrary.  [CLOCK_REALTIME] is here for [realtime_ok_b]'s reason:
     the kernel guarantees NOTHING across two wall-clock readings, so
-    there is nothing to record.  The other four DO carry cross-call
+    there is nothing to record.  The other two DO carry cross-call
     guarantees in the kernel, and the model deliberately states NONE of
     them — each is a strict over-approximation of exactly the kind the
     CPU-time arm already takes: every reading a kernel can produce is
@@ -244,15 +244,8 @@ Definition cputime_ok_b (bs : list byte) : bool :=
     is deliberately not said, and why saying it against [m_clock] would
     be wrong anyway:
 
-    - [CLOCK_MONOTONIC_RAW] (4): [ktime_get_raw_ts64]
-      (kernel/time/timekeeping.c) — the monotonic clock WITHOUT NTP
-      frequency correction.  Monotone in the kernel, but a DIFFERENT
-      quantity from what [m_clock] records: NTP slews the adjusted clock
-      both faster and slower than the raw one, so no inequality between
-      a raw reading and the recorded [CLOCK_MONOTONIC] reading is a
-      kernel fact in either direction.
-    - [CLOCK_REALTIME_COARSE] (5): [ktime_get_coarse_real_ts64] (same
-      file) — the wall clock as of the last tick.  Everything
+    - [CLOCK_REALTIME_COARSE] (5): [ktime_get_coarse_real_ts64]
+      (kernel/time/timekeeping.c) — the wall clock as of the last tick.  Everything
       [realtime_ok_b] says about the wall clock's absence of guarantees
       applies verbatim, with up to a tick of staleness on top.
     - [CLOCK_MONOTONIC_COARSE] (6): [ktime_get_coarse_ts64] (same file)
@@ -260,40 +253,78 @@ Definition cputime_ok_b (bs : list byte) : bool :=
       kernel, but a coarse reading may PRECEDE a fine-grained reading
       already recorded in [m_clock], so constraining it against that
       field would reject conforming traces.
-    - [CLOCK_BOOTTIME] (7): [ktime_get_boottime_ts64] (same file) — the
-      monotonic clock PLUS time spent suspended.  It never precedes the
-      monotonic clock, but the two are read at different instants and
-      the model has no suspend accounting, so the inequality it does
-      carry relates nothing the model can state.
 
-    Not modeling their cross-call monotonicity is a CHOICE, not an
-    oversight: recording four more clock fields would buy proofs about
-    programs whose behavior depends on values this model already makes
-    unprovable the moment they are consulted, at the cost of four more
-    envelope gates of the kind the monotonic arm needs to stay
-    receptive.  A later change that needs, say, BOOTTIME monotonicity
-    can split its id out of this set the way [CLOCK_MONOTONIC] already
-    is.
+    [CLOCK_MONOTONIC_RAW] (4) and [CLOCK_BOOTTIME] (7) are NOT in this
+    set: each is monotone against its own last reading, through
+    [monotone_read] below, which says why.
 
     The per-reading conditions ARE [realtime_ok_b]'s, and that is a
-    kernel fact five times over: every one of these paths writes a
+    kernel fact three times over: every one of these paths writes a
     16-byte [struct __kernel_timespec], normalizes [tv_nsec] below 10^9
-    ([timespec64_add_ns] on the fine paths; the coarse pair copies a
+    ([timespec64_add_ns] on the fine path; the coarse pair copies a
     timekeeper field that was stored normalized), and reports a
     [ktime_t]-representable non-negative time, so the same three
     conjuncts admit every reading any of them can produce.
 
-    THE SCOPE, as on the CPU-time arm: [CLOCK_BOOTTIME] is answered on
-    both sides of the [CONFIG_POSIX_TIMERS] gate
-    (kernel/time/posix-stubs.c serves REALTIME, MONOTONIC and BOOTTIME);
-    the raw and coarse ids, like [CLOCK_PROCESS_CPUTIME_ID], are
-    answered only with the option on. *)
+    THE SCOPE, as on the CPU-time arm: the coarse ids, like
+    [CLOCK_PROCESS_CPUTIME_ID], are answered only with
+    [CONFIG_POSIX_TIMERS] on (kernel/time/posix-stubs.c serves REALTIME,
+    MONOTONIC and BOOTTIME alone). *)
 Definition clockid_percall_b (clkid : word) : bool :=
   Z.eqb (bv_unsigned clkid) CLOCK_REALTIME
-  || Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW
   || Z.eqb (bv_unsigned clkid) CLOCK_REALTIME_COARSE
-  || Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_COARSE
-  || Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME.
+  || Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_COARSE.
+
+(** A READING OF A MONOTONE CLOCK THAT IS NOT [CLOCK_MONOTONIC]: the
+    monotonic arm of [clock_gettime_spec] below, read against [last] and
+    recorded by [save].  Its two users are:
+
+    - [CLOCK_MONOTONIC_RAW] (4), against [State.m_raw].
+      [posix_get_monotonic_raw] (kernel/time/posix-timers.c, Linux
+      v6.18.46, commit 1f99e9ab748f) calls [ktime_get_raw_ts64]
+      (kernel/time/timekeeping.c), which reads [tk->raw_sec] plus
+      [timekeeping_get_ns(&tk->tkr_raw)].  [tkr_raw.mult] is set only
+      from the clocksource's own [mult] ([tk_setup_internals]), so NTP
+      never slews it, no settimeofday path writes [raw_sec] or
+      [tkr_raw], and the accumulation ([logarithmic_accumulation]) only
+      adds to them: the raw clock never runs back.  clock_gettime(2)
+      names it "Similar to CLOCK_MONOTONIC, but provides access to a raw
+      hardware-based time that is not subject to frequency adjustments".
+      It is a DIFFERENT quantity from [m_clock], so it has its own field.
+    - [CLOCK_BOOTTIME] (7), against [State.m_boot].
+      [posix_get_boottime_timespec] calls [ktime_get_boottime_ts64]
+      (include/linux/timekeeping.h), which is
+      [ktime_get_with_offset(TK_OFFS_BOOT)]: the monotonic clock plus
+      [offs_boot], and only [tk_update_sleep_time] changes [offs_boot],
+      by ADDING the sleep that [__timekeeping_inject_sleeptime] has
+      checked with [timespec64_valid_strict] (kernel/time/timekeeping.c).
+      So it never runs back either.  It also never precedes the
+      monotonic clock, but the two are read at different instants and
+      the model keeps no suspend accounting, so that inequality relates
+      nothing the model can state, and it too has its own field.
+
+    Everything else is the monotonic arm's, for the monotonic arm's
+    reasons, and [timespec_ok_b] is the reading condition: both paths
+    normalize with [timespec64_add_ns] ([ktime_to_timespec64] on the
+    boottime path is [ns_to_timespec64], which normalizes too), and both
+    readings stay inside [CLOCK_NS_ENVELOPE] for the reason the
+    monotonic one does.  The envelope gate on [last] keeps the spec
+    receptive, as on the monotonic arm. *)
+Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
+    (tp : word) : Sys SyscallEffect :=
+  m <- get_model ;;
+  if negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE) then unmodeled
+  else
+  i <- input ;;
+  match copy_bytes_map (in_wmem i) tp 16 with
+  | None =>
+      if negb (access_okb tp 16) then err_ret EFAULT
+      else unmodeled   (* admitted, not fully writable: fail closed *)
+  | Some _ =>
+      bs <- choose (fun bs : list byte => timespec_ok_b bs (last m) = true) ;;
+      modify (save (Z_to_bv 64 (timespec_ns bs))) ;;
+      pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
+  end.
 
 (** [clock_gettime clkid tp]: read a clock into a [struct timespec].
 
@@ -301,16 +332,19 @@ Definition clockid_percall_b (clkid : word) : bool :=
     [CLOCK_MONOTONIC] (1), [CLOCK_REALTIME] (0) and
     [CLOCK_PROCESS_CPUTIME_ID] (2) are different quantities carrying
     different guarantees, and each arm below says only what its own
-    quantity promises; [CLOCK_MONOTONIC_RAW] (4), [CLOCK_REALTIME_COARSE]
-    (5), [CLOCK_MONOTONIC_COARSE] (6) and [CLOCK_BOOTTIME] (7) share the
-    wall-clock arm through [clockid_percall_b], whose header carries the
-    argument that the sharing attaches nothing: that arm states only
-    per-reading facts every one of its five ids satisfies, and no
-    cross-call relation at all.  Each arm changes exactly one thing from
-    the one above it, and every change is a kernel fact:
+    quantity promises; [CLOCK_REALTIME_COARSE] (5) and
+    [CLOCK_MONOTONIC_COARSE] (6) share the wall-clock arm through
+    [clockid_percall_b], whose header carries the argument that the
+    sharing attaches nothing: that arm states only per-reading facts
+    every one of its three ids satisfies, and no cross-call relation at
+    all; and [CLOCK_MONOTONIC_RAW] (4) and [CLOCK_BOOTTIME] (7) take the
+    monotonic arm's shape against fields of their own ([monotone_read]).
+    Each arm changes exactly one thing from the one above it, and every
+    change is a kernel fact:
 
     - a MONOTONIC reading is constrained against the previous one, by
-      [timespec_ok_b], and RECORDED in [m_clock];
+      [timespec_ok_b], and RECORDED in [m_clock] ([m_raw], [m_boot] for
+      the raw and boottime clocks);
     - a WALL-CLOCK reading DROPS the relation to the previous reading
       and is constrained per call, by [realtime_ok_b] alone, leaving
       the model exactly as it found it.  [CLOCK_REALTIME] is settable
@@ -431,8 +465,8 @@ Definition clockid_percall_b (clkid : word) : bool :=
     (kernel/time/posix-stubs.c, byte-identical at v6.10-v6.15) answers
     -EINVAL for every id but REALTIME, MONOTONIC and BOOTTIME.  Those
     three modeled ids are answered on BOTH sides of that gate; this one
-    is not, and neither are the raw and coarse ids on the per-call arm
-    ([clockid_percall_b]'s header restates the split), so which modeled
+    is not, and neither are the raw id and the coarse ids on the per-call
+    arm ([clockid_percall_b]'s header restates the split), so which modeled
     ids answer depends on that kernel config option.
 
     EVERY OTHER ID IS [unmodeled], fail closed.  The [_COARSE] ids in
@@ -567,7 +601,7 @@ Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
        [get_model], no [set_clock] and no relation to any earlier
        reading: [realtime_ok_b] carries the argument that the wall
        clock has nothing to relate to, and [clockid_percall_b] the
-       argument that relating the other four to nothing is a strict
+       argument that relating the other two to nothing is a strict
        over-approximation taken on purpose.  The destination gate and
        the effect shape are the monotonic arm's, for the monotonic
        arm's reasons. *)
@@ -598,6 +632,8 @@ Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
         bs <- choose (fun bs : list byte => cputime_ok_b bs = true) ;;
         pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
     end
+  else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW then monotone_read m_raw with_raw tp
+  else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME then monotone_read m_boot with_boot tp
   else if negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC) then unmodeled
   else
   m <- get_model ;;

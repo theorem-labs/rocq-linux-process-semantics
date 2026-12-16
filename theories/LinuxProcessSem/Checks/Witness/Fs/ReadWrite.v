@@ -225,7 +225,7 @@ Proof.
       apply Z.eqb_neq in Hn0.
       assert (Hs2 : (0 <= s / 2)%Z) by (apply Z.div_pos; lia).
       unfold stream_send_ok, c. lia. }
-    destruct (stream_send_may_refuse q); cbv beta iota; [apply alt_r|];
+    destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota; [apply alt_r|];
       (eapply bind_step; [apply (choose_ok _ c); exact Hok|]); cbv beta;
       (eapply bind_step; [apply modify_ok|]);
       (apply record_copyins_ok_empty; [reflexivity|apply pure_ok]).

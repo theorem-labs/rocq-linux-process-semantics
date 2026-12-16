@@ -860,7 +860,10 @@ serious half.
   `State.stream_send_ok` admits every count from the first skb's size
   to the bound the send buffer allows, and Linux gives only some of
   them; and a send onto a non-empty queue may answer `-EAGAIN` where
-  Linux would admit one more skb. Readiness has the same cause: in the
+  Linux would admit one more skb, though never where
+  `State.stream_wmem_bound`, the most truesize the queued bytes can
+  hold, lies below the sender's `sk_sndbuf`: Linux surely admits the
+  first skb there. Readiness has the same cause: in the
   band where `unix_writable` turns on truesize, `ppoll` and `pselect6`
   admit both answers to a request for POLLOUT, writable and not
   writable, and Linux gives the one that truesize decides. The choice is

@@ -710,6 +710,8 @@ Ltac vdso_step :=
   | |- vdso_commutes set_sigabrt_pending => vdso_setter
   | |- vdso_commutes (set_killed _) => vdso_setter
   | |- vdso_commutes (set_clock _) => vdso_setter
+  | |- vdso_commutes (set_raw _) => vdso_setter
+  | |- vdso_commutes (set_boot _) => vdso_setter
   | |- vdso_commutes (if ?b then _ else _) => destruct b
   | |- vdso_commutes (match ?x with _ => _ end) => destruct x
   | |- vdso_commutes (let _ := ?x in _) => destruct x

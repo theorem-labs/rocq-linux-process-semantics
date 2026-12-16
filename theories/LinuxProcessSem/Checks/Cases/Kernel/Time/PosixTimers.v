@@ -182,7 +182,7 @@ Proof. check_eq. Qed.
     ------------------------------------------------------------------ *)
 
 (** UNIVERSALLY QUANTIFIED, and the load-bearing one: an accepted
-    per-call — CLOCK_REALTIME, raw, coarse or boottime — call leaves
+    per-call — CLOCK_REALTIME or coarse — call leaves
     the model EXACTLY as it found it, for
     every input, destination, effect and starting model.  This is what
     stops a future change quietly giving any of those ids an [m_clock]-
@@ -192,7 +192,7 @@ Proof. check_eq. Qed.
     record: [do_settimeofday64] refuses nothing that sets the clock
     EARLIER, and [adjtimex]'s ADJ_SETOFFSET steps it by a signed value
     straight from userspace.  Neither needs the modeled process to do
-    anything.  For the other four ids
+    anything.  For the other two ids
     [Kernel.Time.PosixTimers.clockid_percall_b] says why the guarantees
     they DO carry are deliberately not stated. *)
 Lemma clock_gettime_percall_leaves_the_model_alone :
@@ -434,36 +434,13 @@ Example cputime_reading_at_envelope_rejected :
 Proof. check_eq. Qed.
 
 (** ---------------------------------------------------------------------
-    The raw, coarse and boottime ids, which share the wall-clock arm.
+    The coarse ids, which share the wall-clock arm.
 
     [Kernel.Time.PosixTimers.clockid_percall_b] carries the argument;
     what the cases below pin is that the sharing is REAL — each id is
     judged exactly as CLOCK_REALTIME is, per call, against
     [realtime_ok_b] alone, and the model is left exactly as found.
-    One case per id, each deciding the conjunct or the absence a real
-    run cannot reach for that id.
     ------------------------------------------------------------------ *)
-
-(** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT, and the counterpart of
-    [clock_backwards_reading_rejected] on an id that IS monotone in the
-    kernel: a BOOTTIME reading below the recorded monotonic clock is
-    admissible, because a per-call id is deliberately related to
-    nothing — each call is independently arbitrary — and the accepted
-    step leaves the recorded clock alone. *)
-Example boottime_backwards_reading_is_admissible :
-  check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s_minus)] [])
-    (clock_model 1000000000)
-  = CheckOk (clock_model 1000000000) [].
-Proof. check_eq. Qed.
-
-(** What a per-call id DOES have to satisfy, it satisfies on the wall
-    clock's terms.  A tv_nsec of exactly 10^9 is refused for
-    CLOCK_MONOTONIC_RAW: [ktime_get_raw_ts64] normalizes with
-    [timespec64_add_ns] like every fine-grained path here. *)
-Example monotonic_raw_denormalized_nsec_rejected :
-  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_denorm)] [])
-    (clock_model 0) = CheckReject.
-Proof. check_eq. Qed.
 
 (** The envelope survives the sharing: a CLOCK_REALTIME_COARSE reading
     of 2^63 ns is refused — a tick snapshot of the wall clock is still
@@ -483,6 +460,87 @@ Example monotonic_coarse_ignores_the_recorded_clock :
   check_syscall (clock_input 6) (mkEffect 0 [(4096, ts_1s)] [])
     (clock_model (2 ^ 63))
   = CheckOk (clock_model (2 ^ 63)) [].
+Proof. check_eq. Qed.
+
+(** ---------------------------------------------------------------------
+    CLOCK_MONOTONIC_RAW and CLOCK_BOOTTIME, each monotone against its own
+    last reading ([Kernel.Time.PosixTimers.monotone_read]).
+
+    What no real run can reach here is the same as on CLOCK_MONOTONIC: a
+    kernel will not run either clock backwards on request, and the
+    recorded readings are invisible from outside.  Each case is paired
+    with the one that contradicts it on a neighbouring clock.
+    ------------------------------------------------------------------ *)
+
+(** Models whose raw, or boottime, clock last read [t] nanoseconds, with
+    the monotonic clock at its origin. *)
+Definition raw_model (t : Z) : Model := with_raw (Z_to_bv 64 t) (clock_model 0).
+Definition boot_model (t : Z) : Model := with_boot (Z_to_bv 64 t) (clock_model 0).
+
+(** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT.  A raw reading one
+    nanosecond EARLIER than the last raw reading is refused, as
+    [clock_backwards_reading_rejected] refuses it on CLOCK_MONOTONIC:
+    [ktime_get_raw_ts64] never runs back. *)
+Example monotonic_raw_backwards_reading_rejected :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s_minus)] [])
+    (raw_model 1000000000) = CheckReject.
+Proof. check_eq. Qed.
+
+(** ... the same reading is admissible, and recorded in the raw field
+    alone, when only the MONOTONIC clock has read one second: the two
+    clocks are different quantities and neither bounds the other. *)
+Example monotonic_raw_below_the_monotonic_clock_is_admissible :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s_minus)] [])
+    (clock_model 1000000000)
+  = CheckOk (with_raw (Z_to_bv 64 999999999) (clock_model 1000000000)) [].
+Proof. check_eq. Qed.
+
+(** Two raw readings of the SAME nanosecond are admissible: monotone, not
+    strictly increasing, as on CLOCK_MONOTONIC. *)
+Example monotonic_raw_equal_reading_is_admissible :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s)] [])
+    (raw_model 1000000000)
+  = CheckOk (raw_model 1000000000) [].
+Proof. check_eq. Qed.
+
+(** A tv_nsec of exactly 10^9 is refused for CLOCK_MONOTONIC_RAW:
+    [ktime_get_raw_ts64] normalizes with [timespec64_add_ns] like every
+    fine-grained path here. *)
+Example monotonic_raw_denormalized_nsec_rejected :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_denorm)] [])
+    (clock_model 0) = CheckReject.
+Proof. check_eq. Qed.
+
+(** MODEL-INTERNAL STATE, the counterpart of [clock_at_envelope_declines]:
+    a raw field past what [ktime_t] holds declines a raw read. *)
+Example monotonic_raw_at_envelope_declines :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s)] [])
+    (raw_model (2 ^ 63)) = CheckUnmodeled.
+Proof. check_eq. Qed.
+
+(** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT.  A BOOTTIME reading one
+    nanosecond EARLIER than the last BOOTTIME reading is refused:
+    [offs_boot] only grows. *)
+Example boottime_backwards_reading_rejected :
+  check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s_minus)] [])
+    (boot_model 1000000000) = CheckReject.
+Proof. check_eq. Qed.
+
+(** ... and admissible, recorded in the boottime field alone, below the
+    recorded MONOTONIC clock: BOOTTIME never precedes CLOCK_MONOTONIC on
+    Linux, but the two are read at different instants and the model keeps
+    no suspend accounting, so it relates the two not at all. *)
+Example boottime_below_the_monotonic_clock_is_admissible :
+  check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s_minus)] [])
+    (clock_model 1000000000)
+  = CheckOk (with_boot (Z_to_bv 64 999999999) (clock_model 1000000000)) [].
+Proof. check_eq. Qed.
+
+(** An advancing BOOTTIME reading is admissible and recorded. *)
+Example boottime_advancing_reading_records_it :
+  check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_2s)] [])
+    (boot_model 1000000000)
+  = CheckOk (boot_model 2000000000) [].
 Proof. check_eq. Qed.
 
 Definition getres_input (clkid tp : word) (wmem : word -> option byte)

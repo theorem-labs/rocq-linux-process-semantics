@@ -2750,7 +2750,8 @@ Qed.
    gettimeofday (169), clock_gettime (113), clock_getres (114) and three
    with no arm today (168, 258, 259).  None of the three specifications
    maps memory: each reads the input and the model and at most records a
-   clock reading ([State.with_clock]).  So every admitted outcome of a
+   clock reading ([State.with_clock], [State.with_raw],
+   [State.with_boot]).  So every admitted outcome of a
    vDSO call leaves [State.m_vm_lazy] as it was, which is what lets the
    budget mark's vDSO clause be discharged on a run with no lazy mapping
    ([budget_refused_at_no_lazy_instr]). *)
@@ -2806,6 +2807,8 @@ Qed.
     reading, and [m_vm_lazy] reads through both. *)
 Local Ltac keeps_lazy_in H :=
   cbv beta iota delta [bind pure input get_model choose unmodeled alt modify set_clock
+    set_raw set_boot
+    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.monotone_read
     LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall.err_ret
     LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall.ret_only
     LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.clock_gettime_spec
