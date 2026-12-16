@@ -59,9 +59,10 @@ Require Extraction.
 
 (* Roots: the checked checker and the checked initial state, the raw
    record constructors a caller fills in ([mkRawInput], [mkRawEffect],
-   [mkRawProcInput], [mkRawPeer], and the three the seed's kernel build
-   is assembled from, [mkRawKernelBuild], [mkRawCacheView] and
-   [mkRawCacheLeaf]), the two scalar checkers a caller needs
+   [mkRawProcInput], [mkRawPeer], the two the launch's interfaces are
+   assembled from, [mkRawIface] and [mkRawIfAddr], and the three the
+   seed's kernel build is assembled from, [mkRawKernelBuild],
+   [mkRawCacheView] and [mkRawCacheLeaf]), the two scalar checkers a caller needs
    to validate a value it is about to put somewhere else ([word_of_Z],
    [byte_of_Z]), [execfn_shape_b], the exec file name's launch
    condition on its own, so that a caller can tell a name that is not
@@ -115,6 +116,8 @@ Extraction "syscall_model.ml"
   mkRawEffect
   mkRawProcInput
   mkRawPeer
+  mkRawIface
+  mkRawIfAddr
   mkRawKernelBuild
   mkRawCacheView
   mkRawCacheLeaf

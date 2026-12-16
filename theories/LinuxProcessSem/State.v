@@ -647,6 +647,14 @@ Definition ETIMEDOUT       : Z := 110%Z.
     answers [Unmodeled] to a real errno rather than to a bare 111. *)
 Definition ECONNREFUSED    : Z := 111%Z.
 
+(** The netlink and interface errnos (include/uapi/asm-generic/errno-base.h
+    and errno.h, Linux v6.18.46).  [ENODEV] is SIOCGIFINDEX's answer for a
+    name no interface has; [ENODATA] [netlink_sendmsg]'s for an empty
+    message; [E2BIG] one of [netlink_autobind]'s ([Net.Netlink]). *)
+Definition E2BIG   : Z := 7%Z.
+Definition ENODEV  : Z := 19%Z.
+Definition ENODATA : Z := 61%Z.
+
 (* =========================================================================
    Syscall inputs and effects
    ========================================================================= *)
@@ -2995,6 +3003,151 @@ Definition af_set_off (af : AnonFile) (o : word) : AnonFile :=
 Definition af_set_pin (af : AnonFile) (b : list byte) : AnonFile :=
   mkAnonFile (af_data af) (af_off af) (af_rd af) (af_wr af) (af_append af) (Some b).
 
+(** ONE ADDRESS OF A NETWORK INTERFACE of the launch environment
+    ([Iface]), as the kernel holds it and as an RTM_GETADDR dump reports
+    it (net/ipv4/devinet.c [inet_fill_ifaddr], net/ipv6/addrconf.c
+    [inet6_fill_ifaddr], Linux v6.18.46).
+
+    - [ifa_prefixlen], [ifa_scope]: the [ifaddrmsg] fields of those
+      names.
+    - [ifa_flags8]: the address flags as the [ifaddrmsg] carries them,
+      [ifm->ifa_flags = (__u8)flags], so only their low 8 bits.
+    - [ifa_local]: IPv4 [ifa_local], IPv6 [ifa->addr]; 4 or 16 bytes.
+    - [ifa_peer]: IPv4 [ifa_address], which is the local address unless
+      the address is point-to-point; IPv6 [peer_addr], all zero when
+      there is none.
+    - [ifa_brd], [ifa_label]: IPv4 [ifa_broadcast] (all zero when unset)
+      and [ifa_label] without its NUL (empty when unset).  IPv6 has
+      neither, and its encoder reads neither.
+
+    The dumps skip an attribute whose value the kernel holds as zero or
+    empty, so the zero value is not a separate "absent" case. *)
+Record IfAddr := mkIfAddr {
+  ifa_prefixlen : Z;
+  ifa_flags8    : Z;
+  ifa_scope     : Z;
+  ifa_local     : list byte;
+  ifa_peer      : list byte;
+  ifa_brd       : list byte;
+  ifa_label     : list byte
+}.
+
+(** ONE NETWORK INTERFACE of the launch environment: the device in the
+    process's network namespace, as SIOCGIFINDEX looks it up and as the
+    RTM_GETLINK and RTM_GETADDR dumps report it.  The run's interface set
+    is [ProcInput]'s [in_ifaces], a list of these.
+
+    - [if_name], [if_altnames]: [dev->name] and the alternative names,
+      without NULs.  [dev_get_by_name_rcu] (net/core/dev.c) finds a
+      device by any of them.
+    - [if_index], [if_type], [if_flags]: [dev->ifindex], [dev->type] (an
+      ARPHRD_ value) and [netif_get_flags(dev)], the three numbers of the
+      [ifinfomsg] [rtnl_fill_ifinfo] writes.
+    - [if_hwaddr], [if_brdaddr]: [dev->dev_addr] and [dev->broadcast],
+      [dev->addr_len] bytes each; both empty for a device with no
+      link-layer address.
+    - [if_addrs4], [if_addrs6]: the device's IPv4 and IPv6 unicast
+      addresses, each in the order of the kernel's list
+      ([in_dev->ifa_list], [idev->addr_list]), which is the order the
+      dumps walk them in. *)
+Record Iface := mkIface {
+  if_name     : list byte;
+  if_altnames : list (list byte);
+  if_index    : Z;
+  if_type     : Z;
+  if_flags    : Z;
+  if_hwaddr   : list byte;
+  if_brdaddr  : list byte;
+  if_addrs4   : list IfAddr;
+  if_addrs6   : list IfAddr
+}.
+
+(** The kernel's [isspace] (include/linux/ctype.h, lib/ctype.c, Linux
+    v6.18.46): the bytes whose [_ctype] entry carries [_S], which are
+    9 to 13, 32 and 160. *)
+Definition kernel_isspace (b : byte) : bool :=
+  let z := bv_unsigned b in
+  ((9 <=? z)%Z && (z <=? 13)%Z) || Z.eqb z 32 || Z.eqb z 160.
+
+(** [dev_valid_name] (net/core/dev.c, Linux v6.18.46), the test every
+    interface name passes at registration and at rename, over the bytes
+    of the name before its NUL (an [if_name] holds no NUL).  It refuses
+    exactly: the empty name ([*name == '\0']); a name of [IFNAMSIZ] or
+    more bytes ([strnlen(name, IFNAMSIZ) == IFNAMSIZ]); "." and ".."
+    ([strcmp]); and a name holding '/' (47), ':' (58) or a byte
+    [isspace] admits.  So "127.0.0.1" is a valid name.
+
+    THE INPUT IS NOT NARROWED BY IT: every name this test admits is a
+    name an input may carry.  The one launch condition on the set
+    ([Run.lo_index_1_b]) asks only that "lo" name the device at index
+    1. *)
+Definition dev_valid_name_b (n : list byte) : bool :=
+  let dot := Z_to_bv 8 46 in
+  negb (Nat.eqb (length n) 0)
+  && Nat.ltb (length n) 16
+  && forallb (fun b => negb (Z.eqb (bv_unsigned b) 0)) n
+  && negb (Fs.path_eqb n [dot])
+  && negb (Fs.path_eqb n [dot; dot])
+  && forallb (fun b => negb (Z.eqb (bv_unsigned b) 47 || Z.eqb (bv_unsigned b) 58
+                             || kernel_isspace b)) n.
+
+(** A NETLINK_ROUTE SOCKET'S STATE ([FdNetlink]).
+
+    - [nl_bound]: whether [netlink_autobind] has given it a port id.  It
+      runs at the first send ([netlink_sendmsg], net/netlink/af_netlink.c,
+      Linux v6.18.46), and only its failures depend on it.
+    - [nl_queue]: the messages queued for the socket and not yet read,
+      front first.  Each is a byte pattern: [None] stands for a byte the
+      environment chooses when the message is read (the port id in every
+      header, the counters of IFLA_STATS).
+    - [nl_live]: [false] once the kernel has stopped the dump with
+      nothing more to come: after it refused a buffer with -ENOBUFS, the
+      dump stays registered ([cb_running]) and delivers no further
+      message.
+    - [nl_ack]: until the first message of a dump is read, the error
+      message the kernel queues IN ITS PLACE when the dump's first
+      buffer cannot be allocated ([__netlink_dump_start] returns the
+      -ENOBUFS of [netlink_dump], and [netlink_rcv_skb] answers it with
+      [netlink_ack]).  That happens inside the send, which returns the
+      same count either way, so the model decides it at the first read,
+      where the two are told apart.
+    - [nl_maxrecv]: the largest length a receive that took a message has
+      asked for.  [netlink_recvmsg] records it in [max_recvmsg_len], and
+      [netlink_dump] sizes the next buffer by it, so a later receive with
+      a smaller buffer could cut a message; the model declines such a
+      receive ([Net.Netlink.nl_recv_room_b]). *)
+Record NlSock := mkNlSock {
+  nl_bound   : bool;
+  nl_queue   : list (list (option byte));
+  nl_live    : bool;
+  nl_ack     : option (list (option byte));
+  nl_maxrecv : Z
+}.
+
+(** What [socket] creates: unbound, nothing queued, no dump stopped,
+    nothing received. *)
+Definition nl_fresh : NlSock := mkNlSock false [] true None 0%Z.
+
+(** THE LOOPBACK DEVICE AS A RUNNING SYSTEM HAS IT: "lo", index 1
+    ([LOOPBACK_IFINDEX], include/net/flow.h), [ARPHRD_LOOPBACK] (772),
+    six zero bytes of address and of broadcast ([gen_lo_setup],
+    drivers/net/loopback.c, Linux v6.18.46), up with its carrier (UP,
+    LOOPBACK, RUNNING, LOWER_UP: 0x10049), holding 127.0.0.1/8 labelled
+    "lo" and ::1/128, both permanent (0x80) and of host scope (254). *)
+Definition lo_iface : Iface :=
+  mkIface (map (Z_to_bv 8) [108%Z; 111%Z]) [] 1%Z 772%Z 0x10049%Z
+    (repeat (Z_to_bv 8 0) 6) (repeat (Z_to_bv 8 0) 6)
+    [mkIfAddr 8%Z 0x80%Z 254%Z (map (Z_to_bv 8) [127%Z; 0%Z; 0%Z; 1%Z])
+       (map (Z_to_bv 8) [127%Z; 0%Z; 0%Z; 1%Z]) (repeat (Z_to_bv 8 0) 4)
+       (map (Z_to_bv 8) [108%Z; 111%Z])]
+    [mkIfAddr 128%Z 0x80%Z 254%Z (repeat (Z_to_bv 8 0) 15 ++ [Z_to_bv 8 1])
+       (repeat (Z_to_bv 8 0) 16) [] []].
+
+(** The interface set the positional input form [mkProcInput] and the
+    fixture model [mkModel] fill in: the loopback alone.  A fixture's
+    choice, not a claim: a statement quantifies over [in_ifaces]. *)
+Definition default_ifaces : list Iface := [lo_iface].
+
 (** An open file descriptor, carrying its ACCESS MODE so the model can
     enforce -EBADF on wrong-direction I/O, as Linux does:
 
@@ -3227,6 +3380,15 @@ Definition af_set_pin (af : AnonFile) (b : list byte) : AnonFile :=
       [FdDgram] declines.  Its creation is the one answered path where
       Linux can refuse with -ENOBUFS ([inet6_create]'s [sk_alloc] for
       AF_INET6), and [Net.Socket.socket_dgram_errnos] admits it there.
+    - [FdNetlink st]: a NETLINK_ROUTE socket, made by
+      [socket(AF_NETLINK, SOCK_RAW or SOCK_DGRAM, NETLINK_ROUTE)]
+      ([Net.Socket.socket_spec]).  The model answers a dump request sent
+      on it and the dump's messages read from it ([Net.Netlink]); every
+      call that reads only the socket's file answers as for [FdDgram],
+      the same [socket_file_ops], and the rest decline.  A NEW KIND, for
+      the reason [FdDgram] is one: a dump request changes what the
+      socket holds, and an [FdDgram] holds nothing.  [dup] and [clone]
+      decline it, so the queue has one home.
     - [FdAnon id af]: a descriptor of an UNNAMED FILE, a regular file in
       the run's /tmp whose name [unlinkat] removed while descriptors
       still held it ([Fs.Namei.unlink_open_tmp_spec]), or a descriptor
@@ -3281,7 +3443,8 @@ Inductive FdEntry :=
   | FdStream (id : word) (side : bool) (st : StreamEnd)
   | FdEventfd (ctx : EventfdCtx)
   | FdDgram (family : Z)
-  | FdAnon (id : word) (af : AnonFile).
+  | FdAnon (id : word) (af : AnonFile)
+  | FdNetlink (st : NlSock).
 
 (** Virtual-memory bookkeeping: a ledger of allocator decisions the model
     has already committed to (the flat byte-map memory can't encode
@@ -4143,6 +4306,12 @@ Record IoState := mkIoState {
     (* how many connections [accept] HAS handed over.  Its only use is
        naming the trace channel of the next one: see
        [Net.Socket.conn_channel] *)
+  iost_ifaces : list Iface
+    (* the network interfaces of the process's namespace -- seeded from
+       [in_ifaces] and written by nothing, since no modeled call adds,
+       removes or changes an interface.  SIOCGIFINDEX
+       ([Fs.Ioctl.siocgifindex_spec]) and the NETLINK_ROUTE dumps
+       ([Net.Netlink]) answer from it *)
 }.
 
 (** The interpreted file system. *)
@@ -4965,6 +5134,8 @@ Definition m_stdin (m : Model) : InputStream := iost_stdin (m_io m).
 Definition m_urandom (m : Model) : InputStream := iost_urandom (m_io m).
 Definition m_net (m : Model) : NetQueue := iost_net (m_io m).
 Definition m_conn_ix (m : Model) : word := iost_conn_ix (m_io m).
+(** The launch environment's network interfaces; see [iost_ifaces]. *)
+Definition m_ifaces (m : Model) : list Iface := iost_ifaces (m_io m).
 Definition m_fs (m : Model) : Fs.Fs := fsst_image (m_fsys m).
 Definition m_halted (m : Model) : option word := procst_halted (m_proc m).
 Definition m_tid (m : Model) : option word := procst_tid (m_proc m).
@@ -5062,13 +5233,15 @@ Definition default_nofile : word := Z_to_bv 64 1024.
     builds a model is unchanged.  The random device's stream starts
     EMPTY here ([IEof]) for the reason the accept queue starts silent:
     it is an input of the run, and the one place that installs one is
-    [init_model], through [with_urandom]. *)
+    [init_model], through [with_urandom].  The interface set is the
+    fixture's [default_ifaces], which [init_model] replaces in the same
+    way, through [with_ifaces]. *)
 Definition mkModel (fds : list (word * FdEntry)) (vm : VmMaps)
     (stdin : InputStream) (fs : Fs.Fs) (halted : option word)
     (tid : option word) (rlim : option (list byte)) : Model :=
   mkModelOf (mkFdState fds [])
             (mkVmState vm [] [] default_kernel (vdso_run_init vdso_draw_keep))
-            (mkIoState stdin IEof net_silent (Z_to_bv 64 0)) (mkFsState fs)
+            (mkIoState stdin IEof net_silent (Z_to_bv 64 0) default_ifaces) (mkFsState fs)
             (mkProcState halted tid
                (mkCreds overflow_id overflow_id overflow_id
                         overflow_id overflow_id overflow_id [])
@@ -5140,13 +5313,15 @@ Lemma m_vm_materialized_with_vdso : forall v m,
   m_vm_materialized (with_vdso v m) = m_vm_materialized m.
 Proof. reflexivity. Qed.
 Definition with_stdin (s : InputStream) (m : Model) : Model :=
-  mkModelOf (m_fd m) (m_vm m) (mkIoState s (m_urandom m) (m_net m) (m_conn_ix m))
+  mkModelOf (m_fd m) (m_vm m)
+            (mkIoState s (m_urandom m) (m_net m) (m_conn_ix m) (m_ifaces m))
             (m_fsys m) (m_proc m) (m_lim m) (m_time m).
 (** The random device's remaining stream.  [init_model] installs the
     declared one; every later call is a read on [FdUrandom] advancing
     past the bytes it delivered ([Fs.ReadWrite.read_urandom]). *)
 Definition with_urandom (s : InputStream) (m : Model) : Model :=
-  mkModelOf (m_fd m) (m_vm m) (mkIoState (m_stdin m) s (m_net m) (m_conn_ix m))
+  mkModelOf (m_fd m) (m_vm m)
+            (mkIoState (m_stdin m) s (m_net m) (m_conn_ix m) (m_ifaces m))
             (m_fsys m) (m_proc m) (m_lim m) (m_time m).
 (** Seed the accept queue.  Its only caller is [init_model], which is
     the point: the queue is an INPUT of the run, so the one place that
@@ -5154,7 +5329,15 @@ Definition with_urandom (s : InputStream) (m : Model) : Model :=
     Every later change to it goes through [with_accepted], which cannot
     install a queue, only advance past its head. *)
 Definition with_net (q : NetQueue) (m : Model) : Model :=
-  mkModelOf (m_fd m) (m_vm m) (mkIoState (m_stdin m) (m_urandom m) q (m_conn_ix m))
+  mkModelOf (m_fd m) (m_vm m)
+            (mkIoState (m_stdin m) (m_urandom m) q (m_conn_ix m) (m_ifaces m))
+            (m_fsys m) (m_proc m) (m_lim m) (m_time m).
+(** Seed the interface set.  Its only caller is
+    [init_model_setter_chain], for [with_net]'s reason: the set is an
+    INPUT of the run, and no modeled call changes it. *)
+Definition with_ifaces (ifs : list Iface) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m)
+            (mkIoState (m_stdin m) (m_urandom m) (m_net m) (m_conn_ix m) ifs)
             (m_fsys m) (m_proc m) (m_lim m) (m_time m).
 
 (** Install a new file-system image, DROPPING THE STAT PIN of every path
@@ -5728,7 +5911,7 @@ Definition with_real (t : word) (m : Model) : Model :=
 Definition with_accepted (fds : list (word * FdEntry)) (m : Model) : Model :=
   mkModelOf (mkFdState fds (m_pipes m)) (m_vm m)
     (mkIoState (m_stdin m) (m_urandom m) (nq_rest (m_net m))
-               (m_conn_ix m + Z_to_bv 64 1))
+               (m_conn_ix m + Z_to_bv 64 1) (m_ifaces m))
     (m_fsys m) (m_proc m) (m_lim m) (m_time m).
 
 (* =========================================================================
@@ -6121,6 +6304,7 @@ Fixpoint pipe_end_live (fds : list (word * FdEntry)) (id : word)
   | (_, FdAnon _ _) :: r => pipe_end_live r id writer
     (* an unnamed file is a regular file's inode, not a pipe's: its
        [id] numbers files, a space of its own *)
+  | (_, FdNetlink _) :: r => pipe_end_live r id writer
   end.
 
 (** A 32-bit value as the four little-endian bytes the kernel's
@@ -6156,7 +6340,7 @@ Definition entry_anon_id (e : FdEntry) : option word :=
   | FdAnon id _ => Some id
   | FdChannel _ | FdFile _ _ | FdFileW _ _ | FdFileA _ _ | FdFileRW _ _
   | FdDir | FdSocket _ | FdPipe _ _ | FdDevNull _ _ | FdUrandom
-  | FdStream _ _ _ | FdEventfd _ | FdDgram _ => None
+  | FdStream _ _ _ | FdEventfd _ | FdDgram _ | FdNetlink _ => None
   end.
 
 (** The largest file id a live [FdAnon] entry carries, or -1 when none
@@ -6197,7 +6381,7 @@ Definition anon_entry_update (id : word) (f : AnonFile -> AnonFile)
   | FdAnon id' af => if bv_eqb id' id then FdAnon id' (f af) else e
   | FdChannel _ | FdFile _ _ | FdFileW _ _ | FdFileA _ _ | FdFileRW _ _
   | FdDir | FdSocket _ | FdPipe _ _ | FdDevNull _ _ | FdUrandom
-  | FdStream _ _ _ | FdEventfd _ | FdDgram _ => e
+  | FdStream _ _ _ | FdEventfd _ | FdDgram _ | FdNetlink _ => e
   end.
 
 (** [f] applied to EVERY descriptor of file [id], each in its place in
@@ -6241,7 +6425,7 @@ Definition anon_entry_agrees (id : word) (af : AnonFile) (e : FdEntry) : bool :=
             (Fs.path_eqb (af_data af') (af_data af) && anon_pin_eqb (af_pin af') (af_pin af))
   | FdChannel _ | FdFile _ _ | FdFileW _ _ | FdFileA _ _ | FdFileRW _ _
   | FdDir | FdSocket _ | FdPipe _ _ | FdDevNull _ _ | FdUrandom
-  | FdStream _ _ _ | FdEventfd _ | FdDgram _ => true
+  | FdStream _ _ _ | FdEventfd _ | FdDgram _ | FdNetlink _ => true
   end.
 
 (** THE REPLICAS AGREE: every descriptor of file [id] in the table carries
@@ -6307,6 +6491,7 @@ Fixpoint stream_end (fds : list (word * FdEntry)) (id : word) (side : bool)
        an [FdDgram] is a socket no [socketpair] joined to anything *)
   | (_, FdAnon _ _) :: r => stream_end r id side
     (* a regular file's inode; its [id] numbers files, not pairs *)
+  | (_, FdNetlink _) :: r => stream_end r id side
   end.
 
 (** The PEER of end [(id, side)]: [unix_peer] of that socket, while the
@@ -6334,6 +6519,7 @@ Fixpoint stream_max_id (fds : list (word * FdEntry)) : Z :=
   | (_, FdEventfd _) :: r => stream_max_id r
   | (_, FdDgram _) :: r => stream_max_id r
   | (_, FdAnon _ _) :: r => stream_max_id r
+  | (_, FdNetlink _) :: r => stream_max_id r
   end.
 
 (** The id a new pair gets: one above every LIVE pair's.  Unlike
@@ -7800,39 +7986,61 @@ Record ProcInput := mkProcInput_full {
        [Run.valid_input_channel_closed], the reader-gone launch of
        descriptors 1 and 2.
 
-       THE LAST FIELD, AND ON PURPOSE: it is appended after every field
-       the record had, so every positional binder before it keeps its
-       position, as [mkProcInput]'s note asks.
+       APPENDED AFTER EVERY FIELD the record had before it, so every
+       positional binder before it keeps its position, as
+       [mkProcInput]'s note asks.
 
        [init_model] copies this into [procst_sigpipe_terminal] and
-       nothing else writes it *)
+       nothing else writes it *);
+  in_ifaces : list Iface
+    (* THE ENVIRONMENT'S DECLARATION of the network interfaces of the
+       process's network namespace ([Iface]): what SIOCGIFINDEX looks a
+       name up in and what the RTM_GETLINK and RTM_GETADDR dumps of a
+       NETLINK_ROUTE socket report.  An input for [in_urandom]'s
+       reason: the model cannot derive which devices the launch had, so
+       every statement is proved for every list a named launch admits,
+       with the SAME list seen by the source and the target of a pair.
+
+       [Run.valid_input] ASKS ONE THING OF IT ([Run.lo_index_1_b]): the
+       device "lo" names is at index 1, as Linux's loopback is in every
+       namespace.  Nothing else: a list that no namespace could hold (two
+       devices of one index, say) only adds inputs, and a statement
+       proved over more inputs says more.
+
+       CONSTANT ALONG A RUN.  No modeled call adds, removes, renames or
+       readdresses an interface, and the premise that nothing else does
+       while the run lasts is SCOPE.md's.  [init_model] copies it into
+       [iost_ifaces] and nothing else writes it.  Appended after every
+       field, for [in_sigpipe_terminal]'s reason *)
 }.
 
-(** THE POSITIONAL-LITERAL FORM: every field except the seven
+(** THE POSITIONAL-LITERAL FORM: every field except the eight
     TRAILING DECLARATION fields of the record ([in_urandom], [in_tmp],
     [in_kernel], [in_execfn], [in_channel_reader],
-    [in_sigpipe_default], [in_sigpipe_terminal]).
+    [in_sigpipe_default], [in_sigpipe_terminal], [in_ifaces]).
 
     The record's own constructor is [mkProcInput_full] and takes every
     field.  This takes the first thirteen, in that order, and fills the
-    last seven with THE DEFAULT RANDOM STREAM, THE EMPTY /tmp, THE
+    last eight with THE DEFAULT RANDOM STREAM, THE EMPTY /tmp, THE
     DEFAULT KERNEL BUILD, THE DEFAULT EXEC NAME, A LIVE CHANNEL READER,
-    SIGPIPE AT SIG_DFL and SIGPIPE DEATHS DECLINED: [default_urandom],
-    which is zero bytes
+    SIGPIPE AT SIG_DFL, SIGPIPE DEATHS DECLINED and THE LOOPBACK ALONE:
+    [default_urandom], which is zero bytes
     forever; a private /tmp that starts empty; [default_kernel], a
     kernel built without transparent huge pages; [default_execfn], the
     one-byte name "a"; [true], the reading every literal written before
     [in_channel_reader] existed was already assuming; [true] again,
     the SIG_DFL launch, which [Run.valid_input] does NOT pin -- it
     leaves the disposition free, so this is a choice of the fixture and
-    not a forced value; and [false], the
+    not a forced value; [false], the
     declined SIGPIPE death [Run.valid_input] does pin
-    ([mkProcInput_sigpipe_terminal] proves it is the literal).  So a
+    ([mkProcInput_sigpipe_terminal] proves it is the literal); and
+    [default_ifaces], a fixture's choice as well.  So a
     literal written
     through this name denotes an input in an environment that holds no
     file of its own, on an ordinary kernel, launched as "a", whose
-    standard output is read, whose SIGPIPE is at SIG_DFL, and whose
-    write to a reader-less descriptor declines.
+    standard output is read, whose SIGPIPE is at SIG_DFL, whose
+    write to a reader-less descriptor declines, and whose one network
+    interface is the loopback.
 
     THE RANDOM DEFAULT IS NOT [IEof]: under
     [Run.valid_urandom] every valid input declares an endless stream, so
@@ -7858,7 +8066,7 @@ Definition mkProcInput
     (va_size : VaSize) : ProcInput :=
   mkProcInput_full argv envp image_fs stdin uid gid groups net
     nofile sigmask hwcap abort_terminal va_size default_urandom []
-    default_kernel default_execfn true true false.
+    default_kernel default_execfn true true false default_ifaces.
 
 (** The default is the LITERAL [false], not a variable: every input
     built through [mkProcInput] is one on which a SIGPIPE death
@@ -8013,7 +8221,8 @@ Definition init_model (reserved : list (word * word)) (brk0 mbase sp : word)
     (mkVmState (mkVmMapsFull (init_reserved reserved mbase sp (in_kernel inp))
                              [] [] brk0 brk0 lim mbase sp)
                [] [] (in_kernel inp) (vdso_run_init vdso_draw_keep))
-    (mkIoState (in_stdin inp) (in_urandom inp) (in_net inp) (Z_to_bv 64 0))
+    (mkIoState (in_stdin inp) (in_urandom inp) (in_net inp) (Z_to_bv 64 0)
+               (in_ifaces inp))
     (mkFsState (in_fs inp))
     (mkProcState None None
        (mkCreds (in_uid inp) (in_uid inp) (in_uid inp)
@@ -8032,7 +8241,8 @@ Definition init_model (reserved : list (word * word)) (brk0 mbase sp : word)
     the point of keeping it. *)
 Definition init_model_setter_chain (reserved : list (word * word))
     (brk0 mbase sp : word) (lim : Z) (inp : ProcInput) : Model :=
-  with_sigpipe_terminal (in_sigpipe_terminal inp)
+  with_ifaces (in_ifaces inp)
+  (with_sigpipe_terminal (in_sigpipe_terminal inp)
   (with_sigpipe_default (in_sigpipe_default inp)
   (with_channel_reader (in_channel_reader inp)
   (with_abort_terminal (in_abort_terminal inp)
@@ -8054,7 +8264,7 @@ Definition init_model_setter_chain (reserved : list (word * word))
        (in_fs inp)
        None
        None
-       None)))))))))).
+       None))))))))))).
 Lemma m_kernel_init_model : forall reserved brk0 mbase sp lim inp,
   m_kernel (init_model reserved brk0 mbase sp lim inp) = in_kernel inp.
 Proof. reflexivity. Qed.

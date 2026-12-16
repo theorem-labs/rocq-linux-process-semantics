@@ -97,6 +97,14 @@
                                  kernel/time/posix-timers.c  clock_gettime clock_getres
       Sys/Kernel/Time/Time.v     kernel/time/time.c          gettimeofday
       Sys/Net/Socket.v           net/socket.c      socket bind listen accept connect accept4
+      Sys/Net/Netlink.v          net/netlink/af_netlink.c
+                                                   a NETLINK_ROUTE socket's
+                                                   send and receive (no
+                                                   entry point of its own)
+      Sys/Net/Rtnetlink.v        net/core/rtnetlink.c, net/ipv4/devinet.c,
+                                 net/ipv6/addrconf.c
+                                                   the RTM_GETLINK and
+                                                   RTM_GETADDR dumps
       Sys/Drivers/Char/Random.v  drivers/char/random.c  getrandom
 
     Three files carry what the kernel keeps in headers rather than in

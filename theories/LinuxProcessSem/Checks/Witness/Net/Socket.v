@@ -17,7 +17,7 @@ From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase Fs State Monad 
 Import ListNotations.
 Open Scope bv_scope.
 From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
-  Prelude Uaccess Fs.ReadWrite.
+  Prelude Uaccess Fs.ReadWrite Net.Netlink.
 
 (* =========================================================================
    socket (198) — witness: the concrete argument errno where the spec has
@@ -27,9 +27,10 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
 
 (** As [openat_witness] does, this takes the ERRNO side of the [alt] on
     every arm that can succeed: [socket_errnos] is headed by ENOMEM, and
-    so is [socket_dgram_errnos] for either family, so
-    [errno_head_witness] supplies the outcome and the success branch's
-    [lowest_fd] never has to be shown inhabited. *)
+    so are [socket_dgram_errnos] for either family and
+    [socket_netlink_errnos], so [errno_head_witness] supplies the outcome
+    and the success branch's [lowest_fd] never has to be shown
+    inhabited. *)
 Definition socket_witness (domain type protocol : word) (m : Model)
     : outcome SyscallEffect :=
   let tu := bv_unsigned (abi_low32 type) in
@@ -46,6 +47,8 @@ Definition socket_witness (domain type protocol : word) (m : Model)
     then ret_outcome (errno_ret EAFNOSUPPORT) m
     else if Z.leb SOCK_MAX ty then ret_outcome (errno_ret EINVAL) m
     else if socket_dgram_b fam ty pro
+    then ret_outcome (errno_ret witness_errno) m   (* env-failure branch *)
+    else if socket_netlink_b fam ty pro
     then ret_outcome (errno_ret witness_errno) m   (* env-failure branch *)
     else if negb (Z.eqb fam AF_INET) then Unmodeled  (* registration the model cannot know *)
     else if Z.eqb ty SOCK_PACKET then Unmodeled      (* rewritten to PF_PACKET above the
@@ -85,6 +88,11 @@ Proof.
   { apply alt_l. eapply bind_step; [|apply pure_ok].
     unfold socket_dgram_errnos, socket_errnos.
     destruct (Z.eqb (sint32 domain) AF_INET6); apply errno_head_witness. }
+  destruct (socket_netlink_b (sint32 domain)
+              (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
+              (sint32 protocol)).
+  { apply alt_l. eapply bind_step; [|apply pure_ok].
+    unfold socket_netlink_errnos, socket_errnos. apply errno_head_witness. }
   destruct (negb (Z.eqb (sint32 domain) AF_INET)). { apply unmodeled_intro. }
   destruct (Z.eqb (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK) SOCK_PACKET).
   { apply unmodeled_intro. }
@@ -171,6 +179,7 @@ Definition bind_witness (fd addrp addrlen : word) (i : SyscallInput) (m : Model)
            else Unmodeled)
       end
   | Some (FdDgram _) => Unmodeled               (* a socket: an address it lacks *)
+  | Some (FdNetlink _) => Unmodeled             (* a socket: a port id, declined *)
   | Some _ => ret_outcome (errno_ret ENOTSOCK) m
   end.
 
@@ -180,7 +189,7 @@ Proof.
   intros. unfold bind_spec, bind_witness.
   eapply bind_step; [apply input_ok|]. cbv beta.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|];
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|];
     cbv beta iota zeta; try apply pure_ok; try apply unmodeled_intro.
   2: { (* the stream-pair end *)
     destruct (orb (Z.ltb (sint32 addrlen) 0)
@@ -240,6 +249,7 @@ Definition listen_witness (fd : word) (m : Model) : outcome SyscallEffect :=
       end
   | Some (FdStream _ _ _) => ret_outcome (errno_ret EINVAL) m   (* unbound pair end *)
   | Some (FdDgram _) => Unmodeled                              (* a socket: declined *)
+  | Some (FdNetlink _) => Unmodeled                            (* a socket: declined *)
   | Some _ => ret_outcome (errno_ret ENOTSOCK) m
   end.
 
@@ -248,7 +258,7 @@ Lemma listen_witness_ok : forall fd backlog i m,
 Proof.
   intros. unfold listen_spec, listen_witness.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|];
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|];
     cbv beta iota zeta; try apply pure_ok; try apply unmodeled_intro.
   destruct sk as [| | |peer ch rx|peer ch]; try apply pure_ok.
   - (* fresh: the autobind's -EADDRINUSE *)
@@ -286,6 +296,7 @@ Definition accept4_witness (fd addrp flags : word) (m : Model)
           end
       | FdStream _ _ _ => Unmodeled              (* a socket: see [accept4_spec] *)
       | FdDgram _ => Unmodeled                   (* a socket: see [accept4_spec] *)
+      | FdNetlink _ => Unmodeled                 (* a socket: see [accept4_spec] *)
       | _ => if negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT)
              then Unmodeled
              else ret_outcome (errno_ret ENOTSOCK) m
@@ -303,7 +314,7 @@ Proof.
                            (Z.lor SOCK_CLOEXEC SOCK_NONBLOCK)) 0)); [apply pure_ok|].
   destruct (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 flags)) SOCK_NONBLOCK) 0));
     [apply unmodeled_intro|].
-  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af];
+  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst];
     try apply unmodeled_intro;
     try (destruct (negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT));
          [apply unmodeled_intro | apply alt_l; apply pure_ok]).
@@ -356,6 +367,7 @@ Definition connect_witness (fd addrp addrlen : word) (i : SyscallInput)
                  end
            | FdStream _ _ _ => Unmodeled        (* [unix_stream_connect]: a name lookup *)
            | FdDgram _ => Unmodeled             (* a peer [State.FdDgram] lacks *)
+           | FdNetlink _ => Unmodeled           (* a port id the model lacks *)
            | _ => ret_outcome (errno_ret ENOTSOCK) m
            end)
       end
@@ -367,8 +379,8 @@ Proof.
   intros. unfold connect_spec, connect_witness.
   eapply bind_step; [apply input_ok|]. cbv beta.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|];
-    cbv beta iota zeta; [ | | | | | | | | | | | | | | apply pure_ok ].
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|];
+    cbv beta iota zeta; [ | | | | | | | | | | | | | | | apply pure_ok ].
   all: destruct (orb (Z.ltb (sint32 addrlen) 0)
                      (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen)));
        cbv beta iota zeta; [ apply pure_ok | ].
@@ -376,7 +388,7 @@ Proof.
          as [bs|]; cbv beta iota zeta; [ | apply pure_ok ].
   all: apply record_copyins_outcome; cbv beta iota zeta.
   (* every non-socket entry answers -ENOTSOCK below the copy, and the
-     stream-pair end and the datagram socket decline there *)
+     stream-pair end and the datagram and netlink sockets decline there *)
   all: try apply pure_ok.
   all: try apply unmodeled_intro.
   (* the socket arm *)
@@ -813,6 +825,9 @@ Definition sendto_witness (fd buf count flags addrp : word)
                   (se_nonblock st || send_flag flags MSG_DONTWAIT)%bool
                   (send_flag flags MSG_NOSIGNAL) buf count i m
        | Some (FdDgram _) => Unmodeled        (* a socket with no peer: declined *)
+       | Some (FdNetlink nst) =>
+           if negb (stream_send_flags_ok flags) then Unmodeled
+           else nl_send_witness fd nst buf count i m
        | Some _ => ret_outcome (errno_ret ENOTSOCK) m
        end).
 
@@ -829,13 +844,15 @@ Proof.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
   unfold access_ok_zero, access_ok_zero_witness.
   destruct (access_okb buf (bv_unsigned count)); [|apply pure_ok].
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|];
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|];
     cbv beta iota zeta; try apply pure_ok.
   - destruct (negb (send_flags_modeled flags)); [apply unmodeled_intro|].
     apply send_on_socket_witness_ok.
   - destruct (negb (stream_send_flags_ok flags)); [apply unmodeled_intro|].
     apply witness_stream_write_ok.
   - apply unmodeled_intro.                   (* the datagram socket *)
+  - destruct (negb (stream_send_flags_ok flags)); [apply unmodeled_intro|].
+    apply nl_send_witness_ok.
 Qed.
 
 (** [sendmsg]'s fd comes FIRST and the header second — the opposite
@@ -855,6 +872,7 @@ Definition sendmsg_witness (fd msgp flags : word)
       ret_outcome (errno_ret ENOTSOCK) m
   | Some (FdStream _ _ _) => Unmodeled          (* SCM_RIGHTS: see [sendmsg_spec] *)
   | Some (FdDgram _) => Unmodeled               (* see [sendmsg_spec] *)
+  | Some (FdNetlink _) => Unmodeled             (* see [sendmsg_spec] *)
   | Some (FdSocket sk) =>
       match copy_bytes_map (in_mem i) msgp MSGHDR_SIZE with
       | None => ret_outcome (errno_ret EFAULT) m
@@ -911,7 +929,7 @@ Proof.
   destruct (negb (send_flags_modeled flags)); [apply unmodeled_intro|].
   eapply bind_step; [apply input_ok|]. cbv beta.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|];
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|];
     cbv beta iota zeta; try apply pure_ok; try apply unmodeled_intro.
   destruct (copy_bytes_map (in_mem i) msgp MSGHDR_SIZE);
     cbv beta iota zeta; [|apply pure_ok].
@@ -1006,8 +1024,9 @@ Qed.
 
 
 (** A stream-pair end reads through [Fs.ReadWrite.witness_stream_read]
-    under the spec's two declines; every other descriptor answers its
-    errno or, a socket, declines. *)
+    and a NETLINK_ROUTE socket through [Net.Netlink.nl_recv_witness],
+    each under the spec's two declines; every other descriptor answers
+    its errno or, a socket, declines. *)
 Definition recvfrom_witness (fd buf size : word) (i : SyscallInput) (m : Model)
     : outcome SyscallEffect :=
   if negb (modeled_rw_count size) then Unmodeled
@@ -1022,6 +1041,15 @@ Definition recvfrom_witness (fd buf size : word) (i : SyscallInput) (m : Model)
                    (se_nonblock st
                     || negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3)))
                                            MSG_DONTWAIT) 0))%bool
+                   buf size i m
+        | Some (FdNetlink nst) =>
+            if negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                    MSG_DONTWAIT) 0)
+            then Unmodeled
+            else if negb (w_is0 (in_arg i 4)) then Unmodeled
+            else nl_recv_witness fd nst
+                   (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3)))
+                                       MSG_DONTWAIT) 0))
                    buf size i m
         | _ =>
             match sockfd_lookup_errno (m_fds m) fd with
@@ -1043,10 +1071,10 @@ Proof.
   unfold access_ok_zero.
   destruct (access_okb buf (bv_unsigned size)) eqn:Hok; cbv beta iota.
   { destruct (fd_lookup (m_fds m) fd)
-      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
       cbv beta iota zeta;
-      (* every kind but the stream-pair end: its errno, or a socket's
-         decline *)
+      (* every kind but the stream-pair end and the netlink socket: its
+         errno, or a socket's decline *)
       try (unfold recv_fd_answer;
            destruct (sockfd_lookup_errno (m_fds m) fd) as [e|]; cbv beta iota;
            [unfold err_ret, ret_only, ret_outcome; apply pure_ok
@@ -1055,7 +1083,12 @@ Proof.
                                    MSG_DONTWAIT) 0)); cbv beta iota;
       [apply unmodeled_intro|].
     destruct (negb (w_is0 (in_arg i 4))); cbv beta iota; [apply unmodeled_intro|].
-    apply witness_stream_read_ok. }
+    apply witness_stream_read_ok.
+    destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                   MSG_DONTWAIT) 0)); cbv beta iota;
+      [apply unmodeled_intro|].
+    destruct (negb (w_is0 (in_arg i 4))); cbv beta iota; [apply unmodeled_intro|].
+    apply nl_recv_witness_ok. }
   unfold err_ret, ret_only, ret_outcome. apply pure_ok.
 Qed.
 

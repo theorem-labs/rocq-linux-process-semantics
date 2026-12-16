@@ -629,6 +629,54 @@ Record RawKernelBuild := mkRawKernelBuild {
   rkb_rmem_max     : Z   (* net.core.rmem_max *)
 }.
 
+(** THE LAUNCH ENVIRONMENT'S INTERFACES, as the outside world has them
+    ([State.Iface], [State.IfAddr]).  Every byte list is checked to hold
+    bytes.  The numbers are [Z] in the model, so every integer is one it
+    can hold, and they pass through unchecked, as [lim] does below: the
+    model admits every interface set ([Run.valid_input] has no clause on
+    it). *)
+Record RawIfAddr := mkRawIfAddr {
+  ria_prefixlen : Z;
+  ria_flags8    : Z;
+  ria_scope     : Z;
+  ria_local     : list Z;
+  ria_peer      : list Z;
+  ria_brd       : list Z;
+  ria_label     : list Z
+}.
+
+Record RawIface := mkRawIface {
+  rif_name     : list Z;
+  rif_altnames : list (list Z);
+  rif_index    : Z;
+  rif_type     : Z;
+  rif_flags    : Z;
+  rif_hwaddr   : list Z;
+  rif_brdaddr  : list Z;
+  rif_addrs4   : list RawIfAddr;
+  rif_addrs6   : list RawIfAddr
+}.
+
+Definition ifaddr_of_raw (a : RawIfAddr) : option IfAddr :=
+  match bytes_of_Z (ria_local a), bytes_of_Z (ria_peer a),
+        bytes_of_Z (ria_brd a), bytes_of_Z (ria_label a) with
+  | Some l, Some p, Some b, Some lb =>
+      Some (mkIfAddr (ria_prefixlen a) (ria_flags8 a) (ria_scope a) l p b lb)
+  | _, _, _, _ => None
+  end.
+
+Definition iface_of_raw (f : RawIface) : option Iface :=
+  match bytes_of_Z (rif_name f), mapM_opt bytes_of_Z (rif_altnames f),
+        bytes_of_Z (rif_hwaddr f), bytes_of_Z (rif_brdaddr f),
+        mapM_opt ifaddr_of_raw (rif_addrs4 f), mapM_opt ifaddr_of_raw (rif_addrs6 f) with
+  | Some n, Some alts, Some hw, Some brd, Some a4, Some a6 =>
+      Some (mkIface n alts (rif_index f) (rif_type f) (rif_flags f) hw brd a4 a6)
+  | _, _, _, _, _, _ => None
+  end.
+
+Definition ifaces_of_raw : list RawIface -> option (list Iface) :=
+  mapM_opt iface_of_raw.
+
 (** It is built with [State.mkProcInput_full], the record's own
     constructor, and NOT with the thirteen-place [State.mkProcInput]: a
     field added to the end of [ProcInput] must break this file, so that
@@ -658,8 +706,10 @@ Record RawProcInput := mkRawProcInput {
                                              a bool, so every value is in type *)
   rpi_sigpipe_default : bool;             (* SIGPIPE's disposition is SIG_DFL
                                              ([State.in_sigpipe_default]); a bool *)
-  rpi_sigpipe_terminal : bool             (* the launch declares the SIGPIPE death
+  rpi_sigpipe_terminal : bool;            (* the launch declares the SIGPIPE death
                                              ([State.in_sigpipe_terminal]); a bool *)
+  rpi_ifaces : list RawIface              (* the network interfaces
+                                             ([State.in_ifaces]) *)
 }.
 
 Fixpoint stream_of_bytes (l : list byte) : InputStream :=
@@ -942,8 +992,9 @@ Qed.
     [in_sigpipe_default], which bought [rpi_channel_reader] and
     [rpi_sigpipe_default], and for [in_sigpipe_terminal], which bought
     [rpi_sigpipe_terminal]; those three are bools, so every value is in
-    type and their check is the type itself.  The repair is a raw
-    field and its check, never [mkProcInput] and never a default. *)
+    type and their check is the type itself.  [in_ifaces] bought
+    [rpi_ifaces].  The repair is a raw field and its check, never
+    [mkProcInput] and never a default. *)
 Definition proc_input_of_raw (r : RawProcInput) : option ProcInput :=
   match bytes_list_of_Z (rpi_argv r), bytes_list_of_Z (rpi_envp r),
         image_fs_of_raw (rpi_image_fs r), bytes_of_Z (rpi_stdin r),
@@ -954,16 +1005,16 @@ Definition proc_input_of_raw (r : RawProcInput) : option ProcInput :=
       match word_of_Z (rpi_nofile r), word_of_Z (rpi_sigmask r),
             word_of_Z (rpi_hwcap r), bytes_of_Z (rpi_urandom r),
             fs_of_raw (rpi_tmp r), kernel_of_raw (rpi_kernel r),
-            execfn_of_Z (rpi_execfn r) with
+            execfn_of_Z (rpi_execfn r), ifaces_of_raw (rpi_ifaces r) with
       | Some nofile, Some sigmask, Some hwcap, Some urandom, Some tmp,
-        Some kernel, Some execfn =>
+        Some kernel, Some execfn, Some ifaces =>
           Some (mkProcInput_full argv envp image_fs (stream_of_bytes stdin)
                   uid gid groups net nofile sigmask hwcap
                   (rpi_abort_terminal r) (rpi_va_size r)
                   (urandom_of_bytes urandom) tmp kernel execfn
                   (rpi_channel_reader r) (rpi_sigpipe_default r)
-                  (rpi_sigpipe_terminal r))
-      | _, _, _, _, _, _, _ => None
+                  (rpi_sigpipe_terminal r) ifaces)
+      | _, _, _, _, _, _, _, _ => None
       end
   | _, _, _, _, _, _, _, _ => None
   end.
@@ -1450,6 +1501,7 @@ Proof.
   destruct (fs_of_raw (rpi_tmp r)); [|discriminate].
   destruct (kernel_of_raw (rpi_kernel r)); [|discriminate].
   destruct (execfn_of_Z (rpi_execfn r)); [|discriminate].
+  destruct (ifaces_of_raw (rpi_ifaces r)); [|discriminate].
   injection H as <-.
   exact (image_fs_of_raw_real _ _ Himg).
 Qed.

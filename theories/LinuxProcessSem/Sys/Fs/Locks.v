@@ -89,6 +89,7 @@ Fixpoint path_openers (fds : list (word * FdEntry)) (p : path) : nat :=
   | (_, FdUrandom) :: r => path_openers r p       (* nor is this one *)
   | (_, FdStream _ _ _) :: r => path_openers r p  (* a socket inode, not a key of [Fs.Fs] *)
   | (_, FdDgram _) :: r => path_openers r p       (* another sockfs inode *)
+  | (_, FdNetlink _) :: r => path_openers r p     (* and another *)
   | (_, FdEventfd _) :: r => path_openers r p     (* the anonymous inode, not a key of [Fs.Fs] *)
   | (_, FdAnon _ _) :: r => path_openers r p
       (* an unnamed file's inode lost its last name, and a file made
@@ -329,7 +330,7 @@ Definition flock_spec (fd cmd : word) : Sys SyscallEffect :=
                  an [FdUrandom] count would be needed.  Not written. *)
           | FdStream _ _ _ => unmodeled
               (* the [FdSocket] case: a sockfs inode, no caller *)
-          | FdDgram _ => unmodeled
+          | FdDgram _ | FdNetlink _ => unmodeled
               (* the [FdSocket] case: a sockfs inode, no caller *)
           | FdEventfd _ => unmodeled
               (* FAIL-CLOSED: every eventfd shares the one anonymous

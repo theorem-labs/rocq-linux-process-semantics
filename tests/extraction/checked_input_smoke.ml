@@ -76,7 +76,7 @@ let seed : M.rawProcInput = {
   rpi_urandom = []; rpi_tmp = [];
   rpi_kernel = kernel_default; rpi_execfn = execfn_default;
   rpi_channel_reader = true; rpi_sigpipe_default = true;
-  rpi_sigpipe_terminal = false }
+  rpi_sigpipe_terminal = false; rpi_ifaces = [] }
 
 let model =
   match M.init_model_checked [] (z "4096") (z "4096") (z "4096") (z "0") seed with

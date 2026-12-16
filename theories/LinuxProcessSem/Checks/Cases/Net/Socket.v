@@ -391,7 +391,7 @@ Definition exhausted_listening_model : Model :=
   mkModelOf (m_fd listening_socket_model) (m_vm listening_socket_model)
     (mkIoState (m_stdin listening_socket_model) (m_urandom listening_socket_model)
                (m_net listening_socket_model)
-               (Z_to_bv 64 (two_pow_64 - 3)))
+               (Z_to_bv 64 (two_pow_64 - 3)) (m_ifaces listening_socket_model))
     (m_fsys listening_socket_model) (m_proc listening_socket_model)
     (m_lim listening_socket_model) (m_time listening_socket_model).
 
@@ -401,7 +401,7 @@ Definition last_usable_listening_model : Model :=
   mkModelOf (m_fd listening_socket_model) (m_vm listening_socket_model)
     (mkIoState (m_stdin listening_socket_model) (m_urandom listening_socket_model)
                (m_net listening_socket_model)
-               (Z_to_bv 64 (two_pow_64 - 4)))
+               (Z_to_bv 64 (two_pow_64 - 4)) (m_ifaces listening_socket_model))
     (m_fsys listening_socket_model) (m_proc listening_socket_model)
     (m_lim listening_socket_model) (m_time listening_socket_model).
 

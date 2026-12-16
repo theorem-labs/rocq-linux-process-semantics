@@ -676,7 +676,7 @@ Definition clone_no_shared_file_b (fds : list (word * FdEntry)) : bool :=
                     (* A DATAGRAM SOCKET takes the [FdSocket] answer, for
                        [Fs.File.dup_modeled_entry]'s reason: one rule for
                        every socket kind. *)
-                    | FdDgram _ => false
+                    | FdDgram _ | FdNetlink _ => false
                     (* AN UNNAMED FILE JOINS THE GATE: the child's copy
                        would share the one [struct file] -- its [f_pos]
                        -- and the inode, so a child's write would move

@@ -172,7 +172,7 @@ Definition dup_modeled_entry (e : FdEntry) : bool :=
      drifts -- only its family -- but every call that would read the
      shared socket declines anyway, so copying it would buy nothing,
      and a decline keeps one rule for every socket kind *)
-  | FdDgram _ => false
+  | FdDgram _ | FdNetlink _ => false
   (* AN UNNAMED FILE DECLINES, for the [FdFile] reason: the entry
      carries the descriptor's [f_pos] ([State.af_off]), which read, write
      and lseek rewrite in place, so a copied entry would split the one

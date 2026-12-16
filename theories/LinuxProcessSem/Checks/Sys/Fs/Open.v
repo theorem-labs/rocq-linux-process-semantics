@@ -441,7 +441,7 @@ Local Definition check_openat_procfd (n flags : word) (eff : SyscallEffect)
   | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
   | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
   | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-  | Some (FdDgram _) => CheckUnmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => CheckUnmodeled
   end.
 
 (** Mirrors [Open.openat_sep_spec]: the separator-bearing pathnames
@@ -789,7 +789,7 @@ Proof.
                   || Z.eqb (Z.ldiff (bv_unsigned flags) open_ignored_flags)
                        append_create_flags)%bool); [discriminate|].
   destruct (fd_lookup (m_fds m) n)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af]|];
+    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af|nst]|];
     try discriminate.
   - destruct (negb (anon_agree (m_fds m) id af)); [discriminate|].
     destruct (Z.eqb (Z.ldiff (bv_unsigned flags) open_ignored_flags) 0).
@@ -1118,7 +1118,7 @@ Proof.
                   || Z.eqb (Z.ldiff (bv_unsigned flags) open_ignored_flags)
                        append_create_flags)%bool); [apply unmodeled_intro|].
   destruct (fd_lookup (m_fds m) n)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af]|];
+    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af|nst]|];
     try apply unmodeled_intro.
   - destruct (negb (anon_agree (m_fds m) id af)); [apply unmodeled_intro|].
     exfalso.
@@ -1626,7 +1626,7 @@ Proof.
                        append_create_flags)%bool);
     [unfold unmodeled; intro Hu; discriminate Hu|].
   destruct (fd_lookup (m_fds m) n)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af]|];
+    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af|nst]|];
     try (unfold unmodeled; intro Hu; discriminate Hu).
   - destruct (negb (anon_agree (m_fds m) id af));
       [unfold unmodeled; intro Hu; discriminate Hu|].
@@ -2026,7 +2026,7 @@ Proof.
                   || Z.eqb (Z.ldiff (bv_unsigned flags) open_ignored_flags)
                        append_create_flags)%bool); [reflexivity|].
   destruct (fd_lookup (m_fds m) n)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af]|];
+    as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|id af|nst]|];
     try (intros _; reflexivity).
   - destruct (negb (anon_agree (m_fds m) id af)); [intros _; reflexivity|].
     intro H. exfalso.
@@ -2234,6 +2234,7 @@ Definition check_ftruncate (fd len : word) (eff : SyscallEffect) (m : Model)
   | Some (FdSocket _) => check_ret_only eff (errno_ret EINVAL) m []
   | Some (FdStream _ _ _) => check_ret_only eff (errno_ret EINVAL) m []  (* S_ISSOCK too *)
   | Some (FdDgram _) => check_ret_only eff (errno_ret EINVAL) m []  (* and a datagram socket *)
+  | Some (FdNetlink _) => check_ret_only eff (errno_ret EINVAL) m []  (* and a netlink socket *)
   | Some (FdEventfd _) => check_ret_only eff (errno_ret EINVAL) m []  (* no type bits: not S_ISREG *)
   | Some (FdPipe _ _) => check_ret_only eff (errno_ret EINVAL) m []  (* S_IFIFO, not S_ISREG *)
   | Some (FdDevNull _ _) => check_ret_only eff (errno_ret EINVAL) m []  (* S_IFCHR, not S_ISREG *)
@@ -2279,7 +2280,7 @@ Proof.
   destruct ((bv_signed len <? 0)%Z) eqn:Hneg.
   { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     apply pure_ok. }
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          (eapply bind_ok0; [apply get_model_ok|]); cbv beta iota; srw Hfd;
          apply pure_ok).
@@ -2311,7 +2312,7 @@ Proof.
   unfold check_ftruncate in H. unfold ftruncate_spec.
   destruct ((bv_signed len <? 0)%Z) eqn:Hneg.
   { now apply check_ret_only_no_unmodeled in H. }
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (now apply check_ret_only_no_unmodeled in H).
   4: { destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag.
        { eapply bind_unmodeled2; [apply get_model_ok|]; cbv beta iota;
@@ -2342,7 +2343,7 @@ Proof.
   unfold ftruncate_spec in H. unfold check_ftruncate. sys_unfold.
   cbv iota in H. inv_ok.
   destruct ((bv_signed len <? 0)%Z) eqn:Hneg; hall Hneg; inv_ok;
-    try (destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+    try (destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
          hall Hfd; inv_ok);
     try (destruct (fs_lookup (m_fs m) p) as [data|] eqn:Hfs; hall Hfs; inv_ok);
     try (destruct (negb (modeled_truncate_gap data len)) eqn:Hgap; hall Hgap;
@@ -2362,7 +2363,7 @@ Proof.
   unfold ftruncate_spec in H. unfold check_ftruncate. sys_unfold.
   cbv iota in H. inv_ok.
   destruct ((bv_signed len <? 0)%Z) eqn:Hneg; hall Hneg; inv_ok;
-    try (destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+    try (destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
          hall Hfd; inv_ok);
     try (destruct (fs_lookup (m_fs m) p) as [data|] eqn:Hfs; hall Hfs; inv_ok);
     try (destruct (negb (modeled_truncate_gap data len)) eqn:Hgap; hall Hgap;

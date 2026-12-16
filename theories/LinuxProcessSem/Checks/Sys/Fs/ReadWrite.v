@@ -1675,7 +1675,7 @@ Definition check_read (i : SyscallInput) (fd buf count : word)
       if negb (access_okb buf (bv_unsigned count))
       then check_ret_only eff (errno_ret EFAULT) m []   (* [vfs_read]'s [access_ok] *)
       else check_eventfd_read fd ctx buf count i eff m
-  | Some (FdDgram _) => CheckUnmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => CheckUnmodeled
       (* an unconnected datagram socket's read waits: [ReadWrite.read_spec] *)
   | Some (FdAnon id af) =>
       (* the [FdFileRW] arm above on the descriptor's own contents and
@@ -1996,7 +1996,7 @@ Definition check_write (i : SyscallInput) (fd buf count : word)
       if negb (access_okb buf (bv_unsigned count))
       then check_ret_only eff (errno_ret EFAULT) m []   (* [vfs_write]'s [access_ok] *)
       else check_eventfd_write fd ctx buf count i eff m
-  | Some (FdDgram _) => CheckUnmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => CheckUnmodeled
       (* a send with no address on an unconnected datagram socket:
          [ReadWrite.write_spec] *)
   | Some (FdAnon id af) =>
@@ -2038,7 +2038,7 @@ Proof.
   intros i fd buf count eff m m' evs H.
   unfold check_read in H. unfold read_spec.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null: -EBADF without FMODE_READ, else the range verdict and 0 *)
       destruct rd; cbn [negb] in H; cbv beta iota in H;
         [ unfold check_access_ok_zero in H;
@@ -2121,6 +2121,7 @@ Proof.
         apply bv_eqb_eq in HA; subst a. apply listN_eqb_eq in HB; subst bs'.
         apply bv_eqb_eq in HC; subst ret.
         eapply bind_ok0; [apply modify_ok|]. apply pure_ok. }
+  9:{ (* netlink socket: declined *) cbv beta iota in H. discriminate H. }
   - (* channel *)
     destruct (negb (w_is0 ch)) eqn:Hm.
     { (* write-only channel: -EBADF *)
@@ -2472,7 +2473,7 @@ Proof.
   intros i fd buf count eff m H.
   unfold check_read in H. unfold read_spec.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ destruct rd; cbn [negb] in H; cbv beta iota in H;
         [ unfold check_access_ok_zero in H;
           destruct (access_okb buf (bv_unsigned count)) | ];
@@ -2535,6 +2536,10 @@ Proof.
              apply unmodeled_intro.
           -- (* nothing writable at all: -EFAULT, never [CheckUnmodeled] *)
              now apply check_ret_only_no_unmodeled in H. }
+  9:{ (* netlink socket: declined on both sides *)
+      eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
+      eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
+      srw Hfd. apply unmodeled_intro. }
   - (* channel: no fail-closed error remains *)
     destruct (negb (w_is0 ch)) eqn:Hm.
     { now apply check_ret_only_no_unmodeled in H. }
@@ -2763,7 +2768,7 @@ Proof.
   unfold read_spec in H. unfold check_read. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok.
   - destruct (negb (w_is0 ch)) eqn:Hm; hall Hm; inv_ok; [reflexivity|].
     destruct (negb (access_okb buf (bv_unsigned count))) eqn:Hn; hall Hn; inv_ok.
@@ -2950,7 +2955,7 @@ Proof.
   unfold read_spec in H. unfold check_read. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try discriminate.
   - destruct (negb (w_is0 ch)) eqn:Hm; hall Hm; inv_ok; try discriminate.
@@ -3080,6 +3085,8 @@ Proof.
         as [bs0|] eqn:Hw; hall Hw; inv_ok; try discriminate.
       destruct (read_bytes_map (in_wmem i) buf (Z_to_bv 64 1)) as [w1|] eqn:Hw1;
         hall Hw1; inv_ok; try discriminate; reflexivity.
+  - (* netlink socket: declined on both sides *)
+    reflexivity.
 Qed.
 
 (* ----------------------------------------------------------------- write *)
@@ -3093,7 +3100,7 @@ Proof.
   unfold write_spec, write_range_gate, write_file_tail, write_fault_keep,
     write_ledger.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null: -EBADF without FMODE_WRITE, the range gate, the range
          verdict, then the clamped count *)
       destruct wr; cbn [negb] in H; cbv beta iota in H;
@@ -3183,6 +3190,7 @@ Proof.
           ok_zero_cases H buf count; [discriminate|].
           apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->).
           apply pure_ok. }
+  9:{ (* netlink socket: declined *) cbv beta iota in H. discriminate H. }
   - (* channel *)
     destruct (w_is0 ch) eqn:Hm.
     { (* stdin is read-only: -EBADF *)
@@ -3513,7 +3521,7 @@ Proof.
   unfold check_write in H. unfold write_spec, write_range_gate,
     write_file_tail, write_fault_keep, write_ledger.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ destruct wr; cbn [negb] in H; cbv beta iota in H;
         [ destruct (modeled_rw_range buf count) eqn:Hg; cbn [negb] in H;
           cbv beta iota in H;
@@ -3585,6 +3593,10 @@ Proof.
               [ apply unmodeled_intro
               | now apply check_ret_only_no_unmodeled in H ]. }
           apply unmodeled_intro. }
+  9:{ (* netlink socket: declined on both sides *)
+      eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
+      eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
+      srw Hfd. apply unmodeled_intro. }
   - destruct (w_is0 ch) eqn:Hm.
     { now apply check_ret_only_no_unmodeled in H. }
     destruct (negb (modeled_rw_range buf count)) eqn:Hn.
@@ -3806,7 +3818,7 @@ Proof.
   unfold check_write. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok.
   - destruct (w_is0 ch) eqn:Hm; hall Hm; inv_ok;
       [cbn; try rewrite bv_eqb_refl; try rewrite Z.eqb_refl; reflexivity|].
@@ -4008,7 +4020,7 @@ Proof.
   unfold check_write. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try discriminate.
   - destruct (w_is0 ch) eqn:Hm; hall Hm; inv_ok; try discriminate.
@@ -4162,6 +4174,8 @@ Proof.
                            (write_source (in_mem i) buf count))) eqn:Hk;
          hall Hk; inv_ok; try discriminate.
     all: reflexivity.
+  - (* netlink socket: declined on both sides *)
+    reflexivity.
 Qed.
 
 (* ---------------------------------------------------------------- writev *)
@@ -4183,7 +4197,7 @@ Definition check_pread64 (i : SyscallInput) (fd buf count pos : word)
   | Some (FdSocket _) => check_ret_only eff (errno_ret ESPIPE) m []
   | Some (FdStream _ _ _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* a socket file too: [stream_open] in [sock_alloc_file] *)
-  | Some (FdDgram _) => check_ret_only eff (errno_ret ESPIPE) m []
+  | Some (FdDgram _) | Some (FdNetlink _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* a socket file: [stream_open] in [sock_alloc_file] *)
   | Some (FdEventfd _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* an anonymous-inode file never gets FMODE_PREAD *)
@@ -4252,7 +4266,7 @@ Definition check_pwrite64 (i : SyscallInput) (fd buf count pos : word)
   | Some (FdSocket _) => check_ret_only eff (errno_ret ESPIPE) m []
   | Some (FdStream _ _ _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* a socket file: no -EPIPE and no SIGPIPE through pwrite *)
-  | Some (FdDgram _) => check_ret_only eff (errno_ret ESPIPE) m []
+  | Some (FdDgram _) | Some (FdNetlink _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* a socket file: [stream_open] in [sock_alloc_file] *)
   | Some (FdEventfd _) => check_ret_only eff (errno_ret ESPIPE) m []
       (* no FMODE_PWRITE, for the pread64 arm's reason *)
@@ -4327,7 +4341,7 @@ Proof.
   { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     apply pure_ok. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   - (* channel: no FMODE_PREAD *)
     apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     eapply bind_ok0; [apply input_ok|]. cbv beta.
@@ -4480,6 +4494,10 @@ Proof.
     eapply bind_ok0; [apply get_model_ok|]. cbv beta iota. srw Hfd. apply pure_ok.
   - (* unnamed file: declined, so never [CheckOk] *)
     cbv beta iota in H. discriminate H.
+  - (* netlink socket: a socket file, -ESPIPE *)
+    apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
+    eapply bind_ok0; [apply input_ok|]. cbv beta.
+    eapply bind_ok0; [apply get_model_ok|]. cbv beta iota. srw Hfd. apply pure_ok.
   - (* no such descriptor *)
     apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     eapply bind_ok0; [apply input_ok|]. cbv beta.
@@ -4495,7 +4513,7 @@ Proof.
   destruct (ppos_einvalb pos) eqn:Hpos.
   { now apply check_ret_only_no_unmodeled in H. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (now apply check_ret_only_no_unmodeled in H).
   - (* readable file: the two declines *)
     destruct (negb (access_okb buf (bv_unsigned count))) eqn:Hn.
@@ -4592,7 +4610,7 @@ Proof.
   { cbv iota in H. inv_ok. cbn; rewrite bv_eqb_refl; reflexivity. }
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (cbn; rewrite bv_eqb_refl; reflexivity).
   - (* readable file *)
@@ -4660,7 +4678,7 @@ Proof.
   destruct (ppos_einvalb pos) eqn:Hpos; [cbv iota in H; inv_ok|].
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate.
   - destruct (negb (access_okb buf (bv_unsigned count))) eqn:Hn; hall Hn; inv_ok;
       try discriminate.
@@ -4723,7 +4741,7 @@ Proof.
   { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     apply pure_ok. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          eapply bind_ok0; [apply input_ok|]; cbv beta;
          (eapply bind_ok0; [apply get_model_ok|]); cbv beta iota; srw Hfd;
@@ -4872,7 +4890,7 @@ Proof.
   destruct (ppos_einvalb pos) eqn:Hpos.
   { now apply check_ret_only_no_unmodeled in H. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (now apply check_ret_only_no_unmodeled in H).
   (* the APPEND arm declines on both sides, for the reason
      [ReadWrite.pwrite64_spec] gives: the position pwrite64 named is
@@ -4995,7 +5013,7 @@ Proof.
   { cbv iota in H. inv_ok. cbn; rewrite bv_eqb_refl; reflexivity. }
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (cbn; rewrite bv_eqb_refl; reflexivity).
   (* Two goals survive: the write-only file arm and the O_RDWR one.
@@ -5093,7 +5111,7 @@ Proof.
   destruct (ppos_einvalb pos) eqn:Hpos; [cbv iota in H; inv_ok|].
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate.
   (* three goals survive: the write-only file arm, the APPEND arm where
      both sides decline outright, and the O_RDWR arm, which is the
@@ -5483,7 +5501,7 @@ Definition check_writev (i : SyscallInput) (fd iov iovcnt : word)
             (* the per-segment [eventfd_write] loop is declined:
                [ReadWrite.writev_spec] *)
       end
-  | Some (FdDgram _) => CheckUnmodeled   (* declined whole, as the scalar write is *)
+  | Some (FdDgram _) | Some (FdNetlink _) => CheckUnmodeled   (* declined whole, as the scalar write is *)
   | Some (FdAnon id af) =>
       (* the file arms above with [check_write]'s two unnamed-file middles,
          behind [vfs_writev]'s FMODE_WRITE test; [rw_pos_einvalb] reads
@@ -5547,7 +5565,7 @@ Proof.
     write_fault_keep, writev_ledger.
   unfold writev_gathered in H |- *.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null: -EBADF without FMODE_WRITE, else the import's answer *)
       destruct wr.
       2:{ apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
@@ -5637,6 +5655,7 @@ Proof.
             (len_word (gather_prefix (in_mem i) (cap_iovecs iovs))) [] [])).
       eapply bind_ok0; [apply modify_ok|].
       apply record_copyins_ok_empty; [reflexivity|apply pure_ok]. }
+  9:{ (* netlink socket: declined *) cbv beta iota in H. discriminate H. }
   - (* channel *)
     destruct (w_is0 ch) eqn:Hm.
     { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
@@ -5855,7 +5874,7 @@ Proof.
     write_fault_keep, writev_ledger.
   unfold writev_gathered in H |- *.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ destruct wr.
       2:{ now apply check_ret_only_no_unmodeled in H. }
       cbn [negb] in H. cbv iota in H.
@@ -5922,6 +5941,8 @@ Proof.
         eqn:Hae; cbv beta iota in H |- *.
       { unfold writev_buf_gap. apply unmodeled_intro. }
       now apply check_ret_only_copyins_no_unmodeled in H. }
+  9:{ (* netlink socket: declined on both sides *)
+      wv_open_unmodeled Hfd. unfold writev_buf_gap. apply unmodeled_intro. }
   - destruct (w_is0 ch) eqn:Hm.
     { now apply check_ret_only_no_unmodeled in H. }
     destruct (import_iovecs (in_mem i) iov (iovcnt32 iovcnt)) as [iovs| |] eqn:Hiv;
@@ -6075,7 +6096,7 @@ Proof.
   unfold writev_gathered in H |- *.
   unfold writev_buf_gap in H. sys_unfold. cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok.
   - destruct (w_is0 ch) eqn:Hm; hall Hm; inv_ok.
     { cbn; try rewrite bv_eqb_refl; try rewrite Z.eqb_refl; reflexivity. }
@@ -6280,7 +6301,7 @@ Proof.
   unfold writev_gathered in H |- *.
   unfold writev_buf_gap in H. sys_unfold. cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try discriminate.
   - destruct (w_is0 ch) eqn:Hm; hall Hm; inv_ok; try discriminate.
@@ -6432,6 +6453,8 @@ Proof.
     destruct (addr_is_error_b (len_word (gather_prefix (in_mem i) (cap_iovecs iovs))))
       eqn:Hae; hall Hae; inv_ok; try discriminate.
     reflexivity.
+  - (* netlink socket: declined on both sides *)
+    reflexivity.
 Qed.
 
 (* -------------------------------------------------------------- pwritev2 *)
@@ -6501,7 +6524,7 @@ Definition check_pwritev2 (i : SyscallInput) (fd iov iovcnt pos_l pos_h flags : 
   | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
   | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
   | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-  | Some (FdDgram _) => CheckUnmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => CheckUnmodeled
       (* declined: [ReadWrite.pwritev2_spec] *)
   end.
 
@@ -6523,7 +6546,7 @@ Proof.
   { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     apply pure_ok. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (cbv beta iota in H; discriminate H).
   2:{ apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
       wv_open Hfd. apply pure_ok. }
@@ -6598,7 +6621,7 @@ Proof.
   destruct (ppos_einvalb pos_l) eqn:Hpos; cbv beta iota in H |- *.
   { now apply check_ret_only_no_unmodeled in H. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (now apply check_ret_only_no_unmodeled in H);
     try (wv_open_unmodeled Hfd; apply unmodeled_intro).
   cbv beta iota in H.
@@ -6657,7 +6680,7 @@ Proof.
   destruct (ppos_einvalb pos_l) eqn:Hpos; hall Hpos; inv_ok.
   { cbn; try rewrite bv_eqb_refl; reflexivity. }
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok.
   2:{ cbn; try rewrite bv_eqb_refl; try rewrite Z.eqb_refl; reflexivity. }
   destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag; hall Hag; inv_ok.
@@ -6711,7 +6734,7 @@ Proof.
     [reflexivity|].
   destruct (ppos_einvalb pos_l) eqn:Hpos; hall Hpos; inv_ok; try discriminate.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p off|p off|p off|p off| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate; try reflexivity.
   destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag; hall Hag; inv_ok;
     [reflexivity|].
@@ -7758,7 +7781,7 @@ Definition check_lseek (fd off whence : word) (eff : SyscallEffect) (m : Model)
              [ksys_lseek] decides first *)
       | FdStream _ _ _ => check_ret_only eff (errno_ret ESPIPE) m []
           (* a socket file: the [FdSocket] arm's -ESPIPE *)
-      | FdDgram _ => check_ret_only eff (errno_ret ESPIPE) m []
+      | FdDgram _ | FdNetlink _ => check_ret_only eff (errno_ret ESPIPE) m []
           (* a socket file: [stream_open] clears FMODE_LSEEK *)
       | FdEventfd _ => check_ret_only eff (Z_to_bv 64 0) m []
           (* [noop_llseek] over an [f_pos] that stays 0 *)
@@ -7857,7 +7880,7 @@ Proof.
   (* the whence gate precedes the fd's KIND on both sides, but follows
      the fd lookup: [ksys_lseek]'s order *)
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ (* /dev/null: -EINVAL past SEEK_MAX, else [null_lseek]'s 0 *)
       destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw;
         apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
@@ -7902,6 +7925,11 @@ Proof.
       + apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
         eapply bind_ok0; [apply get_model_ok|]. cbv beta iota.
         srw Hfd. srw Hag. srw Hbase. srw Hdst. apply pure_ok. }
+  9:{ (* netlink socket: -EINVAL past SEEK_MAX, -ESPIPE otherwise *)
+      destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw;
+        apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
+        (eapply bind_ok0; [apply get_model_ok|]); cbv beta iota;
+        srw Hfd; try rewrite Hw; cbv beta iota; apply pure_ok. }
   - (* channel: -EINVAL past SEEK_MAX, -ESPIPE otherwise *)
     destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw;
       apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
@@ -7999,7 +8027,7 @@ Proof.
   intros fd off whence eff m i H.
   unfold check_lseek in H. unfold lseek_spec.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd.
+    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd.
   9:{ destruct ((SEEK_MAX <? bv_unsigned whence)%Z);
         now apply check_ret_only_no_unmodeled in H. }
   9:{ destruct ((SEEK_MAX <? bv_unsigned whence)%Z);
@@ -8023,6 +8051,8 @@ Proof.
           now apply check_ret_only_no_unmodeled in H.
       + eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
         srw Hfd. srw Hag. srw Hbase. apply unmodeled_intro. }
+  9:{ destruct ((SEEK_MAX <? bv_unsigned whence)%Z);
+        now apply check_ret_only_no_unmodeled in H. }
   - destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw;
       now apply check_ret_only_no_unmodeled in H.
   - destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw.
@@ -8096,7 +8126,7 @@ Proof.
   unfold lseek_spec in H. unfold check_lseek. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw; hall Hw; inv_ok);
     try (destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag; hall Hag; inv_ok);
@@ -8117,7 +8147,7 @@ Proof.
   unfold lseek_spec in H. unfold check_lseek. sys_unfold.
   cbv iota in H. inv_ok.
   destruct (fd_lookup (m_fds m) fd)
-    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af]|] eqn:Hfd;
+    as [[ch|p cur|p cur|p cur|p cur| |sk|id w|rd wr| |sid side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (destruct ((SEEK_MAX <? bv_unsigned whence)%Z) eqn:Hw; hall Hw; inv_ok);
     try (destruct (negb (anon_agree (m_fds m) aid af)) eqn:Hag; hall Hag; inv_ok);

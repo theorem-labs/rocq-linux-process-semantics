@@ -544,14 +544,19 @@ Record FinProcInput := mkFinProcInput {
        measure shape while leaving it in reach of the equivalence
        shapes, and would make [finite_input_surjection] false, since a
        launch that ignores SIGPIPE is as finite as one that does not *);
-  fin_sigpipe_terminal : bool
+  fin_sigpipe_terminal : bool;
     (* whether the model follows a SIGPIPE at SIG_DFL into the death it
        causes, mirroring [State.in_sigpipe_terminal] and appended LAST
        as that field is.  A FIELD RATHER THAN A PIN for the same reason
        as the two above: [Run.valid_input] pins it to [false], but
        [Run.valid_input_sigpipe_kills] and [Run.valid_input_channel_closed]
        pin it to [true], and a launch that declares the death is as
-       finite as one that does not *)
+       finite as one that does not *);
+  fin_ifaces : list Iface
+    (* the launch environment's network interfaces, mirroring
+       [State.in_ifaces] and appended LAST as that field is.
+       [Run.valid_input] has no clause on it, and every interface set is
+       as finite as any other *)
 }.
 
 (** The process input a [FinProcInput] denotes.  Built with
@@ -567,7 +572,7 @@ Definition to_proc_input (f : FinProcInput) : ProcInput :=
               (stream_of_list_then (fin_urandom f) State.default_urandom)
               (fin_tmp f) (fin_kernel f) (fin_execfn f)
               (fin_channel_reader f) (fin_sigpipe_default f)
-              (fin_sigpipe_terminal f).
+              (fin_sigpipe_terminal f) (fin_ifaces f).
 
 (** Validity of a finite input is validity of the input it denotes —
     [Run.valid_input] and nothing else.  Deliberately not a new
@@ -687,7 +692,7 @@ Definition fin_core (f : FinProcInput) : FinCore :=
   mkFinCore (fin_argv f) (fin_envp f) (fin_image_fs f) (fin_stdin f).
 
 (** The core forgets the LAUNCH ENVIRONMENT and nothing else: the core
-    together with the fifteen fields outside it determines the record.
+    together with the seventeen fields outside it determines the record.
     This is what makes "the input proper, quotiented by the launch
     environment" an accurate description of [fin_core] rather than a
     hopeful one, and it is the statement to re-check if a future field
@@ -749,13 +754,20 @@ Definition fin_core (f : FinProcInput) : FinCore :=
     under-approximating it, and the measure library -- written over
     [mkFinCore argv envp fs stdin] -- is untouched.
 
-    [fin_sigpipe_default] is the latest, and lands OUTSIDE the core
-    with [fin_abort_terminal], for the same kind of reason: whether the
+    [fin_sigpipe_default] lands OUTSIDE the core with
+    [fin_abort_terminal], for the same kind of reason: whether the
     launcher left SIGPIPE at SIG_DFL is the task's stance on the launch
     ([State.in_sigpipe_default]), not input the program is asked to
     process.  Two records that differ only in it are one charge in
     [Measure.weight_bound_T], the over-approximation [fin_tmp] already
-    makes. *)
+    makes.
+
+    [fin_ifaces] is the latest, and lands on the ENVIRONMENT side with
+    [fin_net]: which network devices the namespace holds is a fact about
+    the machine the process is launched on, read through the
+    NETLINK_ROUTE dumps and SIOCGIFINDEX as the accept queue is read
+    through [accept].  Two records that differ only in it are one charge
+    in [Measure.weight_bound_T], the same over-approximation. *)
 Lemma fin_core_env_eq : forall f g,
   fin_core f = fin_core g ->
   fin_tmp f = fin_tmp g ->
@@ -772,17 +784,18 @@ Lemma fin_core_env_eq : forall f g,
   fin_channel_reader f = fin_channel_reader g ->
   fin_sigpipe_default f = fin_sigpipe_default g ->
   fin_sigpipe_terminal f = fin_sigpipe_terminal g ->
+  fin_ifaces f = fin_ifaces g ->
   f = g.
 Proof.
-  intros [a1 e1 fs1 s1 u1 g1 gs1 n1 nf1 sm1 hc1 ab1 va1 r1 tm1 kb1 xf1 cr1 sd1 st1]
-         [a2 e2 fs2 s2 u2 g2 gs2 n2 nf2 sm2 hc2 ab2 va2 r2 tm2 kb2 xf2 cr2 sd2 st2]
-    Hcore Htm Hr Hu Hg Hgs Hn Hnf Hsm Hhc Hab Hva Hkb Hxf Hcr Hsd Hst.
+  intros [a1 e1 fs1 s1 u1 g1 gs1 n1 nf1 sm1 hc1 ab1 va1 r1 tm1 kb1 xf1 cr1 sd1 st1 if1]
+         [a2 e2 fs2 s2 u2 g2 gs2 n2 nf2 sm2 hc2 ab2 va2 r2 tm2 kb2 xf2 cr2 sd2 st2 if2]
+    Hcore Htm Hr Hu Hg Hgs Hn Hnf Hsm Hhc Hab Hva Hkb Hxf Hcr Hsd Hst Hif.
   unfold fin_core in Hcore.
   cbn [fin_argv fin_envp fin_image_fs fin_tmp fin_stdin fin_urandom fin_uid fin_gid fin_groups fin_net
        fin_nofile fin_sigmask fin_hwcap fin_abort_terminal fin_va_size
        fin_kernel fin_execfn fin_channel_reader fin_sigpipe_default
-       fin_sigpipe_terminal]
-    in Hcore, Htm, Hr, Hu, Hg, Hgs, Hn, Hnf, Hsm, Hhc, Hab, Hva, Hkb, Hxf, Hcr, Hsd, Hst.
+       fin_sigpipe_terminal fin_ifaces]
+    in Hcore, Htm, Hr, Hu, Hg, Hgs, Hn, Hnf, Hsm, Hhc, Hab, Hva, Hkb, Hxf, Hcr, Hsd, Hst, Hif.
   injection Hcore as Ha He Hfs Hs.
   subst. reflexivity.
 Qed.
@@ -829,7 +842,7 @@ Proof.
                      (fin_abort_terminal f) (fin_va_size f)
                      (fin_urandom f) (fin_tmp f) (fin_kernel f) (fin_execfn f)
                      (fin_channel_reader f) (fin_sigpipe_default f)
-                     (fin_sigpipe_terminal f)).
+                     (fin_sigpipe_terminal f) (fin_ifaces f)).
   split; [| split].
   - intros n. reflexivity.
   - intros m n Heq.
@@ -885,20 +898,20 @@ Lemma to_proc_input_inj : forall f g,
   fin_urandom f = fin_urandom g ->
   f = g.
 Proof.
-  intros [a1 e1 fs1 s1 u1 g1 gs1 n1 nf1 sm1 hc1 ab1 va1 r1 tm1 kb1 xf1 cr1 sd1 st1]
-         [a2 e2 fs2 s2 u2 g2 gs2 n2 nf2 sm2 hc2 ab2 va2 r2 tm2 kb2 xf2 cr2 sd2 st2] H Hr.
+  intros [a1 e1 fs1 s1 u1 g1 gs1 n1 nf1 sm1 hc1 ab1 va1 r1 tm1 kb1 xf1 cr1 sd1 st1 if1]
+         [a2 e2 fs2 s2 u2 g2 gs2 n2 nf2 sm2 hc2 ab2 va2 r2 tm2 kb2 xf2 cr2 sd2 st2 if2] H Hr.
   cbn [fin_urandom] in Hr.
   unfold to_proc_input in H.
   cbn [fin_argv fin_envp fin_image_fs fin_tmp fin_stdin fin_urandom fin_uid fin_gid fin_groups fin_net
        fin_nofile fin_sigmask fin_kernel fin_execfn fin_channel_reader
-       fin_sigpipe_default fin_sigpipe_terminal]
+       fin_sigpipe_default fin_sigpipe_terminal fin_ifaces]
     in H.
-  (* the constructor's order, with the seven TRAILING DECLARATION fields
+  (* the constructor's order, with the eight TRAILING DECLARATION fields
      last: argv, envp, image, stdin, the ids, the queue, the limits, the
      declarations, then [in_urandom], [in_tmp], [in_kernel],
-     [in_execfn], [in_channel_reader], [in_sigpipe_default] and
-     [in_sigpipe_terminal] *)
-  injection H as Ha He Hfs Hs Hu Hg Hgs Hn Hnf Hsm Hhc Hab Hva _ Htm Hkb Hxf Hcr Hsd Hst.
+     [in_execfn], [in_channel_reader], [in_sigpipe_default],
+     [in_sigpipe_terminal] and [in_ifaces] *)
+  injection H as Ha He Hfs Hs Hu Hg Hgs Hn Hnf Hsm Hhc Hab Hva _ Htm Hkb Hxf Hcr Hsd Hst Hif.
   apply stream_of_list_inj in Hs.
   subst. reflexivity.
 Qed.
@@ -913,13 +926,14 @@ Proof.
   pose (base := mkFinProcInput [] [] []
                   [] (Z_to_bv 64 0) (Z_to_bv 64 0) [] net_silent
                   (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) false Sv48 [] []
-                  State.default_kernel State.default_execfn true true false).
+                  State.default_kernel State.default_execfn true true false
+                  default_ifaces).
   exists base.
   exists (mkFinProcInput [] [] []
             [] (Z_to_bv 64 0) (Z_to_bv 64 0) [] net_silent
             (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) false Sv48
             [Z_to_bv 8 0] [] State.default_kernel State.default_execfn true true
-            false).
+            false default_ifaces).
   split.
   - intro Hc. apply (f_equal fin_urandom) in Hc.
     unfold base in Hc. cbn [fin_urandom] in Hc. discriminate Hc.
@@ -927,7 +941,7 @@ Proof.
     cbn [fin_argv fin_envp fin_image_fs fin_stdin fin_urandom fin_uid
          fin_gid fin_groups fin_net fin_nofile fin_sigmask fin_hwcap
          fin_abort_terminal fin_va_size fin_tmp fin_kernel fin_execfn
-         fin_channel_reader fin_sigpipe_default fin_sigpipe_terminal
+         fin_channel_reader fin_sigpipe_default fin_sigpipe_terminal fin_ifaces
          stream_of_list_then].
     unfold State.default_urandom. now rewrite <- State.stream_const_unfold.
 Qed.
@@ -939,21 +953,21 @@ Qed.
 Lemma finite_input_surjection : forall inp,
   finite_input inp -> exists f, inp = to_proc_input f.
 Proof.
-  (* [State.ProcInput]'s constructor order, the seven TRAILING
+  (* [State.ProcInput]'s constructor order, the eight TRAILING
      DECLARATION fields last: argv, envp, image, stdin, ids, queue,
      limits, declarations, then [in_urandom], [in_tmp], [in_kernel],
-     [in_execfn], [in_channel_reader], [in_sigpipe_default] and
-     [in_sigpipe_terminal] *)
-  intros [a e fs s u g gs n nf sm hc ab va r tm kb xf cr sd st] Hfin.
+     [in_execfn], [in_channel_reader], [in_sigpipe_default],
+     [in_sigpipe_terminal] and [in_ifaces] *)
+  intros [a e fs s u g gs n nf sm hc ab va r tm kb xf cr sd st ifs] Hfin.
   unfold finite_input in Hfin. cbn [in_stdin in_urandom] in Hfin.
   destruct Hfin as [Hfin [lr Hlr]].
   destruct (finite_stream_of_list _ Hfin) as [l Hl].
-  exists (mkFinProcInput a e fs l u g gs n nf sm hc ab va lr tm kb xf cr sd st).
+  exists (mkFinProcInput a e fs l u g gs n nf sm hc ab va lr tm kb xf cr sd st ifs).
   unfold to_proc_input.
   cbn [fin_argv fin_envp fin_image_fs fin_tmp fin_stdin fin_urandom fin_uid fin_gid fin_groups fin_net
        fin_nofile fin_sigmask fin_hwcap fin_abort_terminal fin_va_size
        fin_kernel fin_execfn fin_channel_reader fin_sigpipe_default
-       fin_sigpipe_terminal].
+       fin_sigpipe_terminal fin_ifaces].
   rewrite Hl, Hlr. reflexivity.
 Qed.
 
@@ -1014,7 +1028,7 @@ Lemma valid_input_stdin_irrelevant : forall inp s,
                  (in_nofile inp) (in_sigmask inp) (in_hwcap inp) (in_abort_terminal inp) (in_va_size inp)
                  (in_urandom inp) (in_tmp inp) (in_kernel inp) (in_execfn inp)
                  (in_channel_reader inp) (in_sigpipe_default inp)
-                 (in_sigpipe_terminal inp)).
+                 (in_sigpipe_terminal inp) (in_ifaces inp)).
 Proof. intros inp s H. exact H. Qed.
 
 (** THE RANDOM DEVICE'S STREAM IS NOT LIKE STANDARD INPUT.
@@ -1037,7 +1051,7 @@ Lemma valid_input_urandom_endless_irrelevant : forall inp r,
                  (in_nofile inp) (in_sigmask inp) (in_hwcap inp) (in_abort_terminal inp) (in_va_size inp)
                  r (in_tmp inp) (in_kernel inp) (in_execfn inp)
                  (in_channel_reader inp) (in_sigpipe_default inp)
-                 (in_sigpipe_terminal inp)).
+                 (in_sigpipe_terminal inp) (in_ifaces inp)).
 Proof.
   intros inp r H Hr.
   (* NO CONJUNCT COUNT.  [valid_input] grows a conjunct whenever the
@@ -1068,7 +1082,7 @@ Lemma valid_fin_input_stdin_irrelevant : forall f l,
                      (fin_nofile f) (fin_sigmask f) (fin_hwcap f) (fin_abort_terminal f) (fin_va_size f)
                      (fin_urandom f) (fin_tmp f) (fin_kernel f) (fin_execfn f)
                      (fin_channel_reader f) (fin_sigpipe_default f)
-                     (fin_sigpipe_terminal f)).
+                     (fin_sigpipe_terminal f) (fin_ifaces f)).
 Proof. intros f l H. exact H. Qed.
 
 (** And the byte list in [fin_urandom] is unconstrained too — even
@@ -1096,7 +1110,7 @@ Lemma valid_input_tmp_arbitrary : forall inp t,
                  (in_abort_terminal inp) (in_va_size inp) (in_urandom inp) t
                  (in_kernel inp) (in_execfn inp)
                  (in_channel_reader inp) (in_sigpipe_default inp)
-                 (in_sigpipe_terminal inp)).
+                 (in_sigpipe_terminal inp) (in_ifaces inp)).
 Proof.
   intros inp t Him H. unfold valid_input in H |- *.
   destruct H as (Ha & He & _ & Hrest).
@@ -1113,7 +1127,7 @@ Lemma valid_fin_input_urandom_irrelevant : forall f l,
                      (fin_nofile f) (fin_sigmask f) (fin_hwcap f) (fin_abort_terminal f) (fin_va_size f)
                      l (fin_tmp f) (fin_kernel f) (fin_execfn f)
                      (fin_channel_reader f) (fin_sigpipe_default f)
-                     (fin_sigpipe_terminal f)).
+                     (fin_sigpipe_terminal f) (fin_ifaces f)).
 Proof.
   intros f l H.
   (* Conjunct-count-free, as in [valid_input_urandom_endless_irrelevant]:
@@ -1153,7 +1167,7 @@ Definition inhabited_fin_input : FinProcInput :=
   mkFinProcInput [[]] [] [] [] (Z_to_bv 64 0) (Z_to_bv 64 0) [] net_silent
                  default_nofile (Z_to_bv 64 0) StackLayout.hwcap_rv64gc
                  false Sv48 [] [] State.default_kernel State.default_execfn
-                 true true false.
+                 true true false default_ifaces.
 
 (** THE FINITE-RECORD QUANTIFIER IS NOT EMPTY, which is the one the
     classifier and gated-size shapes are written over. *)
@@ -1229,14 +1243,14 @@ Lemma valid_input_not_finite : forall inp,
                  (in_nofile inp) (in_sigmask inp) (in_hwcap inp) (in_abort_terminal inp) (in_va_size inp)
                  (in_urandom inp) (in_tmp inp) (in_kernel inp) (in_execfn inp)
                  (in_channel_reader inp) (in_sigpipe_default inp)
-                 (in_sigpipe_terminal inp))
+                 (in_sigpipe_terminal inp) (in_ifaces inp))
   /\ ~ finite_input (mkProcInput_full (in_argv inp) (in_envp inp) (in_image_fs inp)
                       all_zeros
                       (in_uid inp) (in_gid inp) (in_groups inp) (in_net inp)
                       (in_nofile inp) (in_sigmask inp) (in_hwcap inp) (in_abort_terminal inp) (in_va_size inp)
                       (in_urandom inp) (in_tmp inp) (in_kernel inp) (in_execfn inp)
                       (in_channel_reader inp) (in_sigpipe_default inp)
-                      (in_sigpipe_terminal inp)).
+                      (in_sigpipe_terminal inp) (in_ifaces inp)).
 Proof.
   intros inp H. split.
   - apply valid_input_stdin_irrelevant, H.

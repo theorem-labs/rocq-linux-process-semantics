@@ -226,6 +226,36 @@
    --out StartStateDefconfigSeed2LongMoved.v
    --perturb-byte 7000 --sibling StartStateDefconfigSeed2Long)))
 
+; THE REAL-KERNEL NETLINK KNOWN ANSWER (tools/netlink_conformance).  Each
+; rule turns one capture -- the NETLINK_ROUTE dumps musl's getifaddrs and
+; if_nameindex take, and SIOCGIFINDEX of every interface name, on a real
+; kernel, beside `ip -j link` and `ip -j addr` of the same interfaces -- into
+; a Rocq file that states the interfaces as LPS terms and proves, by
+; computation with NetlinkKat.v, that every datagram reads as the model's
+; answer for them.  So each file compiles exactly when the model answers
+; those calls as that kernel did.  The control changes one address of one
+; dump and must compute to false.  The README in tools/netlink_conformance
+; says how a capture is made.
+(rule
+ (targets NetlinkKatCos61855.v)
+ (deps
+  %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+  netlink/linux-6.18.55-cos-x86_64.json)
+ (action
+  (run python3 %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+   netlink/linux-6.18.55-cos-x86_64.json
+   --out NetlinkKatCos61855.v)))
+
+(rule
+ (targets NetlinkKatCos61855Control.v)
+ (deps
+  %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+  netlink/linux-6.18.55-cos-x86_64.json)
+ (action
+  (run python3 %{project_root}/tools/netlink_conformance/kat_to_rocq.py
+   netlink/linux-6.18.55-cos-x86_64.json
+   --out NetlinkKatCos61855Control.v --control)))
+
 ; LinuxProcessSemantics.Common is a theory of its own (theories/Common/dune)
 ; and must be named here: VdsoReservedWitness.v requires AxSymExec3, AsanPlan
 ; and AsanPlanSound from it.  Its files are reachable by path without this

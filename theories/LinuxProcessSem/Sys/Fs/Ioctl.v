@@ -129,22 +129,33 @@ Definition tty_only_request (req : word) : bool :=
   bv_eqb req TIOCGWINSZ || bv_eqb req TIOCSWINSZ || bv_eqb req TIOCNOTTY ||
   bv_eqb req TIOCGPTN   || bv_eqb req TIOCSPTLCK.
 
-(** THE INTERFACE NAME [dev_ioctl] LOOKS UP IS "lo", read off the 40
-    bytes [ifr] that [get_user_ifreq] copied in.  [dev_ioctl]
-    (net/core/dev_ioctl.c, Linux v6.18.46) first forces
-    [ifr_name[IFNAMSIZ-1] = 0], then cuts the name at its first ':'
-    ([strchr], then [*colon = 0]) -- the alias syntax "lo:1" -- and
-    [dev_get_by_name_rcu] compares the resulting NUL-terminated string.
-    So the name looked up is "lo" exactly when byte 0 is 'l' (0x6c),
-    byte 1 is 'o' (0x6f), and byte 2 ends the string: a NUL, or the ':'
-    the cut turns into one.  Nothing past byte 2 is read; byte 15 is
-    the only one [dev_ioctl] could have changed, and index 2 is not it. *)
-Definition ifreq_names_lo (ifr : list byte) : bool :=
-  match ifr with
-  | b0 :: b1 :: b2 :: _ =>
-      (Z.eqb (bv_unsigned b0) 108 && Z.eqb (bv_unsigned b1) 111
-       && (Z.eqb (bv_unsigned b2) 0 || Z.eqb (bv_unsigned b2) 58))%bool
-  | _ => false
+(** The bytes of [bs] before the first byte [stop]. *)
+Fixpoint bytes_before (stop : Z) (bs : list byte) : list byte :=
+  match bs with
+  | [] => []
+  | b :: r => if Z.eqb (bv_unsigned b) stop then [] else b :: bytes_before stop r
+  end.
+
+(** THE INTERFACE NAME [dev_ioctl] LOOKS UP, read off the 40 bytes [ifr]
+    that [get_user_ifreq] copied in.  [dev_ioctl] (net/core/dev_ioctl.c,
+    Linux v6.18.46) forces [ifr_name[IFNAMSIZ-1] = 0], so the C string is
+    the bytes of 0 to 14 before the first NUL; it then cuts the string at
+    its first ':' ([strchr], then [*colon = 0]) -- the alias syntax
+    "lo:1" -- and [dev_get_by_name_rcu] compares what is left. *)
+Definition ifreq_name (ifr : list byte) : list byte :=
+  bytes_before 58 (bytes_before 0 (firstn 15 ifr)).
+
+(** The device [dev_get_by_name_rcu] (net/core/dev.c) finds under name
+    [n] in the interface set: [netdev_name_node_lookup_rcu] hashes every
+    name and alternative name of every device, and [strcmp] compares
+    them whole.  Names are unique in a namespace, so which match is
+    taken matters only for a list no namespace holds: the first. *)
+Fixpoint ifaces_find_name (ifs : list Iface) (n : list byte) : option Iface :=
+  match ifs with
+  | [] => None
+  | i :: r =>
+      if existsb (Fs.path_eqb n) (if_name i :: if_altnames i) then Some i
+      else ifaces_find_name r n
   end.
 
 (** The 40 bytes [put_user_ifreq] copies back after a SIOCGIFINDEX that
@@ -159,7 +170,9 @@ Definition ifreq_with_index (ifr : list byte) (idx : Z) : list byte :=
   firstn 15 ifr ++ [Z_to_bv 8 0] ++ word_le4 (Z_to_bv 64 idx) ++ skipn 20 ifr.
 
 (** [ioctl(fd, SIOCGIFINDEX, argp)] on an unconnected datagram socket
-    ([State.FdDgram]).  The path, Linux v6.18.46:
+    ([State.FdDgram]) or a NETLINK_ROUTE socket ([State.FdNetlink]),
+    answered from the interface set [ifs] ([State.m_ifaces]).  The path,
+    Linux v6.18.46:
 
     - [sock_ioctl] (net/socket.c) matches none of its own cases on
       0x8933 (it is outside the SIOCDEVPRIVATE and wireless ranges and
@@ -171,18 +184,20 @@ Definition ifreq_with_index (ifr : list byte) (idx : Z) : list byte :=
       requests, and its default hands the rest to [sk_ioctl]
       (net/core/sock.c), whose [sock_ioctl_out] asks [udp_ioctl]
       (net/ipv4/udp.c, [udpv6_prot]'s [.ioctl]), which knows SIOCOUTQ
-      and SIOCINQ and answers -ENOIOCTLCMD.  So both families fall to
-      [is_socket_ioctl_cmd] (include/linux/netdevice.h), which admits
-      0x8933 ([_IOC_TYPE] 0x89 = SOCK_IOC_TYPE).
+      and SIOCINQ and answers -ENOIOCTLCMD.  A netlink socket's
+      [netlink_ioctl] (net/netlink/af_netlink.c) answers -ENOIOCTLCMD
+      to every request.  So all three fall to [is_socket_ioctl_cmd]
+      (include/linux/netdevice.h), which admits 0x8933 ([_IOC_TYPE]
+      0x89 = SOCK_IOC_TYPE).
     - [get_user_ifreq] (net/socket.c) is one [copy_from_user] of the
       whole 40-byte [struct ifreq]: if any byte cannot be read, -EFAULT,
       with nothing changed and nothing written.  ([in_compat_syscall()]
       is false for a native riscv64 call.)
-    - [dev_ioctl] (net/core/dev_ioctl.c) cuts the name as
-      [ifreq_names_lo] says, calls [dev_load] -- which loads nothing for
-      a device that exists -- and [dev_ifsioc_locked], which looks the
-      name up in the caller's network namespace: -ENODEV for no such
-      device, else [ifr_ifindex = dev->ifindex] and 0.
+    - [dev_ioctl] (net/core/dev_ioctl.c) cuts the name ([ifreq_name]),
+      calls [dev_load] and [dev_ifsioc_locked], which looks the name up
+      in the caller's network namespace ([ifaces_find_name]): -ENODEV
+      for no such device, with nothing written ([sock_do_ioctl] copies
+      back only on 0), else [ifr_ifindex = dev->ifindex] and 0.
     - On 0, [put_user_ifreq] copies the 40 bytes back
       ([ifreq_with_index]); a destination that takes none of them is
       -EFAULT with nothing written, and the call is otherwise 0.  A
@@ -190,36 +205,31 @@ Definition ifreq_with_index (ifr : list byte) (idx : Z) : list byte :=
       would leave a prefix behind, as everywhere a copy can stop part
       way.
 
-    THE NAME "lo" IS THE ONLY ONE ANSWERED, and only through an
-    ENVIRONMENT ASSUMPTION: THE NETWORK NAMESPACE'S LOOPBACK DEVICE IS
-    NAMED "lo".  Given it, "lo" names the loopback -- interface names
-    are unique within a namespace, alternative names included -- and the
-    loopback's index is [LOOPBACK_IFINDEX], 1: [loopback_net_init]
-    (drivers/net/loopback.c) creates it under that name in every
-    namespace and stops the kernel ([BUG_ON], :222) if the index is not
-    1 (include/net/flow.h:25).  The assumption is needed because the
-    device can be RENAMED after creation, and another device can then
-    take the name; SCOPE.md lists it among the assumptions the model
-    does not check.  Every other name declines: which interfaces exist
-    is the environment's, so neither an index nor -ENODEV can be
-    asserted for it. *)
-Definition siocgifindex_spec (argp : word) (i : SyscallInput) : Sys SyscallEffect :=
+    EVERY NAME IS ANSWERED, an index or -ENODEV, since the interface set
+    is the input's ([State.in_ifaces]).  One premise is the
+    environment's: [dev_load] asks for a module named after an absent
+    device when the process holds CAP_NET_ADMIN or CAP_SYS_MODULE, and
+    such a module could create the device; SCOPE.md states that no
+    module the process can load creates a network device. *)
+Definition siocgifindex_spec (argp : word) (ifs : list Iface) (i : SyscallInput)
+    : Sys SyscallEffect :=
   match copy_bytes_map (in_mem i) argp IFREQ_SIZE with
   | None => err_ret EFAULT                     (* [get_user_ifreq]: nothing read, nothing changed *)
   | Some ifr =>
       record_copyins [(argp, Z.to_nat IFREQ_SIZE)]
-        (if negb (ifreq_names_lo ifr) then unmodeled
-           (* any other name: the interface table is the environment's *)
-         else
+        (match ifaces_find_name ifs (ifreq_name ifr) with
+         | None => err_ret ENODEV              (* [dev_ifsioc_locked]: no such device *)
+         | Some dev =>
          match read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE) with
          | Some _ =>
              pure (mkEffect (Z_to_bv 64 0)
-                     [(argp, ifreq_with_index ifr LOOPBACK_IFINDEX)] [])
+                     [(argp, ifreq_with_index ifr (if_index dev))] [])
          | None =>
              match read_bytes_map (in_wmem i) argp (Z_to_bv 64 1) with
              | None => err_ret EFAULT          (* [put_user_ifreq]: nothing lands *)
              | Some _ => unmodeled             (* lands a prefix: fail closed *)
              end
+         end
          end)
   end.
 
@@ -228,8 +238,9 @@ Definition siocgifindex_spec (argp : word) (i : SyscallInput) : Sys SyscallEffec
     model's channels and files are never terminals.  The answer is a
     constant because the kernel's is: a request no file implements is
     refused the same way whatever the file is.  One more request is
-    modeled on one kind: SIOCGIFINDEX on an unconnected datagram socket
-    ([State.FdDgram]), for the name "lo" only ([siocgifindex_spec]).
+    modeled on two kinds: SIOCGIFINDEX on an unconnected datagram socket
+    ([State.FdDgram]) and on a NETLINK_ROUTE socket ([State.FdNetlink]),
+    for every name, from the interface set ([siocgifindex_spec]).
     Any other request on an open fd is unmodeled: [unmodeled] (fail
     closed).
 
@@ -250,7 +261,7 @@ Definition siocgifindex_spec (argp : word) (i : SyscallInput) : Sys SyscallEffec
         FIOCLEX/FIONCLEX succeed and change the descriptor's
         close-on-exec flag; this model carries neither piece of state;
       - every request that writes its result through the third argument,
-        but SIOCGIFINDEX on a datagram socket.  The terminal requests
+        but SIOCGIFINDEX on a datagram or netlink socket.  The terminal requests
         qualify because -ENOTTY writes nothing; SIOCGIFINDEX qualifies
         because its write-back is the caller's own 40 bytes with one
         known index in them, which [siocgifindex_spec] reads off the
@@ -367,13 +378,14 @@ Definition ioctl_spec (fd req : word) : Sys SyscallEffect :=
          driver, which answers -EINVAL for them.  A real answer would
          be derived from that switch over a request word and a
          capability set; neither is written, so declined. *)
-  | Some (FdDgram _) =>
+  | Some (FdDgram _) | Some (FdNetlink _) =>
       if tty_only_request req then err_ret ENOTTY
-        (* the socket answer above, reached through [unix_ioctl] (AF_UNIX)
-           or [inet6_ioctl] -> [sk_ioctl] -> [udp_ioctl] (AF_INET6), each
-           -ENOIOCTLCMD for the eight, which [is_socket_ioctl_cmd] turns
-           into -ENOTTY: see [siocgifindex_spec] for the path *)
+        (* the socket answer above, reached through [unix_ioctl] (AF_UNIX),
+           [inet6_ioctl] -> [sk_ioctl] -> [udp_ioctl] (AF_INET6) or
+           [netlink_ioctl], each -ENOIOCTLCMD for the eight, which
+           [is_socket_ioctl_cmd] turns into -ENOTTY: see
+           [siocgifindex_spec] for the path *)
       else if bv_eqb req SIOCGIFINDEX then
-        (i <- input ;; siocgifindex_spec (in_arg i 2) i)
+        (i <- input ;; siocgifindex_spec (in_arg i 2) (m_ifaces m) i)
       else unmodeled
   end.

@@ -91,7 +91,7 @@ Local Definition openat_core_witness (dirfd pathp flags : word)
                       | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
                       | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
                       | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-                      | Some (FdDgram _) => Unmodeled
+                      | Some (FdDgram _) | Some (FdNetlink _) => Unmodeled
                       end
                   | None =>
                   match tmp_name p with
@@ -244,7 +244,7 @@ Proof.
                                      append_create_flags)%bool);
                   [apply unmodeled_intro|].
                 destruct (fd_lookup (m_fds m) fdn)
-                  as [[ch|q cur|q cur|q cur|q cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af]|];
+                  as [[ch|q cur|q cur|q cur|q cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst]|];
                   try apply unmodeled_intro.
                 - destruct (negb (anon_agree (m_fds m) aid af)); [apply unmodeled_intro|].
                   destruct (Z.eqb (Z.ldiff (bv_unsigned flags) open_ignored_flags) 0);
@@ -448,6 +448,7 @@ Definition ftruncate_witness (fd len : word) (m : Model)
   | Some (FdSocket _) => ret_outcome (errno_ret EINVAL) m  (* S_ISSOCK, not S_ISREG *)
   | Some (FdStream _ _ _) => ret_outcome (errno_ret EINVAL) m  (* S_ISSOCK too *)
   | Some (FdDgram _) => ret_outcome (errno_ret EINVAL) m  (* and a datagram socket *)
+  | Some (FdNetlink _) => ret_outcome (errno_ret EINVAL) m  (* and a netlink socket *)
   | Some (FdEventfd _) => ret_outcome (errno_ret EINVAL) m  (* no type bits: not S_ISREG *)
   | Some (FdPipe _ _) => ret_outcome (errno_ret EINVAL) m  (* S_IFIFO, not S_ISREG *)
   | Some (FdDevNull _ _) => ret_outcome (errno_ret EINVAL) m  (* S_IFCHR, not S_ISREG *)
@@ -486,7 +487,7 @@ Lemma ftruncate_witness_ok : forall fd len i m,
 Proof.
   intros. unfold ftruncate_spec, ftruncate_witness.
   destruct ((bv_signed len <? 0)%Z) eqn:Hneg; [apply pure_ok|].
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     try (eapply bind_step; [apply get_model_ok|];
          cbv beta iota; srw Hfd; apply pure_ok).
   (* the unnamed file *)

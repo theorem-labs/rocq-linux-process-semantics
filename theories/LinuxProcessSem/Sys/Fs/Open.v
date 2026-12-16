@@ -1416,7 +1416,7 @@ Definition openat_procfd_spec (n flags : word) (m : Model)
   | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
   | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
   | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-  | Some (FdDgram _) => unmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => unmodeled
       (* each reopens differently, and none is needed: see above *)
   end.
 
@@ -1900,7 +1900,8 @@ Definition ftruncate_spec (fd len : word) : Sys SyscallEffect :=
                                                     is consulted *)
   | Some (FdStream _ _ _) => err_ret EINVAL      (* a stream-pair end is a socket too: S_ISSOCK,
                                                     the same [!S_ISREG] -EINVAL *)
-  | Some (FdDgram _) => err_ret EINVAL           (* and so is a datagram socket *)
+  | Some (FdDgram _) | Some (FdNetlink _) => err_ret EINVAL
+                                                 (* and so is a datagram or netlink socket *)
   | Some (FdEventfd _) => err_ret EINVAL         (* an eventfd's anonymous inode has no type bits
                                                    at all ([alloc_anon_inode], fs/libfs.c,
                                                    v6.18.46), so it is not S_ISREG and takes the

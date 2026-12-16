@@ -433,7 +433,7 @@ Fixpoint bits_all_pollable (fds : list (word * FdEntry)) (z : Z) (k : nat)
             | Some (FdEventfd _) => false
             (* NOT CONSTANT either: [eventfd_poll] reads the counter.
                Answered per descriptor by [select_fd_bits] below *)
-            | Some (FdDgram _) => false
+            | Some (FdDgram _) | Some (FdNetlink _) => false
             (* FAIL-CLOSED: [sock_poll] reaches [unix_dgram_poll] or
                [udp_poll], each a function of socket state
                [State.FdDgram] does not carry *)
@@ -1462,7 +1462,7 @@ Definition ppoll_revents_of (fds : list (word * FdEntry)) (fd events : Z)
               on riscv64 *)
            let r := Z.land (eventfd_poll_mask ctx) (Z.lor events (Z.lor EPOLLERR EPOLLHUP)) in
            Some (r, r)
-       | Some (FdDgram _) => None
+       | Some (FdDgram _) | Some (FdNetlink _) => None
            (* FAIL-CLOSED, for [bits_all_pollable]'s reason: a datagram
               socket's [->poll] reads state [State.FdDgram] does not
               carry *)

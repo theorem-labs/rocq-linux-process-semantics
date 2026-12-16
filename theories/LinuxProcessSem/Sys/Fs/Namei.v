@@ -243,7 +243,7 @@ Fixpoint fd_names_path (fds : list (word * FdEntry)) (p : path) : bool :=
     (* exact: a [socketpair] end is a sockfs inode made by
        [sock_alloc_file]'s [alloc_file_pseudo], unbound, so it names no
        path at all *)
-  | (_, FdDgram _) :: r => fd_names_path r p
+  | (_, FdDgram _) :: r | (_, FdNetlink _) :: r => fd_names_path r p
     (* exact for the same reason: [sock_alloc_file]'s pseudo file, and
        [socket] binds nothing, so it names no path *)
   | (_, FdEventfd _) :: r => fd_names_path r p
@@ -371,7 +371,7 @@ Definition unlink_open_entry (c : path) (id : word) (data : list byte)
   | FdFileA q off =>
       if path_eqb c q then FdAnon id (mkAnonFile data off false true true pin) else e
   | FdChannel _ | FdDir | FdSocket _ | FdPipe _ _ | FdDevNull _ _ | FdUrandom
-  | FdStream _ _ _ | FdEventfd _ | FdDgram _ | FdAnon _ _ => e
+  | FdStream _ _ _ | FdEventfd _ | FdDgram _ | FdAnon _ _ | FdNetlink _ => e
       (* none of these holds a name, as [fd_names_path] argues kind by
          kind *)
   end.

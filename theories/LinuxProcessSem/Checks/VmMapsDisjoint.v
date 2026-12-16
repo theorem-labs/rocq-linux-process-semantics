@@ -2394,7 +2394,7 @@ Lemma check_fstat_frame : forall i fd statbuf eff m m' evs,
 Proof.
   intros i fd statbuf eff m m' evs H. unfold check_fstat in H.
   destruct (fd_lookup (m_fds m) fd) as [e|]; [|vm_frame2 H].
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota in H; try discriminate.
   (* the unnamed file: past the agreement test *)
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota in H;
@@ -2698,7 +2698,8 @@ Lemma check_recvfrom_frame : forall i fd buf size eff m m' evs,
   m_vmmaps m' = m_vmmaps m.
 Proof.
   intros i fd buf size eff m m' evs H.
-  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer in H.
+  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer,
+    check_nl_recv, nl_model in H.
   vm_frame3 H.
 Qed.
 
@@ -2716,7 +2717,8 @@ Lemma check_sendto_frame : forall i fd buf count flags addrp eff m m' evs,
   m_vmmaps m' = m_vmmaps m.
 Proof.
   intros i fd buf count flags addrp eff m m' evs H.
-  unfold check_sendto, check_access_ok_zero, check_send_on_socket in H.
+  unfold check_sendto, check_access_ok_zero, check_send_on_socket,
+    check_nl_send, check_nl_early, nl_model in H.
   vm_frame3 H.
 Qed.
 

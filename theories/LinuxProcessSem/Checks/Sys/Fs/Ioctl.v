@@ -64,20 +64,23 @@ Proof.
 Qed.
 
 (** Mirrors [Ioctl.siocgifindex_spec] test for test: the 40-byte copy-in
-    (-EFAULT with an empty ledger when any byte is unreadable), the name
-    test ("lo" or decline), then the write-back: the whole of it lands
-    ([check_ifreq_writeback]), none of it lands (-EFAULT with the
-    copy-in in the ledger), or a prefix would (declined). *)
-Definition check_siocgifindex (argp : word) (i : SyscallInput)
+    (-EFAULT with an empty ledger when any byte is unreadable), the
+    lookup of the name in the interface set (-ENODEV with the copy-in in
+    the ledger when no device has it), then the write-back: the whole
+    of it lands ([check_ifreq_writeback]), none of it lands (-EFAULT with
+    the copy-in in the ledger), or a prefix would (declined). *)
+Definition check_siocgifindex (argp : word) (ifs : list Iface) (i : SyscallInput)
     (eff : SyscallEffect) (m : Model) : check_result :=
   match copy_bytes_map (in_mem i) argp IFREQ_SIZE with
   | None => check_ret_only eff (errno_ret EFAULT) m []
   | Some ifr =>
-      if negb (ifreq_names_lo ifr) then CheckUnmodeled
-      else
+      match ifaces_find_name ifs (ifreq_name ifr) with
+      | None =>
+          check_ret_only_copyins [(argp, Z.to_nat IFREQ_SIZE)] eff (errno_ret ENODEV) m []
+      | Some dev =>
         match read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE) with
         | Some _ =>
-            check_ifreq_writeback argp (ifreq_with_index ifr LOOPBACK_IFINDEX) eff m
+            check_ifreq_writeback argp (ifreq_with_index ifr (if_index dev)) eff m
         | None =>
             match read_bytes_map (in_wmem i) argp (Z_to_bv 64 1) with
             | None =>
@@ -86,41 +89,45 @@ Definition check_siocgifindex (argp : word) (i : SyscallInput)
             | Some _ => CheckUnmodeled
             end
         end
+      end
   end.
 
-Lemma check_siocgifindex_sound_ok : forall argp i eff m m' evs,
-  check_siocgifindex argp i eff m = CheckOk m' evs ->
-  siocgifindex_spec argp i i m (Ok eff m' evs).
+Lemma check_siocgifindex_sound_ok : forall argp ifs i eff m m' evs,
+  check_siocgifindex argp ifs i eff m = CheckOk m' evs ->
+  siocgifindex_spec argp ifs i i m (Ok eff m' evs).
 Proof.
-  intros argp i eff m m' evs H.
+  intros argp ifs i eff m m' evs H.
   unfold check_siocgifindex in H. unfold siocgifindex_spec.
   destruct (copy_bytes_map (in_mem i) argp IFREQ_SIZE) as [ifr|] eqn:Hc;
     cbv iota in H |- *.
-  - destruct (ifreq_names_lo ifr) eqn:Hlo; cbn [negb] in H |- *;
-      [|discriminate H].
-    destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
-      as [w|] eqn:Hw; cbv iota in H |- *.
-    + apply check_ifreq_writeback_ok_iff in H as (-> & -> & ->).
-      apply record_copyins_ok_empty; [reflexivity|]. apply pure_ok.
-    + destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 1)) as [w1|] eqn:Hw1;
-        cbv iota in H |- *; [discriminate H|].
-      apply check_ret_only_copyins_ok_iff in H as (-> & -> & ->).
+  - destruct (ifaces_find_name ifs (ifreq_name ifr)) as [dev|] eqn:Hf;
+      cbv iota in H |- *.
+    + destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
+        as [w|] eqn:Hw; cbv iota in H |- *.
+      * apply check_ifreq_writeback_ok_iff in H as (-> & -> & ->).
+        apply record_copyins_ok_empty; [reflexivity|]. apply pure_ok.
+      * destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 1)) as [w1|] eqn:Hw1;
+          cbv iota in H |- *; [discriminate H|].
+        apply check_ret_only_copyins_ok_iff in H as (-> & -> & ->).
+        apply record_copyins_ok_empty; [reflexivity|]. apply pure_ok.
+    + apply check_ret_only_copyins_ok_iff in H as (-> & -> & ->).
       apply record_copyins_ok_empty; [reflexivity|]. apply pure_ok.
   - apply check_ret_only_ok_iff in H as (-> & -> & ->). apply pure_ok.
 Qed.
 
-Lemma check_siocgifindex_sound_unmodeled : forall argp i eff m,
-  check_siocgifindex argp i eff m = CheckUnmodeled ->
-  siocgifindex_spec argp i i m Unmodeled.
+Lemma check_siocgifindex_sound_unmodeled : forall argp ifs i eff m,
+  check_siocgifindex argp ifs i eff m = CheckUnmodeled ->
+  siocgifindex_spec argp ifs i i m Unmodeled.
 Proof.
-  intros argp i eff m H.
+  intros argp ifs i eff m H.
   unfold check_siocgifindex in H. unfold siocgifindex_spec.
   destruct (copy_bytes_map (in_mem i) argp IFREQ_SIZE) as [ifr|] eqn:Hc;
     cbv iota in H |- *;
     [|now apply check_ret_only_no_unmodeled in H].
   apply record_copyins_unmodeled.
-  destruct (ifreq_names_lo ifr) eqn:Hlo; cbn [negb] in H |- *;
-    [|apply unmodeled_intro].
+  destruct (ifaces_find_name ifs (ifreq_name ifr)) as [dev|] eqn:Hf;
+    cbv iota in H |- *;
+    [|now apply check_ret_only_copyins_no_unmodeled in H].
   destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
     as [w|] eqn:Hw; cbv iota in H |- *;
     [now apply check_ifreq_writeback_no_unmodeled in H|].
@@ -129,42 +136,47 @@ Proof.
   now apply check_ret_only_copyins_no_unmodeled in H.
 Qed.
 
-Lemma check_siocgifindex_complete_ok : forall argp i eff m m' evs,
-  siocgifindex_spec argp i i m (Ok eff m' evs) ->
-  check_siocgifindex argp i eff m = CheckOk m' evs.
+Lemma check_siocgifindex_complete_ok : forall argp ifs i eff m m' evs,
+  siocgifindex_spec argp ifs i i m (Ok eff m' evs) ->
+  check_siocgifindex argp ifs i eff m = CheckOk m' evs.
 Proof.
-  intros argp i eff m m' evs H.
+  intros argp ifs i eff m m' evs H.
   unfold siocgifindex_spec in H. unfold check_siocgifindex.
   destruct (copy_bytes_map (in_mem i) argp IFREQ_SIZE) as [ifr|] eqn:Hc;
     cbv iota in H |- *.
   - apply record_copyins_ok_inv in H as (core & Hcore & ->).
-    destruct (ifreq_names_lo ifr) eqn:Hlo; cbn [negb] in Hcore |- *;
-      [|unfold unmodeled in Hcore; cbv beta in Hcore; discriminate Hcore].
-    destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
-      as [w|] eqn:Hw; cbv iota in Hcore |- *.
-    + unfold pure in Hcore. cbv beta in Hcore. inversion Hcore; subst.
-      apply check_ifreq_writeback_ok_iff. split; [reflexivity|split; reflexivity].
-    + destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 1)) as [w1|] eqn:Hw1;
-        cbv iota in Hcore |- *;
-        [unfold unmodeled in Hcore; cbv beta in Hcore; discriminate Hcore|].
-      unfold err_ret, ret_only, pure in Hcore. cbv beta in Hcore.
+    destruct (ifaces_find_name ifs (ifreq_name ifr)) as [dev|] eqn:Hf;
+      cbv iota in Hcore |- *.
+    + destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
+        as [w|] eqn:Hw; cbv iota in Hcore |- *.
+      * unfold pure in Hcore. cbv beta in Hcore. inversion Hcore; subst.
+        apply check_ifreq_writeback_ok_iff. split; [reflexivity|split; reflexivity].
+      * destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 1)) as [w1|] eqn:Hw1;
+          cbv iota in Hcore |- *;
+          [unfold unmodeled in Hcore; cbv beta in Hcore; discriminate Hcore|].
+        unfold err_ret, ret_only, pure in Hcore. cbv beta in Hcore.
+        inversion Hcore; subst.
+        apply check_ret_only_copyins_ok_iff. split; [reflexivity|split; reflexivity].
+    + unfold err_ret, ret_only, pure in Hcore. cbv beta in Hcore.
       inversion Hcore; subst.
       apply check_ret_only_copyins_ok_iff. split; [reflexivity|split; reflexivity].
   - unfold err_ret, ret_only, pure in H. cbv beta in H. inversion H; subst.
     apply check_ret_only_ok_iff. split; [reflexivity|split; reflexivity].
 Qed.
 
-Lemma check_siocgifindex_complete_unmodeled : forall argp i eff m,
-  siocgifindex_spec argp i i m Unmodeled ->
-  check_siocgifindex argp i eff m = CheckUnmodeled.
+Lemma check_siocgifindex_complete_unmodeled : forall argp ifs i eff m,
+  siocgifindex_spec argp ifs i i m Unmodeled ->
+  check_siocgifindex argp ifs i eff m = CheckUnmodeled.
 Proof.
-  intros argp i eff m H.
+  intros argp ifs i eff m H.
   unfold siocgifindex_spec in H. unfold check_siocgifindex.
   destruct (copy_bytes_map (in_mem i) argp IFREQ_SIZE) as [ifr|] eqn:Hc;
     cbv iota in H |- *;
     [|unfold err_ret, ret_only, pure in H; cbv beta in H; discriminate H].
   apply record_copyins_unmodeled_inv in H.
-  destruct (ifreq_names_lo ifr) eqn:Hlo; cbn [negb] in H |- *; [|reflexivity].
+  destruct (ifaces_find_name ifs (ifreq_name ifr)) as [dev|] eqn:Hf;
+    cbv iota in H |- *;
+    [|unfold err_ret, ret_only, pure in H; cbv beta in H; discriminate H].
   destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE))
     as [w|] eqn:Hw; cbv iota in H |- *;
     [unfold pure in H; cbv beta in H; discriminate H|].
@@ -175,9 +187,10 @@ Qed.
 
 (** ioctl: -EBADF on a closed fd; the eight terminal requests answer
     -ENOTTY on every open kind but /dev/urandom (an unnamed file among
-    them, as the regular file it is); SIOCGIFINDEX on a
-    datagram socket is [check_siocgifindex], which reads the third
-    argument out of [i]; everything else is unmodeled. *)
+    them, as the regular file it is); SIOCGIFINDEX on a datagram or
+    netlink socket is [check_siocgifindex], which reads the third
+    argument out of [i] and the interface set out of the model;
+    everything else is unmodeled. *)
 Definition check_ioctl (i : SyscallInput) (fd req : word) (eff : SyscallEffect)
     (m : Model) : check_result :=
   match fd_lookup (m_fds m) fd with
@@ -189,9 +202,10 @@ Definition check_ioctl (i : SyscallInput) (fd req : word) (eff : SyscallEffect)
       if tty_only_request req then check_ret_only eff (errno_ret ENOTTY) m []
       else CheckUnmodeled
   | Some FdUrandom => CheckUnmodeled
-  | Some (FdDgram _) =>
+  | Some (FdDgram _) | Some (FdNetlink _) =>
       if tty_only_request req then check_ret_only eff (errno_ret ENOTTY) m []
-      else if bv_eqb req SIOCGIFINDEX then check_siocgifindex (in_arg i 2) i eff m
+      else if bv_eqb req SIOCGIFINDEX
+      then check_siocgifindex (in_arg i 2) (m_ifaces m) i eff m
       else CheckUnmodeled
   end.
 
@@ -208,10 +222,10 @@ Proof.
       srw Hfd;
       try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
            apply pure_ok).
-    (* what is left is the datagram socket's SIOCGIFINDEX *)
-    destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; [|discriminate H].
-    eapply bind_ok0; [apply input_ok|]. cbv beta.
-    now apply check_siocgifindex_sound_ok.
+    (* what is left is the datagram and netlink sockets' SIOCGIFINDEX *)
+    all: destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; [|discriminate H].
+    all: eapply bind_ok0; [apply input_ok|]; cbv beta.
+    all: now apply check_siocgifindex_sound_ok.
   - apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     eapply bind_ok0; [apply get_model_ok|]. cbv beta iota.
     srw Hfd. apply pure_ok.
@@ -228,10 +242,10 @@ Proof.
       try (now apply check_ret_only_no_unmodeled in H);
       (eapply bind_unmodeled2; [apply get_model_ok|]); cbv beta iota;
       srw Hfd; try apply unmodeled_intro.
-    (* the datagram socket past the terminal requests *)
-    destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; [|apply unmodeled_intro].
-    eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
-    eapply check_siocgifindex_sound_unmodeled. exact H.
+    (* the datagram and netlink sockets past the terminal requests *)
+    all: destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; [|apply unmodeled_intro].
+    all: eapply bind_unmodeled2; [apply input_ok|]; cbv beta.
+    all: eapply check_siocgifindex_sound_unmodeled; exact H.
   - now apply check_ret_only_no_unmodeled in H.
 Qed.
 
@@ -246,11 +260,11 @@ Proof.
   destruct e; cbv iota in H |- *;
     destruct (tty_only_request req) eqn:Hr; cbv iota in H |- *;
     try (sys_unfold; inv_ok; cbn; try rewrite bv_eqb_refl; reflexivity).
-  (* what is left is the datagram socket past the terminal requests *)
-  destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; cbv iota in H |- *;
+  (* what is left is the datagram and netlink sockets past the terminal requests *)
+  all: destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; cbv iota in H |- *;
     [|unfold unmodeled in H; cbv beta in H; discriminate H].
-  apply input_bind_ok_inv in H. cbv beta in H.
-  now apply check_siocgifindex_complete_ok.
+  all: apply input_bind_ok_inv in H; cbv beta in H.
+  all: now apply check_siocgifindex_complete_ok.
 Qed.
 
 Lemma check_ioctl_complete_unmodeled : forall fd req m i eff,
@@ -265,8 +279,8 @@ Proof.
     destruct (tty_only_request req) eqn:Hr; cbv iota in H |- *;
     try reflexivity;
     try (sys_unfold; inv_ok; fail).
-  (* what is left is the datagram socket's SIOCGIFINDEX *)
-  destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; cbv iota in H |- *; [|reflexivity].
-  apply input_bind_unmodeled_inv in H. cbv beta in H.
-  eapply check_siocgifindex_complete_unmodeled. exact H.
+  (* what is left is the datagram and netlink sockets' SIOCGIFINDEX *)
+  all: destruct (bv_eqb req SIOCGIFINDEX) eqn:Hs; cbv iota in H |- *; [|reflexivity].
+  all: apply input_bind_unmodeled_inv in H; cbv beta in H.
+  all: eapply check_siocgifindex_complete_unmodeled; exact H.
 Qed.

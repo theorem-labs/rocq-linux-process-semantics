@@ -271,7 +271,7 @@ Definition setfl_noop_on (e : FdEntry) (arg : word) : bool :=
       (* NOT A NO-OP QUESTION EITHER, for the stream-pair end's reason:
          an eventfd records its O_NONBLOCK, so [fcntl_spec] answers its
          F_SETFL through [eventfd_setfl] *)
-  | FdDgram _ => Z.eqb (Z.land (bv_unsigned arg) setfl_acted_on) 0
+  | FdDgram _ | FdNetlink _ => Z.eqb (Z.land (bv_unsigned arg) setfl_acted_on) 0
       (* THE [FdSocket] RULE, for the [FdSocket] reason: its [f_flags] is
          exactly [socket_f_flags], O_RDWR, which carries no bit of
          [setfl_acted_on] ([socket_f_flags_clear_of_setfl]), so an [arg]
@@ -665,10 +665,10 @@ Definition getfl_f_flags (e : FdEntry) : option word :=
   | FdEventfd ctx => Some (Z_to_bv 64 (eventfd_f_flags ctx))
       (* derived from the context, with its one variable bit recorded:
          see [eventfd_f_flags] *)
-  | FdDgram _ => Some (Z_to_bv 64 socket_f_flags)
+  | FdDgram _ | FdNetlink _ => Some (Z_to_bv 64 socket_f_flags)
       (* the [FdSocket] derivation word for word: [sock_alloc_file]
          builds every socket file the same way, and [socket_spec]'s
-         datagram arm declines SOCK_NONBLOCK *)
+         datagram and netlink arms decline SOCK_NONBLOCK *)
   | FdPipe _ _ => None
       (* DECLINED THOUGH DERIVABLE TODAY, and the asymmetry with the
          [FdSocket] arm above is the thing to justify rather than the

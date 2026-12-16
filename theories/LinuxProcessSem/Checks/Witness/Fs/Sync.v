@@ -23,6 +23,7 @@ Definition fsync_witness (fd : word) (m : Model) : outcome SyscallEffect :=
   | Some (FdSocket _)  => ret_outcome (errno_ret EINVAL) m  (* no [.fsync] on a socket *)
   | Some (FdStream _ _ _) => ret_outcome (errno_ret EINVAL) m  (* [socket_file_ops] too *)
   | Some (FdDgram _)   => ret_outcome (errno_ret EINVAL) m    (* and a datagram socket *)
+  | Some (FdNetlink _) => ret_outcome (errno_ret EINVAL) m    (* and a netlink socket *)
   | Some (FdEventfd _) => ret_outcome (errno_ret EINVAL) m    (* no [.fsync] in [eventfd_fops] *)
   | Some (FdPipe _ _)  => ret_outcome (errno_ret EINVAL) m
   | Some (FdDevNull _ _) => ret_outcome (errno_ret EINVAL) m

@@ -16,7 +16,7 @@
 From Stdlib Require Import ZArith List Bool Lia.
 From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase Fs State Monad.
 From LinuxProcessSemantics.LinuxProcessSem.Sys Require Export
-  Syscall Uapi Uaccess Fs.File Fs.ReadWrite Fs.Fcntl.
+  Syscall Uapi Uaccess Fs.File Fs.ReadWrite Fs.Fcntl Net.Rtnetlink Net.Netlink.
 Import ListNotations.
 Open Scope bv_scope.
 Open Scope sys_scope.
@@ -196,6 +196,30 @@ Definition socket_dgram_b (fam ty pro : Z) : bool :=
 Definition socket_dgram_errnos (fam : Z) : list Z :=
   if Z.eqb fam AF_INET6 then [ENOMEM; EMFILE; ENFILE; ENOBUFS] else socket_errnos.
 
+(** THE NETLINK SHAPE [socket] ANSWERS WITH A DESCRIPTOR: AF_NETLINK,
+    base type SOCK_RAW or SOCK_DGRAM, protocol NETLINK_ROUTE, the call
+    musl's [__rtnetlink_enumerate] makes (src/network/netlink.c, with
+    SOCK_CLOEXEC).  Linux v6.18.46: AF_NETLINK is registered at boot
+    ([netlink_proto_init], net/netlink/af_netlink.c, with no
+    configuration option to leave it out), so [__sock_create] finds its
+    [netlink_create] and never answers -EAFNOSUPPORT.  [netlink_create]
+    takes SOCK_RAW and SOCK_DGRAM alike, finds NETLINK_ROUTE registered
+    ([rtnetlink_net_init], net/core/rtnetlink.c, in every namespace),
+    and makes the socket ([__netlink_create]).  Every other shape of
+    this family stays declined: another protocol's registration is the
+    kernel build's, and the model carries no other netlink protocol. *)
+Definition socket_netlink_b (fam ty pro : Z) : bool :=
+  (Z.eqb fam AF_NETLINK && (Z.eqb ty SOCK_RAW || Z.eqb ty SOCK_DGRAM)
+   && Z.eqb pro NETLINK_ROUTE)%bool.
+
+(** The errnos a [socket_netlink_b] call can fail with: [sock_alloc]'s
+    -ENFILE (net/socket.c), [__netlink_create]'s -ENOMEM from [sk_alloc],
+    and [sock_map_fd]'s -EMFILE or -ENOMEM from [get_unused_fd_flags]
+    and -ENFILE or -ENOMEM from [alloc_file_pseudo]: [socket_errnos]
+    exactly.  There is no -ENOBUFS on this path (that is
+    [inet6_create]'s), and no -EAFNOSUPPORT. *)
+Definition socket_netlink_errnos : list Z := socket_errnos.
+
 (** [socket domain type protocol].
 
     net/socket.c [__sys_socket] -> __sys_socket_create -> sock_create ->
@@ -242,12 +266,14 @@ Definition socket_dgram_errnos (fam : Z) : list Z :=
       touches only the descriptor's close-on-exec bit, there is no
       execve here, and [Fs.Fcntl.fcntl_spec]'s F_GETFD admits both
       values of the bit.)
-    - Every family but AF_INET, AF_INET6 and AF_UNIX, and of those two
-      every shape but [socket_dgram_b]'s.  Whether an in-range family
-      is registered is a property of the kernel build, so neither
-      success nor -EAFNOSUPPORT can be asserted for the rest.  The two
-      datagram shapes SUCCEED, past the same flag, family and type
-      tests, and the model holds the socket as [State.FdDgram].
+    - Every family but AF_INET, AF_INET6, AF_UNIX and AF_NETLINK; of
+      AF_INET6 and AF_UNIX every shape but [socket_dgram_b]'s, and of
+      AF_NETLINK every shape but [socket_netlink_b]'s.  Whether an
+      in-range family is registered is a property of the kernel build,
+      so neither success nor -EAFNOSUPPORT can be asserted for the rest.
+      The two datagram shapes SUCCEED, past the same flag, family and
+      type tests, and the model holds the socket as [State.FdDgram]; the
+      netlink shape succeeds too, as a [State.FdNetlink].
     - SOCK_DGRAM, SOCK_RAW and SOCK_PACKET under AF_INET.  The first two
       would SUCCEED and hand back a socket whose protocol this model
       does not have; the third is silently rewritten to PF_PACKET by
@@ -281,6 +307,13 @@ Definition socket_spec (domain type protocol : word) : Sys SyscallEffect :=
          admitted and is ignored, as below; SOCK_NONBLOCK was declined
          above, so the new file's [f_flags] is [O_RDWR] exactly
          ([sock_alloc_file]) and [Fs.Fcntl.getfl_f_flags] reports it *)
+    else if socket_netlink_b fam ty pro then
+      alt (e <- errno_from socket_netlink_errnos ;; err_ret e)
+          (fd <- lowest_fd (m_fds m) ;;          (* success: the lowest free fd *)
+           set_fds (fd_insert (m_fds m) fd (FdNetlink nl_fresh)) ;;
+           ret_only fd)
+      (* [netlink_create], then [sock_map_fd]: see [socket_netlink_b].
+         SOCK_CLOEXEC is ignored, as for the datagram shapes above *)
     else if negb (Z.eqb fam AF_INET) then unmodeled
       (* an in-range family whose registration the model cannot know,
          or an AF_INET6 / AF_UNIX shape [socket_dgram_b] does not take *)
@@ -588,6 +621,9 @@ Definition bind_spec (fd addrp addrlen : word) : Sys SyscallEffect :=
          [sock_alloc_file] gave it [socket_file_ops].  [unix_bind] and
          [inet6_bind] would parse and claim an address, none of which
          this model carries ([State.FdDgram] has no state).  Declined *)
+  | Some (FdNetlink _) => unmodeled
+      (* a netlink socket too: [netlink_bind] would claim a port id and
+         multicast groups the model does not carry.  Declined *)
   | Some _ => err_ret ENOTSOCK
       (* AN OPEN FD THAT IS NOT A SOCKET, whatever kind it is.  This arm
          is a wildcard on purpose: [sock_from_file] is one comparison
@@ -710,6 +746,9 @@ Definition listen_spec (fd backlog : word) : Sys SyscallEffect :=
          ([unix_dgram_ops], [inet6_dgram_ops]), so Linux answers
          -EOPNOTSUPP after [security_socket_listen]; the model declines
          every call on this kind that it does not need, and this is one *)
+  | Some (FdNetlink _) => unmodeled
+      (* [netlink_ops] gives [.listen = sock_no_listen] as well; declined
+         for the datagram socket's reason *)
   | Some _ => err_ret ENOTSOCK
   end.
 
@@ -852,6 +891,9 @@ Definition accept4_spec (fd addrp addrlenp flags : word) : Sys SyscallEffect :=
              after the same descriptor reservation and socket allocation
              whose errnos the [FdSocket] arm carries; declined, as every
              call on [State.FdDgram] the model does not need *)
+      | FdNetlink _ => unmodeled
+          (* [netlink_ops]'s [.accept] is [sock_no_accept]; declined for
+             the datagram socket's reason *)
       | _ => if negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT)
              then unmodeled
                (* Linux v6.18.46 (commit 1f99e9ab748f), fs/file.c [alloc_fd]
@@ -1174,6 +1216,9 @@ Definition connect_spec (fd addrp addrlen : word) : Sys SyscallEffect :=
                   below: [unix_dgram_connect] and [inet_dgram_connect]
                   would set a peer this model does not carry
                   ([State.FdDgram] has no state).  Declined *)
+           | FdNetlink _ => unmodeled
+               (* [netlink_connect] would set a destination port and
+                  group the model does not carry.  Declined *)
            | _ => err_ret ENOTSOCK               (* [sock_from_file], AFTER the copy *)
            end)
       end
@@ -1263,6 +1308,8 @@ Definition sock_fd (m : Model) (fd : word) : SockOf :=
                                            (* a socket file: [sock_alloc_file] gives it
                                               [socket_file_ops] whatever the family *)
   | Some (FdDgram fam) => SoInert fam      (* the same [socket_file_ops] *)
+  | Some (FdNetlink _) => SoInert AF_NETLINK
+                                           (* and a netlink socket's too *)
   end.
 
 (** A level with a handler on an AF_INET/SOCK_STREAM socket.  Anything
@@ -2391,6 +2438,14 @@ Definition sendto_spec (fd buf count flags addrp addrlen : word)
             [udpv6_sendmsg] each refuse the send, after flag tests this
             model does not carry; declined, as every call on
             [State.FdDgram] the model does not need *)
+     | Some (FdNetlink nst) =>
+         if negb (stream_send_flags_ok flags) then unmodeled
+         else nl_send fd nst buf count i m
+         (* a NETLINK_ROUTE socket: [Net.Netlink.nl_send].
+            [netlink_sendmsg] refuses MSG_OOB alone; MSG_DONTWAIT reaches
+            only [netlink_unicast], which does not wait for the kernel's
+            own socket, and MSG_NOSIGNAL nothing, so both are admitted and
+            change nothing *)
      | Some _ => err_ret ENOTSOCK                (* not a socket: real -ENOTSOCK *)
      end).
 
@@ -2520,7 +2575,7 @@ Definition sendmsg_spec (fd msgp flags : word) : Sys SyscallEffect :=
          never existing.  So the arm declines even a [sendmsg] with no
          control data; answering it needs a decline of [msg_controllen]
          first, as the AF_INET arm below has *)
-  | Some (FdDgram _) => unmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => unmodeled
       (* AN AF_UNIX DATAGRAM SOCKET DECLINES WHOLE for the stream-pair
          end's reason: [unix_dgram_sendmsg] attaches SCM_RIGHTS files
          too ([unix_scm_to_skb]), and the decline is what keeps
@@ -2715,6 +2770,9 @@ Definition sockfd_lookup_errno (fds : list (word * FdEntry)) (fd : word)
          [State.FdDgram] the model does not need: an unbound,
          unconnected datagram socket that nothing can address would
          wait in [unix_dgram_recvmsg] or [udpv6_recvmsg] *)
+  | Some (FdNetlink _) => None
+      (* a socket too: [recvfrom_spec] answers a netlink socket before it
+         asks this, and [recvmsg_spec] takes the decline *)
   end.
 
 (** That answer as a spec: the errno, or the decline a socket takes.
@@ -3186,6 +3244,18 @@ Definition recvfrom_spec (fd buf size : word) : Sys SyscallEffect :=
                 (se_nonblock st
                  || negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3))) MSG_DONTWAIT) 0))%bool
                 buf size i m
+     | Some (FdNetlink nst) =>
+         if negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3))) MSG_DONTWAIT) 0)
+         then unmodeled                            (* MSG_PEEK, MSG_TRUNC, ... *)
+         else if negb (w_is0 (in_arg i 4)) then unmodeled   (* a [sockaddr_nl] to fill *)
+         else nl_recv fd nst
+                (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3))) MSG_DONTWAIT) 0))
+                buf size i m
+         (* a NETLINK_ROUTE socket: [Net.Netlink.nl_recv], with the call's
+            MSG_DONTWAIT as the flag [__sys_recvfrom] hands
+            [netlink_recvmsg]; the file is never O_NONBLOCK, since
+            [socket_spec] declines SOCK_NONBLOCK and [Fs.Fcntl] sets no
+            O_NONBLOCK on a socket *)
      | _ => recv_fd_answer (m_fds m) fd
      end).
 

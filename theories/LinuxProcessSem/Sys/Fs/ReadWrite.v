@@ -1004,6 +1004,9 @@ Definition read_spec (fd buf count : word) : Sys SyscallEffect :=
          [unix_dgram_recvmsg] or [udpv6_recvmsg] with an empty queue and,
          on the blocking file [State.FdDgram] always is, waits for a
          datagram nothing in this model can send *)
+  | Some (FdNetlink _) => unmodeled
+      (* DECLINED: a read of a netlink socket is [netlink_recvmsg] with no
+         flag, which [Net.Netlink] answers only through [recvfrom] *)
   | Some (FdAnon id af) =>
       if negb (anon_agree (m_fds m) id af) then unmodeled
         (* the replicas of this file disagree: [State.anon_agree] *)
@@ -2202,7 +2205,7 @@ Definition write_spec (fd buf count : word) : Sys SyscallEffect :=
         (* [vfs_write]'s [access_ok] on the count the call NAMED, after
            FMODE_WRITE (set: O_RDWR) and ahead of [eventfd_write] *)
       else eventfd_write fd ctx buf count i m
-  | Some (FdDgram _) => unmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => unmodeled
       (* DECLINED.  A send with no address on an unconnected datagram
          socket is refused by [unix_dgram_sendmsg] and [udpv6_sendmsg]
          past flag and length tests this model does not carry; no target
@@ -2361,7 +2364,8 @@ Definition pread64_spec (fd buf count pos : word) : Sys SyscallEffect :=
                                                     net/socket.c *)
   | Some (FdStream _ _ _) => err_ret ESPIPE      (* a socket file too: the same [stream_open] in
                                                     [sock_alloc_file] *)
-  | Some (FdDgram _) => err_ret ESPIPE          (* a socket file: the same [stream_open] in
+  | Some (FdDgram _) | Some (FdNetlink _) => err_ret ESPIPE
+                                                (* a socket file: the same [stream_open] in
                                                    [sock_alloc_file] clears FMODE_PREAD *)
   | Some (FdEventfd _) => err_ret ESPIPE        (* [ksys_pread64] reads through [vfs_read] only
                                                    under FMODE_PREAD, and an eventfd's file
@@ -2537,7 +2541,8 @@ Definition pwrite64_spec (fd buf count pos : word) : Sys SyscallEffect :=
   | Some (FdStream _ _ _) => err_ret ESPIPE      (* a socket file: [stream_open] in
                                                     [sock_alloc_file]; so no -EPIPE and no
                                                     SIGPIPE through pwrite either *)
-  | Some (FdDgram _) => err_ret ESPIPE          (* a socket file: [stream_open] in
+  | Some (FdDgram _) | Some (FdNetlink _) => err_ret ESPIPE
+                                                (* a socket file: [stream_open] in
                                                    [sock_alloc_file] *)
   | Some (FdEventfd _) => err_ret ESPIPE        (* no FMODE_PWRITE, for the reason the pread64
                                                    arm gives: [ksys_pwrite64] answers -ESPIPE
@@ -3075,7 +3080,7 @@ Definition writev_spec (fd iov iovcnt : word) : Sys SyscallEffect :=
                an answer per segment, each an 8-byte add or an -EINVAL,
                that no target asks for *)
       end)
-  | Some (FdDgram _) => writev_buf_gap
+  | Some (FdDgram _) | Some (FdNetlink _) => writev_buf_gap
       (* declined whole, as the scalar write is: see [write_spec] *)
   | Some (FdAnon id af) =>
       if negb (anon_agree (m_fds m) id af) then unmodeled
@@ -3177,7 +3182,7 @@ Definition pwritev2_spec (fd iov iovcnt pos_l pos_h flags : word)
   | Some (FdFileA _ _) | Some (FdFileRW _ _) | Some FdDir
   | Some (FdSocket _) | Some (FdPipe _ _) | Some (FdDevNull _ _)
   | Some FdUrandom | Some (FdStream _ _ _) | Some (FdEventfd _)
-  | Some (FdDgram _) => unmodeled
+  | Some (FdDgram _) | Some (FdNetlink _) => unmodeled
       (* DECLINED: no target writes any other kind with this call *)
   end.
 
@@ -3347,7 +3352,7 @@ Definition readable_fd (e : FdEntry) : option ReadableFd :=
     (* [eventfd2] opens its file O_RDWR ([do_eventfd]'s [flags |=
        O_RDWR]), so FMODE_READ is set; and FMODE_CAN_READ too, since
        [eventfd_fops] has [.read_iter] *)
-  | FdDgram _ => Some RdDgram
+  | FdDgram _ | FdNetlink _ => Some RdDgram
     (* a socket file, O_RDWR: [RdSocket]'s argument *)
   | FdAnon _ af => if af_rd af then Some RdAnon else None
     (* the access mode the open granted IS FMODE_READ, so the gate is
@@ -3826,7 +3831,8 @@ Definition lseek_spec (fd off whence : word) : Sys SyscallEffect :=
                                                     -EINVAL, not -ESPIPE *)
       | FdStream _ _ _ => err_ret ESPIPE        (* a socket file: the [FdSocket] argument
                                                     above, word for word *)
-      | FdDgram _ => err_ret ESPIPE             (* a socket file again: [stream_open] in
+      | FdDgram _ | FdNetlink _ => err_ret ESPIPE
+                                                (* a socket file again: [stream_open] in
                                                    [sock_alloc_file] clears FMODE_LSEEK *)
       | FdEventfd _ => ret_only (Z_to_bv 64 0)  (* [eventfd_fops] has [.llseek = noop_llseek],
                                                    so [file_init_path] (fs/file_table.c, v6.18.46)

@@ -316,7 +316,8 @@ them. A proof says nothing about a program in such a case.
 | Files | The file model has no full directory tree, no symbolic links, no device files except `/dev/null` and `/dev/urandom`, and no permissions. |
 | Shared memory | The model has no shared mapping. `mmap` with `MAP_SHARED` is `unmodeled`, anonymous requests included. Linux builds an anonymous shared mapping on a shmem file (`mm/vma.c`, `__mmap_new_vma` calls `shmem_zero_setup`), so `vma_is_anonymous` is false for it, its pages survive the zap that `MADV_DONTNEED` performs, and a `fork` shares them instead of copying them. `Sys/Mm/Mmap.v` gives the full reason and what an arm would take. |
 | The vDSO | The model maps the vDSO text and the four vvar pages that `execve` installs, and answers a call to an exported entry with the system call's own specification (`Run.sstep`'s vDSO arm). It does not run the vDSO's instructions. Four cases are `unmodeled`, and a proof says nothing about a program that reaches one: a load from the vvar pages; a fetch at any text address that is not an exported entry; a call to `__vdso_getrandom` or `__vdso_rt_sigreturn`; and an outcome of a call that returns `-EFAULT`. A store to the text or to vvar is a fault, as on Linux: the kernel maps neither with `VM_WRITE`. The text mapping carries no `x` flag in the model, although Linux maps it `PROT_READ\|PROT_EXEC`: the flag says "the model fetches and executes these bytes", and of the vDSO's bytes it does not. |
-| Datagram sockets and eventfds | `socket(AF_INET6 or AF_UNIX, SOCK_DGRAM, 0)` gives a socket (`State.FdDgram`) on which the model answers `close`, `F_GETFL`, an empty `F_SETFL`, the terminal ioctls, `SIOCGIFINDEX` for `lo`, and the errnos of calls that stop before the socket (`-ESPIPE` from `pread64`, `pwrite64` and `lseek`, `-EINVAL` from `fsync` and `ftruncate`, `-ENOTDIR` from `getdents64`); every call that would read or change socket state, and every other protocol or flag of these two families, is `unmodeled`. An eventfd answers `read`, `write`, `select`/`poll`, `fcntl`, the terminal ioctls, `lseek` and `close`; a nonempty `readv` or `writev` on it is `unmodeled`. |
+| Datagram sockets and eventfds | `socket(AF_INET6 or AF_UNIX, SOCK_DGRAM, 0)` gives a socket (`State.FdDgram`) on which the model answers `close`, `F_GETFL`, an empty `F_SETFL`, the terminal ioctls, `SIOCGIFINDEX` from the launch's interface set, and the errnos of calls that stop before the socket (`-ESPIPE` from `pread64`, `pwrite64` and `lseek`, `-EINVAL` from `fsync` and `ftruncate`, `-ENOTDIR` from `getdents64`); every call that would read or change socket state, and every other protocol or flag of these two families, is `unmodeled`. An eventfd answers `read`, `write`, `select`/`poll`, `fcntl`, the terminal ioctls, `lseek` and `close`; a nonempty `readv` or `writev` on it is `unmodeled`. |
+| NETLINK_ROUTE sockets | `socket(AF_NETLINK, SOCK_RAW or SOCK_DGRAM, NETLINK_ROUTE)` gives a socket (`State.FdNetlink`) on which the model answers the dump musl 1.2.5's `getifaddrs` and `if_nameindex` take: `sendto` of one 20-byte `RTM_GETLINK` (family `AF_UNSPEC`) or `RTM_GETADDR` (family `AF_UNSPEC`, `AF_INET` or `AF_INET6`) dump request with no address, and `recvfrom` with no flag but `MSG_DONTWAIT`, no source address and a buffer of at least 4096 bytes (`Net.Netlink`, `Net.Rtnetlink`). It also answers `close`, `F_GETFL`, an empty `F_SETFL`, `SIOCGIFINDEX`, the terminal ioctls and the errnos of calls that stop before the socket. A receive takes any whole number of the dump's messages, one or more, that fits its buffer: how many fit one kernel buffer depends on the attributes the model leaves out. `sendmsg`, `recvmsg`, `read`, `write`, `bind`, `connect`, `getsockname`, `poll` and `select` on it, any other request, a request while a dump is still queued, and any other netlink protocol are `unmodeled`. |
 | Unnamed files | A `/tmp` file whose name `unlinkat` removes while descriptors hold it becomes an unnamed file (`State.FdAnon`), and `openat("/proc/self/fd/N")` opens it again under `O_RDONLY`, `O_WRONLY\|O_CREAT\|O_TRUNC` and `O_WRONLY\|O_CREAT\|O_APPEND`. On it the model answers `read`, `write`, `writev`, `pwrite64`, `pwritev2` (with flags 0 or `RWF_NOAPPEND`, as musl's `pwrite` sends), `lseek`, `ftruncate`, `fstat`, the terminal ioctls, `select`/`poll`, `fsync`, `getdents64`'s `-ENOTDIR`, an empty `F_SETFL` and `close`; `pread64`, `readv`, `F_GETFL`, `flock`, `dup`, `dup3`, `F_DUPFD` and a `clone` that holds one are `unmodeled`. The removal of a name a descriptor holds in the working directory is `unmodeled`. |
 
 The entry premises also limit the launches that a statement covers, and
@@ -517,14 +518,39 @@ not apply.
   system does not include it, as Linux's does not. Its contents are
   replicated, one copy per descriptor, and the model answers no call
   that reads them unless every copy agrees (`State.anon_agree`).
-- The network namespace's loopback device is named `lo`. The model
-  answers `ioctl(fd, SIOCGIFINDEX, &ifr)` on an `AF_UNIX` or `AF_INET6`
-  datagram socket only for the name `lo`, and answers it with index 1
-  (`Fs.Ioctl.siocgifindex_spec`). Linux gives the loopback device the name
-  `lo` and the index 1 in every namespace (`loopback_net_init`,
+- The launch's network interfaces are an input (`State.in_ifaces`), and
+  they do not change during the run: no other process adds, removes,
+  renames or readdresses a device. `SIOCGIFINDEX`
+  (`Fs.Ioctl.siocgifindex_spec`) and the `NETLINK_ROUTE` dumps answer from
+  them. Every named launch asks one thing of the set: the device `lo` names
+  is at index 1 (`Run.lo_index_1_b`). Linux makes the loopback device under
+  the name `lo` at index 1 in every namespace (`loopback_net_init`,
   `drivers/net/loopback.c`; `LOOPBACK_IFINDEX`, `include/net/flow.h`), but
   a privileged process can rename it afterwards, and another device can
-  then take the name. Every other name is declined.
+  then take the name; such a launch is outside every statement. Every
+  other name `dev_valid_name` accepts (`State.dev_valid_name_b`) may be in
+  the set.
+- The interface set holds IPv4 and IPv6 addresses only. A device's
+  addresses of another family (phonet, MCTP) would appear in an
+  `AF_UNSPEC` `RTM_GETADDR` dump, and the model has no place for them.
+- No module the process can load creates a network device. `dev_load`
+  (`net/core/dev_ioctl.c`) asks for a module named after an unknown
+  interface name when the process holds `CAP_NET_ADMIN` or
+  `CAP_SYS_MODULE`; a module that registers a device under that name would
+  change the `-ENODEV` answer.
+- The model's netlink messages carry only the attributes musl reads:
+  `IFLA_IFNAME`, `IFLA_ADDRESS`, `IFLA_BROADCAST` and `IFLA_STATS` in
+  `RTM_NEWLINK`, and `IFA_ADDRESS`, `IFA_LOCAL`, `IFA_BROADCAST` and
+  `IFA_LABEL` in `RTM_NEWADDR`, in the kernel's order and layout. The
+  kernel's messages carry many more (`IFLA_MTU`, `IFLA_QDISC`,
+  `IFLA_STATS64`, `IFLA_AF_SPEC`, `IFA_CACHEINFO`, `IFA_FLAGS`, ...), so a
+  real datagram is longer than the model's, and the port id in each header
+  and the `IFLA_STATS` counters are left to the environment. A program
+  that reads an attribute musl does not read is outside what the model
+  says.
+- The netlink socket has `NETLINK_GET_STRICT_CHK` off (nothing in the
+  model sets it), and no denying LSM refuses the send
+  (`security_netlink_send`).
 - The kernel was booted without `ipv6.disable=1`. With it, `inet6_init`
   returns before it registers the `AF_INET6` family
   (`net/ipv6/af_inet6.c`), and `socket(AF_INET6, ...)` is

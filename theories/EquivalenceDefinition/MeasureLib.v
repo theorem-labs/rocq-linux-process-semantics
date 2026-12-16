@@ -2173,9 +2173,12 @@ Qed.
       [Run.valid_input] fixes it too, so it is forced in the same way:
       [true] would be valid only under [Run.valid_input_sigpipe_kills]
       or [Run.valid_input_channel_closed].
+    - [fin_ifaces] is [State.default_ifaces], the loopback device a
+      running system has.  [Run.valid_input] has no clause on it, so any
+      interface set would be as valid.
 
     The choice is arbitrary and is allowed to be, because
-    [FinInput.fin_core] forgets all thirteen ([FinInput.fin_core_env_eq]
+    [FinInput.fin_core] forgets all fourteen ([FinInput.fin_core_env_eq]
     pins that it forgets these and nothing else).  What the embedding is
     FOR is [fin_core_core_input]: it is a section of
     [FinInput.fin_core], so a statement about a list of cores can be
@@ -2190,7 +2193,7 @@ Definition core_input (c : FinCore) : FinProcInput :=
   mkFinProcInput (core_argv c) (core_envp c) (core_fs c) (core_stdin c)
                  (Z_to_bv 64 0) (Z_to_bv 64 0) [] net_silent
                  (Z_to_bv 64 0) (Z_to_bv 64 0) hwcap_rv64gc false Sv48 [] []
-                 default_kernel default_execfn true true false.
+                 default_kernel default_execfn true true false default_ifaces.
 
 (** THE LAUNCH-ENVIRONMENT FIELDS ARE NOT ARBITRARY, even though this
     definition claims nothing about them.  A caller proving its own

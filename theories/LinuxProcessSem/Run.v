@@ -4582,6 +4582,12 @@ Ltac valid_urandom_default :=
     clause is the only thing standing between the model and a mask no
     launch can produce.  See [valid_sigmask].
 
+    [in_ifaces], the network interfaces, carries one clause and only
+    one: the device "lo" names is at index 1 ([lo_index_1_b]), which
+    every network namespace Linux makes satisfies.  Every other name,
+    every name [State.dev_valid_name_b] accepts included, and every
+    other device is admitted.
+
     WHY [Fs.fs_keys_relative] IS ON THE IMAGE AND NOT ON [Fs.valid_fs].
     The clause says the launch handed the process an image whose keys
     are CWD-RELATIVE: no key begins with "/".  It is a premise about the
@@ -4631,6 +4637,25 @@ Ltac valid_urandom_default :=
     image, refused; [valid_input_image_real] below is the projection a
     proof uses. *)
 
+(** THE INTERFACE SET HOLDS "lo" AT INDEX 1.  [loopback_net_init]
+    (drivers/net/loopback.c, Linux v6.18.46) creates the loopback device
+    under the name "lo" in every network namespace, and stops the kernel
+    ([BUG_ON]) if its index is not [LOOPBACK_IFINDEX], 1
+    (include/net/flow.h).  So the device SIOCGIFINDEX finds under "lo"
+    ([Sys.Fs.Ioctl.ifaces_find_name], which looks at names and
+    alternative names) has index 1.  The device can be renamed after
+    creation and another can then take the name; a launch environment
+    in which that happened is outside every named launch below, as it
+    was outside the model before the interface set was an input, when
+    SIOCGIFINDEX answered 1 for "lo" from that assumption alone.  Every
+    other name and every other device is left free: the clause asks for
+    one lookup, not for a shape of the set. *)
+Definition lo_index_1_b (ifs : list Iface) : bool :=
+  match ifaces_find_name ifs [Z_to_bv 8 108; Z_to_bv 8 111] with
+  | Some dev => Z.eqb (if_index dev) LOOPBACK_IFINDEX
+  | None => false
+  end.
+
 (** THE LAUNCH IS ON THE KERNEL OF RECORD, in the fields the published
     statements had one answer for.  [recorded_kernel kb] is
     [State.default_kernel] with [kb]'s five LAUNCH facts -- [kb_thp],
@@ -4660,6 +4685,7 @@ Definition valid_input (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** The SAME predicate with the abort-path declaration turned on, and it
@@ -4734,6 +4760,7 @@ Definition valid_input_abort (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** Neither ABORT stance pinned: the clauses both share, and nothing
@@ -4758,6 +4785,7 @@ Definition valid_input_either (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Lemma valid_input_either_of_valid_input : forall inp,
@@ -4841,6 +4869,7 @@ Definition valid_input_sigpipe_ignored (inp : ProcInput) : Prop :=
   /\ in_sigpipe_default inp = false
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** Neither SIGPIPE stance pinned, which since the disposition came off
@@ -4864,6 +4893,7 @@ Definition valid_input_sigpipe_either (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Lemma valid_input_sigpipe_either_of_valid_input : forall inp,
@@ -4958,6 +4988,7 @@ Definition valid_input_channel_closed (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = false
   /\ in_sigpipe_terminal inp = true
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** Neither reader stance pinned: the clauses both share, and nothing
@@ -4973,6 +5004,7 @@ Definition valid_input_channel_either (inp : ProcInput) : Prop :=
   /\ valid_urandom inp
   /\ valid_launch inp
   /\ in_sigpipe_terminal inp = negb (in_channel_reader inp)
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Lemma valid_input_channel_either_of_valid_input : forall inp,
@@ -5112,6 +5144,7 @@ Definition valid_input_sigpipe_kills (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = true
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Lemma valid_input_sigpipe_kills_sigpipe_terminal : forall inp,
@@ -5152,6 +5185,7 @@ Definition valid_input_sv39 (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Definition valid_input_sv57 (inp : ProcInput) : Prop :=
@@ -5166,6 +5200,7 @@ Definition valid_input_sv57 (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Definition valid_input_va_any (inp : ProcInput) : Prop :=
@@ -5179,6 +5214,7 @@ Definition valid_input_va_any (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Lemma valid_input_image_real : forall inp,
@@ -5474,6 +5510,7 @@ Definition valid_input_hwcap_rv64gc (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Definition valid_input_hwcap_rv64gcv (inp : ProcInput) : Prop :=
@@ -5488,6 +5525,7 @@ Definition valid_input_hwcap_rv64gcv (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** Each declaration is a NARROWING of the default, so a statement
@@ -5583,6 +5621,7 @@ Definition valid_input_abort_hwcap_rv64gc (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 Definition valid_input_abort_hwcap_rv64gcv (inp : ProcInput) : Prop :=
@@ -5597,6 +5636,7 @@ Definition valid_input_abort_hwcap_rv64gcv (inp : ProcInput) : Prop :=
   /\ valid_launch inp
   /\ in_channel_reader inp = true
   /\ in_sigpipe_terminal inp = false
+  /\ lo_index_1_b (in_ifaces inp) = true
   /\ in_kernel inp = recorded_kernel (in_kernel inp).
 
 (** The three proofs below take the conjuncts BY SHAPE, never by
@@ -5727,6 +5767,22 @@ Proof. reflexivity. Qed.
 
 Lemma valid_input_recorded_kernel : forall inp,
   valid_input inp -> in_kernel inp = recorded_kernel (in_kernel inp).
+Proof.
+  intros inp Hv. red in Hv.
+  repeat match goal with H : _ /\ _ |- _ => destruct H end.
+  assumption.
+Qed.
+
+Lemma valid_input_lo_index_1 : forall inp,
+  valid_input inp -> lo_index_1_b (in_ifaces inp) = true.
+Proof.
+  intros inp Hv. red in Hv.
+  repeat match goal with H : _ /\ _ |- _ => destruct H end.
+  assumption.
+Qed.
+
+Lemma valid_input_abort_lo_index_1 : forall inp,
+  valid_input_abort inp -> lo_index_1_b (in_ifaces inp) = true.
 Proof.
   intros inp Hv. red in Hv.
   repeat match goal with H : _ /\ _ |- _ => destruct H end.

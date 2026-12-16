@@ -958,6 +958,7 @@ Definition check_fstat (i : SyscallInput) (fd statbuf : word)
   | Some (FdSocket _)  => CheckUnmodeled
   | Some (FdStream _ _ _) => CheckUnmodeled
   | Some (FdDgram _)   => CheckUnmodeled
+  | Some (FdNetlink _) => CheckUnmodeled
   | Some (FdEventfd _) => CheckUnmodeled
   | Some (FdPipe _ _)  => CheckUnmodeled
   | Some (FdDevNull _ _) => check_fstat_devnull i statbuf eff m
@@ -976,7 +977,7 @@ Proof.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta.
   destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; cbv iota in H |- *.
   2: { apply check_ret_only_ok_iff in H as (-> & -> & ->). apply pure_ok. }
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota in H |- *; try discriminate.
   (* the unnamed file: the agreement test first *)
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota in H |- *;
@@ -996,7 +997,7 @@ Proof.
   eapply bind_unmodeled2; [apply get_model_ok|].
   destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; cbv beta iota in H |- *;
     [|now apply check_ret_only_no_unmodeled in H].
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota in H |- *; try apply unmodeled_intro.
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota in H |- *;
             [apply unmodeled_intro|]).
@@ -1016,7 +1017,7 @@ Proof.
   destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; cbv iota in H |- *.
   2: { unfold pure in H. inversion H; clear H; subst.
        apply check_ret_only_ok_iff. now repeat split. }
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota in H |- *.
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota in H |- *;
             [unfold unmodeled in H; discriminate|]).
@@ -1036,7 +1037,7 @@ Proof.
   apply bind_get_model_unmodeled_inv in H. cbv beta in H.
   destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; cbv iota in H |- *.
   2: { unfold pure in H. discriminate. }
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota in H |- *; try reflexivity.
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota in H |- *;
             [reflexivity|]).

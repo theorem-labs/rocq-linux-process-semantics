@@ -55,7 +55,7 @@ Definition check_flock (fd cmd : word) (eff : SyscallEffect) (m : Model)
           | FdDevNull _ _ => CheckUnmodeled
           | FdUrandom => CheckUnmodeled
           | FdStream _ _ _ => CheckUnmodeled
-          | FdDgram _ => CheckUnmodeled
+          | FdDgram _ | FdNetlink _ => CheckUnmodeled
           | FdEventfd _ => CheckUnmodeled
           | FdAnon _ _ => CheckUnmodeled
           end
@@ -85,7 +85,7 @@ Proof.
   { apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     eapply bind_ok0; [apply get_model_ok|]. cbv beta iota.
     srw Hfd. apply pure_ok. }
-  destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af]; try discriminate;
+  destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af|nst]; try discriminate;
     destruct (flock_sole_opener (m_fds m) p) eqn:Hsole; try discriminate;
     apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
     (eapply bind_ok0; [apply get_model_ok|]); cbv beta iota;
@@ -105,7 +105,7 @@ Proof.
     [|now apply check_ret_only_no_unmodeled in H].
   destruct (flock_unlock_b cmd) eqn:Hun;
     [now apply check_ret_only_no_unmodeled in H|].
-  destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af].
+  destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af|nst].
   - eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
     srw Hfd. apply unmodeled_intro.
   - destruct (flock_sole_opener (m_fds m) p) eqn:Hsole;
@@ -149,6 +149,9 @@ Proof.
        the descriptors of the file id *)
     eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
     srw Hfd. apply unmodeled_intro.
+  - (* a netlink socket: declined, the [FdSocket] case *)
+    eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota.
+    srw Hfd. apply unmodeled_intro.
 Qed.
 
 Lemma check_flock_complete_ok : forall fd cmd eff m m' evs i,
@@ -161,7 +164,7 @@ Proof.
     try (destruct (negb (flock_cmd_ok_b cmd)) eqn:Hok; hall Hok; inv_ok;
          try (destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; hall Hfd; inv_ok;
               try (destruct (flock_unlock_b cmd) eqn:Hun; hall Hun; inv_ok;
-                   try (destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af]; hall Hfd; inv_ok;
+                   try (destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af|nst]; hall Hfd; inv_ok;
                         try (destruct (flock_sole_opener (m_fds m) p) eqn:Hsole;
                              hall Hsole; inv_ok)))));
     cbn; try rewrite bv_eqb_refl; try rewrite Z.eqb_refl; reflexivity.
@@ -177,7 +180,7 @@ Proof.
     try (destruct (negb (flock_cmd_ok_b cmd)) eqn:Hok; hall Hok; inv_ok;
          try (destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; hall Hfd; inv_ok;
               try (destruct (flock_unlock_b cmd) eqn:Hun; hall Hun; inv_ok;
-                   try (destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af]; hall Hfd; inv_ok;
+                   try (destruct e as [c|p off|p off|p off|p off| |sk|id w|rd wr| |sid sd sst|ctx|fam|aid af|nst]; hall Hfd; inv_ok;
                         try (destruct (flock_sole_opener (m_fds m) p) eqn:Hsole;
                              hall Hsole; inv_ok)))));
     reflexivity.

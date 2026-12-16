@@ -256,6 +256,10 @@ Definition AF_UNSPEC : Z := 0%Z.
 Definition AF_UNIX   : Z := 1%Z.    (* = AF_LOCAL, include/linux/socket.h *)
 Definition AF_INET   : Z := 2%Z.
 Definition AF_INET6  : Z := 10%Z.   (* include/linux/socket.h *)
+Definition AF_NETLINK : Z := 16%Z.  (* include/linux/socket.h *)
+(** The routing family's netlink protocol (include/uapi/linux/netlink.h),
+    which [rtnetlink_net_init] (net/core/rtnetlink.c) registers at boot. *)
+Definition NETLINK_ROUTE : Z := 0%Z.
 Definition NPROTO    : Z := 46%Z.    (* = AF_MAX, include/linux/socket.h *)
 
 Definition SOCK_STREAM    : Z := 1%Z.

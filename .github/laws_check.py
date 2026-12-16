@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check the assumptions of the clock laws and their controls.
+"""Check the assumptions of the clock laws, the interface-set laws and
+their controls.
 
 Run from the repository root after `dune build`.  Compile
 .github/LawsAssumptions.v against the built tree, read its Print
@@ -27,6 +28,12 @@ LAWS = (
     "gettime_age_law", "gettime_spin_law", "wait_bound_law", "wait_reset_law",
     "ctl_age_law_fails", "ctl_spin_law_fails", "ctl_bound_law_fails",
     "ctl_reset_law_fails", "epoll_pwait_never_zero",
+    "nl_dump_law", "nl_send_queues_dump", "siocgifindex_law",
+    "siocgifindex_lo_unchanged", "valid_input_siocgifindex_lo_unchanged",
+    "netlink_socket_law", "dev_valid_name_127_0_0_1",
+    "siocgifindex_finds_127_0_0_1",
+    "ctl_dump_law_fails", "ctl_siocgif_law_fails", "ctl_socket_law_fails",
+    "ctl_lo_launch_refused", "ctl_dev_valid_name_slash",
 )
 
 

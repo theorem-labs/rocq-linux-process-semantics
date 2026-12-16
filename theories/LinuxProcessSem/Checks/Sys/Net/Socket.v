@@ -17,7 +17,7 @@ From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase Fs State Monad 
 Import ListNotations.
 Open Scope bv_scope.
 From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
-  Prelude Uaccess Fs.Open Fs.ReadWrite.
+  Prelude Uaccess Fs.Open Fs.ReadWrite Net.Netlink.
 
 (** The other socket shape: an injected errno, or a fixed return with a
     new fd table.  [bind] and [listen] both use it, and both return 0, so
@@ -184,7 +184,9 @@ Qed.
     AF_UNIX, SOCK_DGRAM, protocol 0) mint a [State.FdDgram] through the
     same fresh-descriptor acceptor the AF_INET stream arm uses, with
     the family's own errno set ([Net.Socket.socket_dgram_errnos]:
-    AF_INET6 adds [inet6_create]'s -ENOBUFS). *)
+    AF_INET6 adds [inet6_create]'s -ENOBUFS).  The NETLINK_ROUTE shape
+    ([Net.Socket.socket_netlink_b]) mints a [State.FdNetlink] the same
+    way. *)
 
 Definition check_socket (domain type protocol : word) (eff : SyscallEffect)
     (m : Model) : check_result :=
@@ -204,6 +206,9 @@ Definition check_socket (domain type protocol : word) (eff : SyscallEffect)
     else if socket_dgram_b fam ty pro then
       check_new_fd_result (socket_dgram_errnos fam) eff m
         (fun fd => with_fds (fd_insert (m_fds m) fd (FdDgram fam)) m)
+    else if socket_netlink_b fam ty pro then
+      check_new_fd_result socket_netlink_errnos eff m
+        (fun fd => with_fds (fd_insert (m_fds m) fd (FdNetlink nl_fresh)) m)
     else if negb (Z.eqb fam AF_INET) then CheckUnmodeled
     else if Z.eqb ty SOCK_PACKET then CheckUnmodeled
       (* above the protocol range: __sock_create rewrites the family to
@@ -319,6 +324,7 @@ Definition check_bind (i : SyscallInput) (fd addrp addrlen : word)
   | Some (FdDgram _) => CheckUnmodeled
       (* a datagram socket is a socket too: [unix_bind] / [inet6_bind]
          claim an address [State.FdDgram] does not carry *)
+  | Some (FdNetlink _) => CheckUnmodeled   (* [netlink_bind]: a port id, declined *)
   | Some _ => check_ret_only eff (errno_ret ENOTSOCK) m []
   end.
 
@@ -348,6 +354,7 @@ Definition check_listen (fd backlog : word) (eff : SyscallEffect) (m : Model)
   | Some (FdStream _ _ _) => check_ret_only eff (errno_ret EINVAL) m []
       (* [unix_listen] on an unbound pair end *)
   | Some (FdDgram _) => CheckUnmodeled   (* a socket: [sock_no_listen], declined *)
+  | Some (FdNetlink _) => CheckUnmodeled   (* [sock_no_listen] as well, declined *)
   | Some _ => check_ret_only eff (errno_ret ENOTSOCK) m []
   end.
 
@@ -388,6 +395,7 @@ Definition check_accept4 (fd addrp addrlenp flags : word)
           end
       | FdStream _ _ _ => CheckUnmodeled   (* a socket: [unix_accept]'s allocations *)
       | FdDgram _ => CheckUnmodeled        (* a socket: [sock_no_accept], declined *)
+      | FdNetlink _ => CheckUnmodeled      (* [sock_no_accept] as well, declined *)
       | _ => if negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT)
              then CheckUnmodeled
              else check_errno_or_list ENOTSOCK accept_notsock_errnos eff m
@@ -437,6 +445,7 @@ Definition check_connect (i : SyscallInput) (fd addrp addrlen : word)
                 end
           | FdStream _ _ _ => CheckUnmodeled   (* [unix_stream_connect]: a name lookup *)
           | FdDgram _ => CheckUnmodeled        (* a peer [State.FdDgram] does not carry *)
+          | FdNetlink _ => CheckUnmodeled      (* [netlink_connect]: a port id, declined *)
           | _ => check_ret_only_copyins copied eff (errno_ret ENOTSOCK) m []
           end
       end
@@ -557,6 +566,26 @@ Proof.
       apply alt_r.
       eapply bind_ok0; [apply (choose_ok _ ret); split; assumption|].
       cbv beta. eapply bind_ok0; [apply modify_ok|]. apply pure_ok. }
+  destruct (socket_netlink_b (sint32 domain)
+              (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
+              (sint32 protocol)) eqn:Enl;
+    cbv beta iota zeta in H |- *.
+  { (* a netlink socket: the injected failure, or the lowest free fd *)
+    unfold check_new_fd_result in H.
+    destruct eff as [ret ws zs us cs copyins]; destruct ws as [|w ws'];
+      destruct zs as [|z zs']; destruct us as [|? ?];
+      destruct cs as [|? ?]; destruct copyins as [|? ?]; try discriminate.
+    destruct (errno_ret_in socket_netlink_errnos ret) eqn:He.
+    - inversion H; clear H; subst.
+      apply errno_ret_in_true in He. destruct He as (e & HIn & ->).
+      apply alt_l. eapply bind_ok0; [apply (choose_ok _ e); exact HIn|].
+      apply pure_ok.
+    - destruct (fd_lookup (m_fds m) ret) eqn:Hfr; [discriminate|].
+      destruct (bv_eqb ret (alloc_fd (m_fds m))) eqn:Heq; [|discriminate].
+      inversion H; clear H; subst. apply bv_eqb_eq in Heq.
+      apply alt_r.
+      eapply bind_ok0; [apply (choose_ok _ ret); split; assumption|].
+      cbv beta. eapply bind_ok0; [apply modify_ok|]. apply pure_ok. }
   destruct (negb (Z.eqb (sint32 domain) AF_INET)) eqn:E5;
     cbv beta iota zeta in H |- *; [discriminate|].
   destruct (Z.eqb (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK) SOCK_PACKET) eqn:E5p;
@@ -624,6 +653,11 @@ Proof.
               (sint32 protocol)) eqn:Edg;
     cbv beta iota zeta in H |- *.
   { now apply check_new_fd_result_no_unmodeled in H. }
+  destruct (socket_netlink_b (sint32 domain)
+              (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
+              (sint32 protocol)) eqn:Enl;
+    cbv beta iota zeta in H |- *.
+  { now apply check_new_fd_result_no_unmodeled in H. }
   destruct (negb (Z.eqb (sint32 domain) AF_INET)) eqn:E5;
     cbv beta iota zeta in H |- *; [apply unmodeled_intro|].
   destruct (Z.eqb (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK) SOCK_PACKET) eqn:E5p;
@@ -687,6 +721,23 @@ Proof.
       match goal with H : fd_lookup _ _ = None |- _ => rewrite H end.
       rewrite bv_eqb_refl. reflexivity. }
   inv_ok.
+  destruct (socket_netlink_b (sint32 domain)
+              (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
+              (sint32 protocol)) eqn:Enl; hall Enl.
+  { inv_ok.
+    - (* a netlink socket's injected failure *)
+      unfold check_new_fd_result.
+      match goal with
+      | |- context [errno_ret_in ?es (errno_ret ?e)] =>
+          rewrite (errno_ret_in_intro es e) by assumption
+      end.
+      reflexivity.
+    - (* a netlink socket at the lowest free fd *)
+      unfold check_new_fd_result.
+      rewrite errno_ret_in_alloc_fd by reflexivity.
+      match goal with H : fd_lookup _ _ = None |- _ => rewrite H end.
+      rewrite bv_eqb_refl. reflexivity. }
+  inv_ok.
   destruct (negb (Z.eqb (sint32 domain) AF_INET)) eqn:E5; hall E5; inv_ok.
   destruct (Z.eqb (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK) SOCK_PACKET) eqn:E5p;
     hall E5p; inv_ok.
@@ -743,6 +794,9 @@ Proof.
   destruct (socket_dgram_b (sint32 domain)
               (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
               (sint32 protocol)) eqn:Edg; hall Edg; inv_ok; try discriminate.
+  destruct (socket_netlink_b (sint32 domain)
+              (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK)
+              (sint32 protocol)) eqn:Enl; hall Enl; inv_ok; try discriminate.
   destruct (negb (Z.eqb (sint32 domain) AF_INET)) eqn:E5; hall E5; inv_ok;
     try discriminate; [reflexivity|].
   destruct (Z.eqb (Z.land (bv_unsigned (abi_low32 type)) SOCK_TYPE_MASK) SOCK_PACKET) eqn:E5p;
@@ -815,7 +869,7 @@ Proof.
   unfold check_bind in H. unfold bind_spec. cbv zeta in H.
   eapply bind_ok0; [apply input_ok|]. cbv beta.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *; try discriminate;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          apply pure_ok).
@@ -891,7 +945,7 @@ Proof.
   unfold check_bind in H. unfold bind_spec. cbv zeta in H.
   eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
     try (now apply check_ret_only_no_unmodeled in H); try apply unmodeled_intro.
   2: { (* the stream-pair end: the autobind and an AF_UNIX name *)
@@ -958,7 +1012,7 @@ Proof.
   intros i fd addrp addrlen eff m m' evs H.
   unfold bind_spec in H. unfold check_bind. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (cbn; try rewrite bv_eqb_refl; reflexivity).
   2: { (* the stream-pair end: each errno is fixed by the input *)
@@ -1026,7 +1080,7 @@ Proof.
   intros i fd addrp addrlen m eff H.
   unfold bind_spec in H. unfold check_bind. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate; try unm_refl.
   2: { (* the stream-pair end: only the autobind and an AF_UNIX name *)
     destruct (orb (Z.ltb (sint32 addrlen) 0)
@@ -1078,7 +1132,7 @@ Proof.
   intros fd backlog eff m m' evs i H.
   unfold check_listen in H. unfold listen_spec. cbv zeta in H.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *; try discriminate;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          apply pure_ok).
@@ -1101,7 +1155,7 @@ Proof.
   intros fd backlog eff m i H.
   unfold check_listen in H. unfold listen_spec. cbv zeta in H.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
     try (now apply check_ret_only_no_unmodeled in H);
     try apply unmodeled_intro.
@@ -1117,7 +1171,7 @@ Proof.
   intros fd backlog eff m m' evs i H.
   unfold listen_spec in H. unfold check_listen. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (cbn; try rewrite bv_eqb_refl; reflexivity).
   destruct sk as [| | |peer ch rx|peer ch]; cbv beta iota zeta in *.
@@ -1133,7 +1187,7 @@ Proof.
   intros fd backlog m i eff H.
   unfold listen_spec in H. unfold check_listen. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate; try unm_refl.
   destruct sk as [| | |peer ch rx|peer ch]; cbv beta iota zeta in *.
   2-5: (inv_ok; discriminate).
@@ -1159,7 +1213,7 @@ Proof.
   destruct (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 flags))
                                 SOCK_NONBLOCK) 0)) eqn:E2;
     cbv beta iota zeta in H |- *; [discriminate|].
-  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af];
+  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst];
     cbv beta iota zeta in H |- *; try discriminate;
     try (destruct (negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT));
          [discriminate | now apply check_errno_or_list_sound_ok]).
@@ -1207,7 +1261,7 @@ Proof.
   destruct (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 flags))
                                 SOCK_NONBLOCK) 0)) eqn:E2;
     cbv beta iota zeta in H |- *; [apply unmodeled_intro|].
-  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af];
+  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst];
     cbv beta iota zeta in H |- *; try apply unmodeled_intro;
     try (destruct (negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT))
            eqn:Ecap;
@@ -1239,7 +1293,7 @@ Proof.
   (* [cbn] must not reach the listening arm: that goal carries
      [alloc_fd]'s 4096-step fuel and [with_accepted], and normalising it
      costs gigabytes.  Select the arms that need it instead. *)
-  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af];
+  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst];
     cbv beta iota zeta in *; inv_ok.
   (* every non-socket kind, the pipe end (8), /dev/null (9), the eventfd
      (12) and the unnamed file (14) included, takes -ENOTSOCK; the
@@ -1291,7 +1345,7 @@ Proof.
   destruct (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 flags))
                                 SOCK_NONBLOCK) 0)) eqn:E2; hall E2; inv_ok;
     try discriminate; [reflexivity|].
-  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af];
+  destruct e as [ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst];
     cbv beta iota zeta in *; inv_ok;
     try discriminate;
     try (destruct (negb (Z.ltb (bv_unsigned (alloc_fd (m_fds m))) NR_OPEN_DEFAULT))
@@ -1320,9 +1374,9 @@ Proof.
   unfold check_connect in H. unfold connect_spec. cbv zeta in H.
   eapply bind_ok0; [apply input_ok|]. cbv beta.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
-    [ | | | | | | | | | | | | | | connect_ret H ].
+    [ | | | | | | | | | | | | | | | connect_ret H ].
   all: destruct (orb (Z.ltb (sint32 addrlen) 0)
                      (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen))) eqn:E1;
        cbv beta iota zeta in H |- *; [ connect_ret H | ].
@@ -1331,7 +1385,8 @@ Proof.
   all: destruct (Z.eqb (sint32 addrlen) 0) eqn:Ez;
        cbv beta iota zeta in H |- *.
   all: try connect_ret_c H.
-  (* the stream-pair end and the datagram socket decline once past the copy *)
+  (* the stream-pair end and the datagram and netlink sockets decline once
+     past the copy *)
   all: try discriminate.
   (* the socket arm, both ledger shapes *)
   all: destruct (Z.ltb (sint32 addrlen) SA_FAMILY_SIZE) eqn:E3;
@@ -1356,9 +1411,9 @@ Proof.
   unfold check_connect in H. unfold connect_spec. cbv zeta in H.
   eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
-    [ | | | | | | | | | | | | | | now apply check_ret_only_no_unmodeled in H ].
+    [ | | | | | | | | | | | | | | | now apply check_ret_only_no_unmodeled in H ].
   all: destruct (orb (Z.ltb (sint32 addrlen) 0)
                      (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen))) eqn:E1;
        cbv beta iota zeta in H |- *;
@@ -1369,8 +1424,8 @@ Proof.
   all: destruct (Z.eqb (sint32 addrlen) 0) eqn:Ez;
        cbv beta iota zeta in H |- *.
   all: try (now apply check_ret_only_copyins_no_unmodeled in H).
-  (* the stream-pair end and the datagram socket: declined past the copy,
-     the ledger kept *)
+  (* the stream-pair end and the datagram and netlink sockets: declined
+     past the copy, the ledger kept *)
   all: try (apply record_copyins_unmodeled; apply unmodeled_intro).
   all: destruct (Z.ltb (sint32 addrlen) SA_FAMILY_SIZE) eqn:E3;
        cbv beta iota zeta in H |- *;
@@ -1397,7 +1452,7 @@ Proof.
   intros i fd addrp addrlen eff m m' evs H.
   unfold connect_spec in H. unfold check_connect. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     [ | | | | | | | | | |
       (* the stream-pair end: past the copy the spec declines, so [inv_ok]
@@ -1417,6 +1472,13 @@ Proof.
         as [bs|] eqn:Hrb; hall Hrb; inv_ok;
       cbn; try rewrite bv_eqb_refl; reflexivity
     | (* the unnamed file: a non-socket kind, taken by the lines below *)
+    | (* the netlink socket: the same two answers, for the same reason *)
+      destruct (orb (Z.ltb (sint32 addrlen) 0)
+                    (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen))) eqn:E1;
+      hall E1; inv_ok; [ cbn; try rewrite bv_eqb_refl; reflexivity | ];
+      destruct (move_addr_bytes (in_mem i) addrp (sint32 addrlen))
+        as [bs|] eqn:Hrb; hall Hrb; inv_ok;
+      cbn; try rewrite bv_eqb_refl; reflexivity
     | cbn; try rewrite bv_eqb_refl; reflexivity ].
   all: destruct (orb (Z.ltb (sint32 addrlen) 0)
                      (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen))) eqn:E1;
@@ -1445,7 +1507,7 @@ Proof.
   intros i fd addrp addrlen m eff H.
   unfold connect_spec in H. unfold check_connect. sys_unfold.
   cbv iota zeta in H. cbv zeta. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate.
   all: destruct (orb (Z.ltb (sint32 addrlen) 0)
                      (Z.ltb SOCKADDR_STORAGE_SIZE (sint32 addrlen))) eqn:E1;
@@ -1454,7 +1516,8 @@ Proof.
          as [bs|] eqn:Hrb; hall Hrb; inv_ok; try discriminate.
   all: destruct (Z.eqb (sint32 addrlen) 0) eqn:Ez; hall Ez; inv_ok;
        try discriminate.
-  (* the stream-pair end's and the datagram socket's decline, on both sides *)
+  (* the declines of the stream-pair end and the datagram and netlink
+     sockets, on both sides *)
   all: try unm_refl.
   all: destruct (Z.ltb (sint32 addrlen) SA_FAMILY_SIZE) eqn:E3; hall E3; inv_ok;
        try discriminate.
@@ -2491,6 +2554,9 @@ Definition check_sendto (i : SyscallInput) (fd buf count flags addrp : word)
                   (se_nonblock st || send_flag flags MSG_DONTWAIT)%bool
                   (send_flag flags MSG_NOSIGNAL) buf count i eff m
        | Some (FdDgram _) => CheckUnmodeled  (* a socket with no peer: declined *)
+       | Some (FdNetlink nst) =>
+           if negb (stream_send_flags_ok flags) then CheckUnmodeled
+           else check_nl_send fd nst buf count i eff m
        | Some _ => check_ret_only eff (errno_ret ENOTSOCK) m []
        end).
 
@@ -2516,6 +2582,8 @@ Definition check_sendmsg (i : SyscallInput) (fd msgp flags : word)
   | Some (FdDgram _) => CheckUnmodeled
       (* the stream-pair end's reason for AF_UNIX, and no peer or state
          for either family: see [Specs.sendmsg_spec] *)
+  | Some (FdNetlink _) => CheckUnmodeled
+      (* control data and a destination address: see [Specs.sendmsg_spec] *)
   | Some (FdSocket sk) =>
       match copy_bytes_map (in_mem i) msgp MSGHDR_SIZE with
       | None => check_ret_only eff (errno_ret EFAULT) m []
@@ -2727,7 +2795,7 @@ Proof.
   ok_zero_cases H buf count;
     [ | apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
         apply pure_ok ].
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *; try discriminate;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          apply pure_ok).
@@ -2737,6 +2805,9 @@ Proof.
   - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; cbv beta iota in H |- *;
       [discriminate|].
     eapply check_stream_write_sound_ok. exact H.
+  - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; cbv beta iota in H |- *;
+      [discriminate|].
+    eapply check_nl_send_sound_ok. exact H.
 Qed.
 
 Lemma check_sendto_sound_unmodeled :
@@ -2755,7 +2826,7 @@ Proof.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota zeta.
   ok_zero_cases H buf count;
     [ | now apply check_ret_only_no_unmodeled in H ].
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
     try (now apply check_ret_only_no_unmodeled in H).
   - destruct (negb (send_flags_modeled flags)) eqn:Hs; cbv beta iota in H |- *;
@@ -2765,6 +2836,9 @@ Proof.
       [apply unmodeled_intro|].
     eapply check_stream_write_sound_unmodeled. exact H.
   - apply unmodeled_intro.          (* the datagram socket *)
+  - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; cbv beta iota in H |- *;
+      [apply unmodeled_intro|].
+    eapply check_nl_send_sound_unmodeled. exact H.
 Qed.
 
 Lemma check_sendto_complete_ok :
@@ -2784,13 +2858,15 @@ Proof.
   sys_unfold. cbv iota zeta in H. inv_ok.
   ok_zero_split buf count.
   2: { cbn; try rewrite bv_eqb_refl; reflexivity. }
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (apply check_ret_only_ok_iff; now repeat split).
   - destruct (negb (send_flags_modeled flags)) eqn:Hs; hall Hs; inv_ok.
     eapply check_send_on_socket_complete_ok with (i := i). eassumption.
   - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; hall Hs; inv_ok.
     eapply check_stream_write_complete_ok. eassumption.
+  - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; hall Hs; inv_ok.
+    eapply check_nl_send_complete_ok. eassumption.
 Qed.
 
 Lemma check_sendto_complete_unmodeled :
@@ -2810,7 +2886,7 @@ Proof.
      [inv_ok] has already closed it.  What is left is the range that
      passes, where only the socket arm can decline *)
   ok_zero_split buf count.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate.
   - destruct (negb (send_flags_modeled flags)) eqn:Hs; hall Hs; inv_ok;
       [reflexivity|].
@@ -2819,6 +2895,9 @@ Proof.
       [reflexivity|].
     eapply check_stream_write_complete_unmodeled. eassumption.
   - reflexivity.                    (* the datagram socket *)
+  - destruct (negb (stream_send_flags_ok flags)) eqn:Hs; hall Hs; inv_ok;
+      [reflexivity|].
+    eapply check_nl_send_complete_unmodeled. eassumption.
 Qed.
 
 (* --- sendmsg --- *)
@@ -2837,7 +2916,7 @@ Proof.
   destruct (negb (send_flags_modeled flags)) eqn:Hf; [discriminate|].
   eapply bind_ok0; [apply input_ok|]. cbv beta.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *; try discriminate;
     try (apply check_ret_only_ok_iff in H; destruct H as (-> & -> & ->);
          apply pure_ok).
@@ -2880,7 +2959,7 @@ Proof.
   destruct (negb (send_flags_modeled flags)) eqn:Hf; [apply unmodeled_intro|].
   eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta iota zeta.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     cbv beta iota zeta in H |- *;
     try (now apply check_ret_only_no_unmodeled in H); try apply unmodeled_intro.
   destruct (copy_bytes_map (in_mem i) msgp MSGHDR_SIZE) eqn:Hh;
@@ -2918,7 +2997,7 @@ Proof.
   destruct (negb (send_flags_modeled flags)) eqn:Hf;
     [unfold unmodeled in H; inversion H|].
   sys_unfold. cbv iota zeta in H. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok;
     try (cbn; try rewrite bv_eqb_refl; reflexivity).
   destruct (copy_bytes_map (in_mem i) msgp MSGHDR_SIZE) eqn:Hh;
@@ -2959,7 +3038,7 @@ Proof.
   unfold sendmsg_spec in H. unfold check_sendmsg.
   destruct (negb (send_flags_modeled flags)) eqn:Hf; [reflexivity|].
   sys_unfold. cbv iota zeta in H. inv_ok.
-  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+  destruct (fd_lookup (m_fds m) fd) as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
     hall Hfd; inv_ok; try discriminate; try unm_refl.
   destruct (copy_bytes_map (in_mem i) msgp MSGHDR_SIZE) eqn:Hh;
     hall Hh; inv_ok; try discriminate.
@@ -3489,10 +3568,11 @@ Qed.
     stream-pair end is answered by [Fs.ReadWrite.check_stream_read]
     under the two declines [Specs.recvfrom_spec] keeps -- a flag other
     than MSG_DONTWAIT, and a source address to fill -- with the file's
-    O_NONBLOCK or the call's MSG_DONTWAIT as the read's [nonblock].
-    Every other descriptor moves no byte, so [check_recv_fd_answer]
-    under [check_access_ok_zero] is exactly the right acceptor there.
-    See [Specs.recvfrom_spec]. *)
+    O_NONBLOCK or the call's MSG_DONTWAIT as the read's [nonblock].  A
+    NETLINK_ROUTE socket is answered by [Net.Netlink.check_nl_recv]
+    under the same two declines.  Every other descriptor moves no byte,
+    so [check_recv_fd_answer] under [check_access_ok_zero] is exactly
+    the right acceptor there.  See [Specs.recvfrom_spec]. *)
 Definition check_recvfrom (i : SyscallInput) (fd buf size : word)
     (eff : SyscallEffect) (m : Model) : check_result :=
   if negb (modeled_rw_count size) then CheckUnmodeled
@@ -3507,6 +3587,15 @@ Definition check_recvfrom (i : SyscallInput) (fd buf size : word)
                      (se_nonblock st
                       || negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3)))
                                              MSG_DONTWAIT) 0))%bool
+                     buf size i eff m
+          | Some (FdNetlink nst) =>
+              if negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                      MSG_DONTWAIT) 0)
+              then CheckUnmodeled
+              else if negb (w_is0 (in_arg i 4)) then CheckUnmodeled
+              else check_nl_recv fd nst
+                     (negb (Z.eqb (Z.land (bv_unsigned (abi_low32 (in_arg i 3)))
+                                         MSG_DONTWAIT) 0))
                      buf size i eff m
           | _ => check_recv_fd_answer (m_fds m) fd eff m
           end).
@@ -3524,7 +3613,7 @@ Proof.
   eapply bind_ok0; [apply get_model_ok|]. cbv beta.
   ok_zero_cases H buf size.
   - destruct (fd_lookup (m_fds m) fd)
-      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
       cbv beta iota zeta in H |- *;
       try (now apply check_recv_fd_answer_sound_ok).
     destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
@@ -3533,6 +3622,12 @@ Proof.
     destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
       [discriminate|].
     eapply check_stream_read_sound_ok. exact H.
+    destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                   MSG_DONTWAIT) 0)) eqn:Hfl;
+      cbv beta iota in H |- *; [discriminate|].
+    destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
+      [discriminate|].
+    eapply check_nl_recv_sound_ok. exact H.
   - apply check_ret_only_ok_iff in H. destruct H as (-> & -> & ->).
     apply pure_ok.
 Qed.
@@ -3550,7 +3645,7 @@ Proof.
   eapply bind_unmodeled2; [apply get_model_ok|]. cbv beta.
   ok_zero_cases H buf size.
   - destruct (fd_lookup (m_fds m) fd)
-      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
       cbv beta iota zeta in H |- *;
       try (eapply check_recv_fd_answer_no_ok_unmodeled; exact H).
     destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
@@ -3559,6 +3654,12 @@ Proof.
     destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
       [apply unmodeled_intro|].
     eapply check_stream_read_sound_unmodeled. exact H.
+    destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                   MSG_DONTWAIT) 0)) eqn:Hfl;
+      cbv beta iota in H |- *; [apply unmodeled_intro|].
+    destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
+      [apply unmodeled_intro|].
+    eapply check_nl_recv_sound_unmodeled. exact H.
   - now apply check_ret_only_no_unmodeled in H.
 Qed.
 
@@ -3576,7 +3677,7 @@ Proof.
   destruct (access_okb buf (bv_unsigned size)) eqn:Hok;
     cbv beta iota in H |- *.
   - destruct (fd_lookup (m_fds m) fd)
-      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
       cbv beta iota zeta in H |- *;
       try (eapply check_recv_fd_answer_complete_ok; exact H).
     destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
@@ -3585,6 +3686,12 @@ Proof.
     destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
       [unfold unmodeled in H; discriminate|].
     eapply check_stream_read_complete_ok. exact H.
+    destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                   MSG_DONTWAIT) 0)) eqn:Hfl;
+      cbv beta iota in H |- *; [unfold unmodeled in H; discriminate|].
+    destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
+      [unfold unmodeled in H; discriminate|].
+    eapply check_nl_recv_complete_ok. exact H.
   - unfold err_ret, ret_only, pure in H. inv_ok.
     apply check_ret_only_ok_iff. now repeat split.
 Qed.
@@ -3603,7 +3710,7 @@ Proof.
   destruct (access_okb buf (bv_unsigned size)) eqn:Hok;
     cbv beta iota in H |- *.
   - destruct (fd_lookup (m_fds m) fd)
-      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af]|] eqn:Hfd;
+      as [[ch|p off|p off|p off|p off| |sk|pid pw|rd wr| |id side st|ctx|fam|aid af|nst]|] eqn:Hfd;
       cbv beta iota zeta in H |- *;
       try (eapply check_recv_fd_answer_complete_unmodeled; exact H).
     destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
@@ -3612,6 +3719,12 @@ Proof.
     destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
       [reflexivity|].
     eapply check_stream_read_complete_unmodeled. exact H.
+    destruct (negb (Z.eqb (Z.ldiff (bv_unsigned (abi_low32 (in_arg i 3)))
+                                   MSG_DONTWAIT) 0)) eqn:Hfl;
+      cbv beta iota in H |- *; [reflexivity|].
+    destruct (negb (w_is0 (in_arg i 4))) eqn:Ha; cbv beta iota in H |- *;
+      [reflexivity|].
+    eapply check_nl_recv_complete_unmodeled. exact H.
   - unfold err_ret, ret_only, pure in H. discriminate.
 Qed.
 

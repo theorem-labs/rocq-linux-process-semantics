@@ -404,6 +404,7 @@ Definition fstat_witness (fd statbuf : word) (i : SyscallInput) (m : Model)
   | Some (FdSocket _)  => Unmodeled
   | Some (FdStream _ _ _) => Unmodeled
   | Some (FdDgram _)   => Unmodeled
+  | Some (FdNetlink _) => Unmodeled
   | Some (FdEventfd _) => Unmodeled
   | Some (FdPipe _ _)  => Unmodeled
   | Some (FdDevNull _ _) => fstat_devnull_witness statbuf i m
@@ -420,7 +421,7 @@ Proof.
   eapply bind_step; [apply get_model_ok|]. cbv beta.
   destruct (fd_lookup (m_fds m) fd) as [e|] eqn:Hfd; cbv iota;
     [|unfold ret_outcome; apply pure_ok].
-  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af];
+  destruct e as [ch|p cur|p cur|p cur|p cur| |sk|pid pw|rd wr| |sid side st|ctx|fam|aid af|nst];
     cbv iota.
   (* the unnamed file: the agreement test first *)
   all: try (destruct (negb (anon_agree (m_fds m) aid af)); cbv iota;

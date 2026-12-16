@@ -1250,7 +1250,8 @@ Lemma check_sendto_tf : forall i fd buf count flags addrp eff m m' evs,
   check_sendto i fd buf count flags addrp eff m = CheckOk m' evs -> time_kept m m'.
 Proof.
   intros i fd buf count flags addrp eff m m' evs H.
-  unfold check_sendto, check_access_ok_zero, check_send_on_socket in H.
+  unfold check_sendto, check_access_ok_zero, check_send_on_socket,
+    check_nl_send, check_nl_early, nl_model in H.
   tf_frame H.
 Qed.
 
@@ -1276,7 +1277,8 @@ Lemma check_recvfrom_tf : forall i fd buf size eff m m' evs,
   check_recvfrom i fd buf size eff m = CheckOk m' evs -> time_kept m m'.
 Proof.
   intros i fd buf size eff m m' evs H.
-  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer in H.
+  unfold check_recvfrom, check_access_ok_zero, check_recv_fd_answer,
+    check_nl_recv, nl_model in H.
   tf_frame H.
 Qed.
 

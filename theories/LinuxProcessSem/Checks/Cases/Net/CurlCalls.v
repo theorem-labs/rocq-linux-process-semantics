@@ -188,8 +188,10 @@ Example dgram_probe_socket_then_close :
 Proof. check_eq. Qed.
 
 (** socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0), then
-    ioctl(3, SIOCGIFINDEX, &ifr) with the name "lo": 0, and the 40 bytes
-    written back with ifr_ifindex = 1 at offset 16. *)
+    ioctl(3, SIOCGIFINDEX, &ifr) with the name "lo", on the default
+    launch environment, whose one interface is the loopback device
+    ([State.default_ifaces]): 0, and the 40 bytes written back with
+    ifr_ifindex = 1 at offset 16. *)
 Definition ifr_lo : list byte := [Z_to_bv 8 108; Z_to_bv 8 111] ++ zeros 38.
 Definition ifr_lo_out : list byte := [Z_to_bv 8 108; Z_to_bv 8 111] ++ zeros 14 ++ le 4 1 ++ zeros 20.
 Definition unix_dgram : SyscallInput * option SyscallEffect :=
@@ -200,11 +202,13 @@ Example siocgifindex_lo_is_one :
   = Some (w 0, [(w ifr_a, ifr_lo_out)]).
 Proof. check_eq. Qed.
 
-(** Another name declines: the interface table is the environment's. *)
-Example siocgifindex_other_name_declines :
-  after [unix_dgram] (mk 29 [3; 0x8933; ifr_a]%Z
-                        [(ifr_a, [Z_to_bv 8 101; Z_to_bv 8 116; Z_to_bv 8 104; Z_to_bv 8 48] ++ zeros 36)])
-        (mkEffect 0 [] []) = Some CheckUnmodeled.
+(** A name the launch environment does not hold: -ENODEV, the answer of
+    [dev_get_by_name_rcu] finding no device, with nothing written back. *)
+Example siocgifindex_absent_name_is_enodev :
+  answer [unix_dgram] (mk 29 [3; 0x8933; ifr_a]%Z
+                         [(ifr_a, [Z_to_bv 8 101; Z_to_bv 8 116; Z_to_bv 8 104; Z_to_bv 8 48]
+                                  ++ zeros 36)])
+  = Some (errno_ret ENODEV, []).
 Proof. check_eq. Qed.
 
 (* =========================================================================

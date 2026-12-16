@@ -154,7 +154,7 @@ Definition demo_input_tmp (fs0 tmp0 : Fs.Fs) (stdin0 : InputStream)
   mkProcInput_full [] [] fs0 stdin0 demo_uid demo_gid demo_groups
                    net_silent default_nofile (Z_to_bv 64 0) demo_hwcap false
                    Sv48 default_urandom tmp0 default_kernel default_execfn
-                   true true false.
+                   true true false default_ifaces.
 
 (** The launch facts the entry-block checks below read: the run's
     [mm->mmap_base] and the one-argument input whose block they lay

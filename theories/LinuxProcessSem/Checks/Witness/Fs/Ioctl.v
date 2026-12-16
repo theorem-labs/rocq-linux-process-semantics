@@ -17,21 +17,26 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
   Prelude Fs.ReadWrite.
 
 (** Mirrors [Ioctl.siocgifindex_spec]: -EFAULT when the 40 bytes cannot
-    be read, [Unmodeled] for any name but "lo", then the write-back
-    when all of it lands, -EFAULT (with the copy-in recorded) when none
-    of it does, and [Unmodeled] for a partial landing. *)
-Definition siocgifindex_witness (argp : word) (i : SyscallInput) (m : Model)
-    : outcome SyscallEffect :=
+    be read, -ENODEV (with the copy-in recorded) for a name no device
+    has, then the write-back when all of it lands, -EFAULT (with the
+    copy-in recorded) when none of it does, and [Unmodeled] for a
+    partial landing. *)
+Definition siocgifindex_witness (argp : word) (ifs : list Iface) (i : SyscallInput)
+    (m : Model) : outcome SyscallEffect :=
   match copy_bytes_map (in_mem i) argp IFREQ_SIZE with
   | None => ret_outcome (errno_ret EFAULT) m
   | Some ifr =>
-      if negb (ifreq_names_lo ifr) then Unmodeled
-      else
+      match ifaces_find_name ifs (ifreq_name ifr) with
+      | None =>
+          Ok (with_copyins [(argp, Z.to_nat IFREQ_SIZE)]
+                (mkEffect (errno_ret ENODEV) [] []))
+             m []
+      | Some dev =>
         match read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE) with
         | Some _ =>
             Ok (with_copyins [(argp, Z.to_nat IFREQ_SIZE)]
                   (mkEffect (Z_to_bv 64 0)
-                     [(argp, ifreq_with_index ifr LOOPBACK_IFINDEX)] []))
+                     [(argp, ifreq_with_index ifr (if_index dev))] []))
                m []
         | None =>
             match read_bytes_map (in_wmem i) argp (Z_to_bv 64 1) with
@@ -42,16 +47,17 @@ Definition siocgifindex_witness (argp : word) (i : SyscallInput) (m : Model)
             | Some _ => Unmodeled
             end
         end
+      end
   end.
 
-Lemma siocgifindex_witness_ok : forall argp i m,
-  siocgifindex_spec argp i i m (siocgifindex_witness argp i m).
+Lemma siocgifindex_witness_ok : forall argp ifs i m,
+  siocgifindex_spec argp ifs i i m (siocgifindex_witness argp ifs i m).
 Proof.
   intros. unfold siocgifindex_spec, siocgifindex_witness.
   destruct (copy_bytes_map (in_mem i) argp IFREQ_SIZE) as [ifr|]; cbv iota;
     [|apply pure_ok].
-  destruct (ifreq_names_lo ifr); cbn [negb];
-    [|apply record_copyins_unmodeled; apply unmodeled_intro].
+  destruct (ifaces_find_name ifs (ifreq_name ifr)); cbv iota;
+    [|apply record_copyins_ok_empty; [reflexivity|]; apply pure_ok].
   destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 IFREQ_SIZE)); cbv iota.
   - apply record_copyins_ok_empty; [reflexivity|]. apply pure_ok.
   - destruct (read_bytes_map (in_wmem i) argp (Z_to_bv 64 1)); cbv iota.
@@ -70,9 +76,10 @@ Definition ioctl_witness (fd req : word) (i : SyscallInput) (m : Model)
       if tty_only_request req then ret_outcome (errno_ret ENOTTY) m
       else Unmodeled
   | Some FdUrandom => Unmodeled
-  | Some (FdDgram _) =>
+  | Some (FdDgram _) | Some (FdNetlink _) =>
       if tty_only_request req then ret_outcome (errno_ret ENOTTY) m
-      else if bv_eqb req SIOCGIFINDEX then siocgifindex_witness (in_arg i 2) i m
+      else if bv_eqb req SIOCGIFINDEX
+      then siocgifindex_witness (in_arg i 2) (m_ifaces m) i m
       else Unmodeled
   end.
 
@@ -87,10 +94,10 @@ Proof.
       (eapply bind_step; [apply get_model_ok|]);
       cbv beta iota; srw Hfd;
       try first [apply pure_ok | apply unmodeled_intro].
-    (* what is left is the datagram socket past the terminal requests *)
-    destruct (bv_eqb req SIOCGIFINDEX); [|apply unmodeled_intro].
-    eapply bind_step; [apply input_ok|]. cbv beta.
-    apply siocgifindex_witness_ok.
+    (* what is left is the datagram and netlink sockets past the terminal requests *)
+    all: destruct (bv_eqb req SIOCGIFINDEX); [|apply unmodeled_intro].
+    all: eapply bind_step; [apply input_ok|]; cbv beta.
+    all: apply siocgifindex_witness_ok.
   - eapply bind_step; [apply get_model_ok|].
     cbv beta iota; srw Hfd. apply pure_ok.
 Qed.
