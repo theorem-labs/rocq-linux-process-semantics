@@ -470,6 +470,24 @@ not apply.
   `Fs.ReadWrite.stream_send`. On the datagram socket kind
   (`State.FdDgram`) no send is answered at all, and its creation admits
   `-ENOBUFS` for `AF_INET6`.
+- A monotonic clock moves within any 2^32 readings of it. The model
+  counts, for each of `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW` and
+  `CLOCK_BOOTTIME`, the successful readings since that clock's recorded
+  reading last rose (`State.m_clock_age` and its twins; a rise, by a
+  reading or by a wait, sets the count to 0, and the system call and the
+  vDSO route count on the one record). Once the count is 2^32, the model
+  refuses a reading that does not rise above the recorded one, unless
+  the recorded reading is `KTIME_MAX`, above which no reading exists
+  (`PosixTimers.clock_spin_due_b`). The reason: 2^32 readings take at
+  least 2^32 instructions, which is about 0.4 s or more on any real
+  machine, and every clock source that a monotonic clock reads counts on
+  through that time (on riscv the `time` CSR, which the platform's
+  timebase drives at megahertz rates). A machine whose clock source
+  stops, or a kernel that holds the clock still for that long (the
+  clamp of a counter that seems to run back, in
+  `timekeeping_cycles_to_ns`), makes this assumption false. The count
+  is what lets a proof show that a loop which reads the clock until a
+  deadline ends (`Checks.ClockLaws.clock_spin_law`).
 - An eventfd (`eventfd2`, `State.FdEventfd`) is used by this one thread
   only, and no kernel subsystem signals it. `dup`, `dup3`, `F_DUPFD` and
   a `clone` holding one are declined. A blocking read of a zero counter,

@@ -48,9 +48,10 @@ Open Scope sys_scope.
     are non-negative, so neither field of the timespec is ever an [s64]
     the kernel could not have produced.
 
-    The bound on [m_clock] is tested SEPARATELY in each of the three
-    layers — here, in [Checks/Sys/Kernel/Time/PosixTimers.check_clock_gettime]
-    and in [Checks/Witness/Kernel/Time/PosixTimers.clock_gettime_witness]
+    The bound on a recorded clock is tested SEPARATELY in each of the
+    three layers — here in [monotone_read], in
+    [Checks/Sys/Kernel/Time/PosixTimers.check_monotone_read] and in
+    [Checks/Witness/Kernel/Time/PosixTimers.monotone_read_witness]
     — and that repetition is structural rather than an oversight.  The
     acceptor and the witness are verified AGAINST this spec, by the four
     soundness/completeness lemmas and by [clock_gettime_witness_ok];
@@ -58,15 +59,16 @@ Open Scope sys_scope.
     and a wrong guard would agree with itself.  Each layer therefore
     restates the test and the lemmas are what force the three to
     coincide.  Contrast the per-reading conditions, which ARE shared:
-    [timespec_ok_b] is one definition used by name in all three places,
+    [monotone_ok_b] is one definition used by name in all three places,
     because a reading is checked against a value rather than deciding
     whether a layer runs at all. *)
 
 (** What a [CLOCK_MONOTONIC] reading of [bs], following a previous
-    reading of [prev], must satisfy.  Defined ONCE and used by name by
-    [clock_gettime_spec], by the acceptor and by the witness, so that a
-    later change to the conditions cannot prove one thing and execute
-    another.  Four conditions:
+    reading of [prev], must satisfy whatever the read count
+    ([monotone_ok_b] adds the count's condition).  Defined ONCE and used
+    by name by [clock_gettime_spec], by the acceptor and by the witness,
+    so that a later change to the conditions cannot prove one thing and
+    execute another.  Four conditions:
 
     - EXACTLY 16 BYTES — the size of the struct the kernel writes.
     - [tv_nsec] IS NORMALIZED, below 10^9.  On this path the
@@ -91,6 +93,37 @@ Definition timespec_ok_b (bs : list byte) (prev : word) : bool :=
   && (tv_frac_of bs <? 1000000000)%Z
   && (bv_unsigned prev <=? timespec_ns bs)%Z
   && (timespec_ns bs <? CLOCK_NS_ENVELOPE)%Z.
+
+(** WHEN A READING MUST ADVANCE: once the clock's read count [age]
+    ([State.TimeState.timest_clock_age]) has reached
+    [State.clock_age_cap], 2^32 successful readings since the recorded
+    reading [prev] last rose, the next reading must be above [prev] —
+    unless [prev] is [Uapi.KTIME_MAX], the largest reading
+    [CLOCK_NS_ENVELOPE] admits, above which there is no reading to give.
+
+    THE ONE PREMISE OF THE READING CONDITION THAT IS NOT A FACT OF THE
+    KERNEL'S CODE, and SCOPE.md states it.  2^32 readings take at least
+    2^32 instructions, which is about 0.4 s or more on any real machine,
+    and every clocksource a monotonic clock reads counts on through that
+    time: on riscv the clocksource is the [time] CSR
+    ([riscv_clocksource], drivers/clocksource/timer-riscv.c, Linux
+    v6.18.46), which the platform's timebase drives at megahertz rates.
+    So 2^32 readings that all return one nanosecond are a trace no
+    machine gives, and refusing the next one rejects no run.  A count of
+    readings rather than of instructions keeps the instruction step from
+    touching the model ([State.TimeState.timest_clock_age]). *)
+Definition clock_spin_due_b (prev age : word) : bool :=
+  (clock_age_cap <=? bv_unsigned age)%Z && (bv_unsigned prev <? KTIME_MAX)%Z.
+
+(** What a reading of a monotone clock must satisfy, against its last
+    reading [prev] and its read count [age]: [timespec_ok_b], and above
+    [prev] where [clock_spin_due_b] holds.  Some reading always passes
+    while [prev] is below [CLOCK_NS_ENVELOPE]: [prev] itself, or
+    [prev + 1] where the reading must advance, which is at most
+    [KTIME_MAX]. *)
+Definition monotone_ok_b (bs : list byte) (prev age : word) : bool :=
+  timespec_ok_b bs prev
+  && (negb (clock_spin_due_b prev age) || (bv_unsigned prev <? timespec_ns bs)%Z).
 
 (** What a [CLOCK_REALTIME] reading of [bs] must satisfy.  It is
     [timespec_ok_b] MINUS ONE CONJUNCT, and the missing one is the
@@ -289,11 +322,16 @@ Definition realtime_read (tp : word) : Sys SyscallEffect :=
       pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
   end.
 
-(** A READING OF A MONOTONE CLOCK THAT IS NOT [CLOCK_MONOTONIC]: the
-    monotonic arm of [clock_gettime_spec] below, read against [last] and
-    recorded by [save].  Its two users are:
+(** A READING OF A MONOTONE CLOCK: the monotonic arm of
+    [clock_gettime_spec] below, read against the clock's last reading
+    [last] and its read count [age] ([monotone_ok_b]), and recorded,
+    counted, by [save].  Its users are:
 
-    - [CLOCK_MONOTONIC_RAW] (4), against [State.m_raw].
+    - [CLOCK_MONOTONIC] (1), against [State.m_clock], recorded by
+      [State.with_clock_read]; [clock_gettime_spec]'s note gives this
+      clock's reasons, which the other two share.
+    - [CLOCK_MONOTONIC_RAW] (4), against [State.m_raw], recorded by
+      [State.with_raw_read].
       [posix_get_monotonic_raw] (kernel/time/posix-timers.c, Linux
       v6.18.46, commit 1f99e9ab748f) calls [ktime_get_raw_ts64]
       (kernel/time/timekeeping.c), which reads [tk->raw_sec] plus
@@ -305,7 +343,8 @@ Definition realtime_read (tp : word) : Sys SyscallEffect :=
       names it "Similar to CLOCK_MONOTONIC, but provides access to a raw
       hardware-based time that is not subject to frequency adjustments".
       It is a DIFFERENT quantity from [m_clock], so it has its own field.
-    - [CLOCK_BOOTTIME] (7), against [State.m_boot].
+    - [CLOCK_BOOTTIME] (7), against [State.m_boot], recorded by
+      [State.with_boot_read].
       [posix_get_boottime_timespec] calls [ktime_get_boottime_ts64]
       (include/linux/timekeeping.h), which is
       [ktime_get_with_offset(TK_OFFS_BOOT)]: the monotonic clock plus
@@ -317,14 +356,21 @@ Definition realtime_read (tp : word) : Sys SyscallEffect :=
       the model keeps no suspend accounting, so that inequality relates
       nothing the model can state, and it too has its own field.
 
-    Everything else is the monotonic arm's, for the monotonic arm's
-    reasons, and [timespec_ok_b] is the reading condition: both paths
+    Everything else is the monotonic clock's, for the monotonic clock's
+    reasons, and [monotone_ok_b] is the reading condition: both paths
     normalize with [timespec64_add_ns] ([ktime_to_timespec64] on the
     boottime path is [ns_to_timespec64], which normalizes too), and both
     readings stay inside [CLOCK_NS_ENVELOPE] for the reason the
-    monotonic one does.  The envelope gate on [last] keeps the spec
-    receptive, as on the monotonic arm. *)
-Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
+    monotonic one does.
+
+    A [last] at or past [CLOCK_NS_ENVELOPE] declines: the recorded clock
+    has left the range [ktime_t] can represent.  No step reaches that
+    from [init_model] — the origin is 0, a reading stays below the
+    envelope and a wait stops at [KTIME_MAX] — but [Progress.receptive]
+    quantifies over ARBITRARY model states, not reachable ones, and the
+    choice below would be empty there.  Declining keeps the spec
+    receptive without inventing a reading. *)
+Definition monotone_read (last age : Model -> word) (save : word -> Model -> Model)
     (tp : word) : Sys SyscallEffect :=
   m <- get_model ;;
   if negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE) then unmodeled
@@ -335,7 +381,7 @@ Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
       if negb (access_okb tp 16) then err_ret EFAULT
       else unmodeled   (* admitted, not fully writable: fail closed *)
   | Some _ =>
-      bs <- choose (fun bs : list byte => timespec_ok_b bs (last m) = true) ;;
+      bs <- choose (fun bs : list byte => monotone_ok_b bs (last m) (age m) = true) ;;
       modify (save (Z_to_bv 64 (timespec_ns bs))) ;;
       pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
   end.
@@ -357,8 +403,10 @@ Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
     change is a kernel fact:
 
     - a MONOTONIC reading is constrained against the previous one, by
-      [timespec_ok_b], and RECORDED in [m_clock] ([m_raw], [m_boot] for
-      the raw and boottime clocks);
+      [monotone_ok_b] — not below it, and above it after 2^32 readings
+      that left it where it was ([clock_spin_due_b]) — and RECORDED in
+      [m_clock] ([m_raw], [m_boot] for the raw and boottime clocks),
+      with the reading counted;
     - a WALL-CLOCK reading DROPS the relation to the previous reading
       and is constrained per call, by [realtime_ok_b] alone, leaving
       the model exactly as it found it.  [CLOCK_REALTIME] is settable
@@ -506,7 +554,8 @@ Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
 
     WHAT THE ENVIRONMENT CHOOSES, ON THE MONOTONIC ARM.  The reading is
     the environment's, constrained only to be NON-DECREASING and inside
-    [CLOCK_NS_ENVELOPE].  Non-decreasing rather than strictly
+    [CLOCK_NS_ENVELOPE], and to rise after 2^32 readings that did not
+    ([clock_spin_due_b]).  Non-decreasing rather than strictly
     increasing, and BOTH halves of that are kernel facts rather than
     caution.
 
@@ -552,26 +601,32 @@ Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
     necessary and not sufficient, and an ordinary small delta never
     reaches it.  Time stalls but never steps back.
 
-    IT IS NOT REQUIRED TO ADVANCE, for two separate reasons, which is
-    why the model must not demand a strict increase: two reads inside
-    one counter tick return the identical value — on riscv the counter
-    is [rdtime], about 10 MHz under qemu-virt, so equal consecutive
-    readings are ordinary rather than a corner case — and the clamp
-    above freezes the clock outright while it is in effect.
-    [clock_getres] answering 1 ns does not contradict this: that is
-    timer-programming granularity, not a promise that two reads differ.
-    Requiring an advance would reject a conforming trace.
-    The chosen value is recorded in [m_clock], which is the only reason
-    the constraint can be stated at all: it is a relation between this
-    call and the previous one, and a per-call [choose] has nothing to
-    relate to.
+    IT IS NOT REQUIRED TO ADVANCE BETWEEN TWO READS, for two separate
+    reasons, which is why the model must not demand a strict increase
+    there: two reads inside one counter tick return the identical value
+    — on riscv the counter is [rdtime], about 10 MHz under qemu-virt, so
+    equal consecutive readings are ordinary rather than a corner case —
+    and the clamp above freezes the clock outright while it is in
+    effect.  [clock_getres] answering 1 ns does not contradict this:
+    that is timer-programming granularity, not a promise that two reads
+    differ.  Requiring an advance would reject a conforming trace.
+    What the model does require is that 2^32 readings do not all return
+    one nanosecond: [clock_spin_due_b] says why that rejects no run.
+    The chosen value is recorded in [m_clock] and the reading counted
+    ([State.with_clock_read]), which is the only reason either
+    constraint can be stated at all: each is a relation between this
+    call and earlier ones, and a per-call [choose] has nothing to relate
+    to.
 
-    NOT MODELED, deliberately: the clock does not advance at any OTHER
-    syscall, so the model admits traces in which unbounded work happens
-    between two readings that return the same nanosecond.  That is a
-    strict over-approximation of the reachable set — every real trace
-    is still admitted — and it is the honest shape while nothing else
-    in the model has a notion of duration.
+    NOT MODELED, deliberately: the clock does not advance for the work
+    done between two readings, and at no other syscall but a wait that
+    ran out its timeout ([Kernel.Time.Hrtimer.clocks_after_timeout]), so
+    the model admits traces in which unbounded work happens between two
+    readings that return the same nanosecond.  It bounds only how many
+    readings may return it.  That is a strict over-approximation of the
+    reachable set — every real trace is still admitted — and it is the
+    honest shape while nothing else in the model has a notion of
+    duration.
 
     ORDER, cited: [clock_gettime] resolves [which_clock] through
     [clockid_to_kclock] and returns -EINVAL for an id with no [k_clock]
@@ -613,7 +668,7 @@ Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
   if Z.eqb (bv_unsigned clkid) CLOCK_REALTIME then realtime_read tp
   else if clockid_percall_b clkid then
     (* THE PER-CALL IDS, WHICH THE MODEL DOES NOT REMEMBER.  No
-       [get_model], no [set_clock] and no relation to any earlier
+       [get_model], no recorded reading and no relation to any earlier
        reading: [clockid_percall_b] carries the
        argument that relating them to nothing is a strict
        over-approximation taken on purpose.  The destination gate and
@@ -630,8 +685,8 @@ Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
     end
   else if Z.eqb (bv_unsigned clkid) CLOCK_PROCESS_CPUTIME_ID then
     (* CPU CONSUMED, WHICH THE MODEL CANNOT HAVE AN OPINION ABOUT.  The
-       wall-clock arm's shape exactly — no [get_model] and no
-       [set_clock] — under a predicate of its own: [cputime_ok_b]
+       wall-clock arm's shape exactly — no [get_model] and no recorded
+       reading — under a predicate of its own: [cputime_ok_b]
        carries both the argument that there is nothing to relate a
        count of nanoseconds burned to, and the envelope, which is
        moved rather than dropped.  The destination gate and the effect
@@ -646,30 +701,12 @@ Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
         bs <- choose (fun bs : list byte => cputime_ok_b bs = true) ;;
         pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
     end
-  else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW then monotone_read m_raw with_raw tp
-  else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME then monotone_read m_boot with_boot tp
+  else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW
+  then monotone_read m_raw m_raw_age with_raw_read tp
+  else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME
+  then monotone_read m_boot m_boot_age with_boot_read tp
   else if negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC) then unmodeled
-  else
-  m <- get_model ;;
-  if negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE) then unmodeled
-    (* the recorded clock has left the range [ktime_t] can represent.
-       Unreachable from [init_model] — the origin is 0 and this is the
-       only arm of this spec that writes [m_clock], under a predicate
-       that holds it below the envelope — but [Progress.receptive]
-       quantifies over ARBITRARY model states, not reachable ones, and
-       the choice below would be empty here.  Declining keeps the spec
-       receptive without inventing a reading. *)
-  else
-  i <- input ;;
-  match copy_bytes_map (in_wmem i) tp 16 with
-  | None =>
-      if negb (access_okb tp 16) then err_ret EFAULT
-      else unmodeled   (* admitted, not fully writable: fail closed *)
-  | Some _ =>
-      bs <- choose (fun bs : list byte => timespec_ok_b bs (m_clock m) = true) ;;
-      set_clock (Z_to_bv 64 (timespec_ns bs)) ;;
-      pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
-  end.
+  else monotone_read m_clock m_clock_age with_clock_read tp.
 
 (** Positive clock IDs handled by [clock_getres].  IDs 8 and 9 can fail
     with -EINVAL when no alarm RTC is available.  The CPU clocks (2, 3)

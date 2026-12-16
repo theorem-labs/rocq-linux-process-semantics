@@ -2750,8 +2750,8 @@ Qed.
    gettimeofday (169), clock_gettime (113), clock_getres (114) and three
    with no arm today (168, 258, 259).  None of the three specifications
    maps memory: each reads the input and the model and at most records a
-   clock reading ([State.with_clock], [State.with_raw],
-   [State.with_boot]).  So every admitted outcome of a
+   clock reading ([State.with_clock_read], [State.with_raw_read],
+   [State.with_boot_read], [State.with_real]).  So every admitted outcome of a
    vDSO call leaves [State.m_vm_lazy] as it was, which is what lets the
    budget mark's vDSO clause be discharged on a run with no lazy mapping
    ([budget_refused_at_no_lazy_instr]). *)

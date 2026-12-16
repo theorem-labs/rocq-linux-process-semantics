@@ -41,6 +41,14 @@ Definition clock_model (t : Z) : Model :=
   with_clock (Z_to_bv 64 t)
     (mkModel [] (mkVmMaps [] [] 0 0 demo_limit) IEof [] None None None).
 
+(** [m] with the read counts of CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW
+    and CLOCK_BOOTTIME ([State.TimeState.timest_clock_age] and its twins)
+    at [a], [ra] and [ba]. *)
+Definition with_counts (a ra ba : Z) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+    (mkTimeState (m_clock m) (m_raw m) (m_boot m) (m_real m)
+       (Z_to_bv 64 a) (Z_to_bv 64 ra) (Z_to_bv 64 ba)).
+
 (** One second, as the kernel would write it: tv_sec = 1, tv_nsec = 0. *)
 Definition ts_1s : list byte :=
   [1; 0; 0; 0; 0; 0; 0; 0] ++ [0; 0; 0; 0; 0; 0; 0; 0].
@@ -53,6 +61,9 @@ Definition ts_1s_minus : list byte :=
 (** tv_sec = 1 with an UNNORMALIZED tv_nsec of exactly 10^9. *)
 Definition ts_denorm : list byte :=
   [1; 0; 0; 0; 0; 0; 0; 0] ++ [0; 202; 154; 59; 0; 0; 0; 0].
+(** One second and one nanosecond: tv_sec = 1, tv_nsec = 1. *)
+Definition ts_1s_plus : list byte :=
+  [1; 0; 0; 0; 0; 0; 0; 0] ++ [1; 0; 0; 0; 0; 0; 0; 0].
 
 (** UNIVERSALLY QUANTIFIED.  Every clock id but the SEVEN modeled ones
     declines, whatever the destination, the effect or the model — so no
@@ -91,11 +102,11 @@ Proof. check_eq. Qed.
     backwards, but it is not required to advance, and a coarse
     clocksource really does answer two quick calls alike.  No program can
     force that coincidence, so it is pinned here.  The accepted step
-    leaves [m_clock] where it was. *)
+    leaves [m_clock] where it was, and counts the reading. *)
 Example clock_equal_reading_is_admissible :
   check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_1s)] [])
     (clock_model 1000000000)
-  = CheckOk (clock_model 1000000000) [].
+  = CheckOk (with_counts 1 0 0 (clock_model 1000000000)) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE.  An advancing reading is admissible too, and
@@ -511,11 +522,12 @@ Example monotonic_raw_below_the_monotonic_clock_is_admissible :
 Proof. check_eq. Qed.
 
 (** Two raw readings of the SAME nanosecond are admissible: monotone, not
-    strictly increasing, as on CLOCK_MONOTONIC. *)
+    strictly increasing, as on CLOCK_MONOTONIC.  The raw clock's count
+    records the second one. *)
 Example monotonic_raw_equal_reading_is_admissible :
   check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s)] [])
     (raw_model 1000000000)
-  = CheckOk (raw_model 1000000000) [].
+  = CheckOk (with_counts 0 1 0 (raw_model 1000000000)) [].
 Proof. check_eq. Qed.
 
 (** A tv_nsec of exactly 10^9 is refused for CLOCK_MONOTONIC_RAW:
@@ -556,6 +568,58 @@ Example boottime_advancing_reading_records_it :
   check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_2s)] [])
     (boot_model 1000000000)
   = CheckOk (boot_model 2000000000) [].
+Proof. check_eq. Qed.
+
+(* ------------------------------------------------------------------
+   The read count and its 2^32 rule
+   ([Kernel.Time.PosixTimers.clock_spin_due_b]).  2^32 readings take at
+   least 2^32 instructions, and every monotonic clock source moves in
+   that time, so a reading that leaves the clock where it was is
+   counted, and from 2^32 such readings on the next must advance.  No
+   run can be made to read the clock 2^32 times without it moving, so
+   every case here is model-internal state.
+   ------------------------------------------------------------------ *)
+
+(** The 2^32nd reading that leaves CLOCK_MONOTONIC where it was is
+    admitted, and brings the count to 2^32. *)
+Example clock_count_reaches_two_to_the_32 :
+  check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_1s)] [])
+    (with_counts (2 ^ 32 - 1) 0 0 (clock_model 1000000000))
+  = CheckOk (with_counts (2 ^ 32) 0 0 (clock_model 1000000000)) [].
+Proof. check_eq. Qed.
+
+(** At a count of 2^32 the same reading is refused: the clock must have
+    moved.  A reading one nanosecond later is admitted, and the rise
+    restarts the count at 0. *)
+Example clock_must_rise_at_two_to_the_32 :
+  check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_1s)] [])
+    (with_counts (2 ^ 32) 0 0 (clock_model 1000000000)) = CheckReject
+  /\ check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_1s_plus)] [])
+       (with_counts (2 ^ 32) 0 0 (clock_model 1000000000))
+     = CheckOk (clock_model 1000000001) [].
+Proof. split; check_eq. Qed.
+
+(** CLOCK_MONOTONIC_RAW and CLOCK_BOOTTIME keep counts of their own, by
+    the same rule: each refuses a reading of its own last value at a
+    count of 2^32, and a count of 2^32 on another clock refuses nothing
+    here. *)
+Example raw_and_boot_must_rise_at_two_to_the_32 :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s)] [])
+    (with_counts 0 (2 ^ 32) 0 (raw_model 1000000000)) = CheckReject
+  /\ check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s)] [])
+       (with_counts 0 0 (2 ^ 32) (boot_model 1000000000)) = CheckReject
+  /\ check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_1s)] [])
+       (with_counts (2 ^ 32) 0 (2 ^ 32) (raw_model 1000000000))
+     = CheckOk (with_counts (2 ^ 32) 1 (2 ^ 32) (raw_model 1000000000)) [].
+Proof. repeat split; check_eq. Qed.
+
+(** THE CAP EXCEPTION.  A clock at [Uapi.KTIME_MAX] has no later reading
+    to give, so there a reading of the recorded value is admitted at any
+    count, and the count, already 2^32, stays. *)
+Example clock_at_ktime_max_reads_on_past_two_to_the_32 :
+  check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_max)] [])
+    (with_counts (2 ^ 32) 0 0 (clock_model (2 ^ 63 - 1)))
+  = CheckOk (with_counts (2 ^ 32) 0 0 (clock_model (2 ^ 63 - 1))) [].
 Proof. check_eq. Qed.
 
 Definition getres_input (clkid tp : word) (wmem : word -> option byte)

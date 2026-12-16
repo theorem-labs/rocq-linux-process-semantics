@@ -1,14 +1,17 @@
-(** * LinuxProcessSem.Checks.ClockFrame — no accepted outcome lowers a recorded clock
+(** * LinuxProcessSem.Checks.ClockFrame — what an accepted outcome does to a recorded clock
     Not part of the trusted specification: theorems ABOUT it.
 
     [check_syscall_time_frame]: every outcome the dispatcher accepts
-    leaves the three recorded monotone clocks ([State.m_clock],
-    [State.m_raw], [State.m_boot]) where they were or later, and leaves
-    the recorded wall reading ([State.m_real]) alone unless the call
-    read the wall clock ([realtime_input]).  Every arm is checked, as
-    [Checks.KillFree] checks its gates: [checked_table_time] fails, and
-    names the lemma it needs, on an arm added without one.
-    [Checks.ClockLaws] builds the laws a statement uses on it.
+    leaves each of the three recorded monotone clocks ([State.m_clock],
+    [State.m_raw], [State.m_boot]) where it was or later, and not past
+    [KTIME_MAX] if it was not; leaves its read count
+    ([State.m_clock_age] and its twins) no lower where the clock did not
+    rise, and at 0 where it rose; and leaves the recorded wall reading
+    ([State.m_real]) alone unless the call read the wall clock
+    ([realtime_input]).  Every arm is checked, as [Checks.KillFree]
+    checks its gates: [checked_table_time] fails, and names the lemma it
+    needs, on an arm added without one.  [Checks.ClockLaws] builds the
+    laws a statement uses on it.
 
     Nothing here is assumed: no axiom, no admitted step. *)
 
@@ -31,35 +34,135 @@ Definition realtime_input (i : SyscallInput) : bool :=
   (((bv_unsigned (in_sysno i) =? 113) && (bv_unsigned (clockid32 (in_arg i 0)) =? 0))
   || (bv_unsigned (in_sysno i) =? 169))%Z.
 
-(** No recorded monotone clock went down from [m] to [m']. *)
+(** One recorded clock from [l], with read count [a], to [l'], with
+    count [a']: not lower; not past [KTIME_MAX] if it was not; its count
+    no lower where the clock did not rise, and 0 where it rose. *)
+Definition clock_post (l a l' a' : word) : Prop :=
+  (bv_unsigned l <= bv_unsigned l')%Z
+  /\ ((bv_unsigned l <= KTIME_MAX)%Z -> (bv_unsigned l' <= KTIME_MAX)%Z)
+  /\ ((bv_unsigned l' <= bv_unsigned l)%Z -> (bv_unsigned a <= bv_unsigned a')%Z)
+  /\ ((bv_unsigned l < bv_unsigned l')%Z -> bv_unsigned a' = 0%Z).
+
+(** [clock_post] of each of the three recorded monotone clocks. *)
 Definition time_post (m m' : Model) : Prop :=
-  (bv_unsigned (m_clock m) <= bv_unsigned (m_clock m'))%Z
-  /\ (bv_unsigned (m_raw m) <= bv_unsigned (m_raw m'))%Z
-  /\ (bv_unsigned (m_boot m) <= bv_unsigned (m_boot m'))%Z.
+  clock_post (m_clock m) (m_clock_age m) (m_clock m') (m_clock_age m')
+  /\ clock_post (m_raw m) (m_raw_age m) (m_raw m') (m_raw_age m')
+  /\ clock_post (m_boot m) (m_boot_age m) (m_boot m') (m_boot_age m').
 
 (** ...and the wall reading was not touched either. *)
 Definition time_kept (m m' : Model) : Prop :=
   time_post m m' /\ m_real m' = m_real m.
 
-Lemma time_post_refl : forall m, time_post m m.
-Proof. intros m. unfold time_post. lia. Qed.
+Lemma clock_post_refl : forall l a, clock_post l a l a.
+Proof. intros l a. unfold clock_post. repeat split; intros; lia. Qed.
 
-Lemma time_post_trans : forall m1 m2 m3,
-  time_post m1 m2 -> time_post m2 m3 -> time_post m1 m3.
-Proof. intros m1 m2 m3 H1 H2. unfold time_post in *. lia. Qed.
+Lemma time_post_refl : forall m, time_post m m.
+Proof. intros m. split; [|split]; apply clock_post_refl. Qed.
 
 Lemma time_post_eq : forall m m',
   m_clock m' = m_clock m -> m_raw m' = m_raw m -> m_boot m' = m_boot m ->
+  m_clock_age m' = m_clock_age m -> m_raw_age m' = m_raw_age m ->
+  m_boot_age m' = m_boot_age m ->
   time_post m m'.
 Proof.
-  intros m m' Hc Hr Hb. unfold time_post. rewrite Hc, Hr, Hb. lia.
+  intros m m' Hc Hr Hb Hca Hra Hba. unfold time_post.
+  rewrite Hc, Hr, Hb, Hca, Hra, Hba. split; [|split]; apply clock_post_refl.
 Qed.
 
 Lemma time_kept_same : forall m m', m_time m' = m_time m -> time_kept m m'.
 Proof.
   intros m m' H. split.
-  - apply time_post_eq; unfold m_clock, m_raw, m_boot; rewrite H; reflexivity.
+  - apply time_post_eq;
+      unfold m_clock, m_raw, m_boot, m_clock_age, m_raw_age, m_boot_age;
+      rewrite H; reflexivity.
   - unfold m_real. rewrite H. reflexivity.
+Qed.
+
+(** A clock moved from [l] to [t] the way every writer moves it: not
+    lower, and not past [KTIME_MAX] if it was not. *)
+Definition clock_step_ok (l t : word) : Prop :=
+  (bv_unsigned l <= bv_unsigned t)%Z
+  /\ ((bv_unsigned l <= KTIME_MAX)%Z -> (bv_unsigned t <= KTIME_MAX)%Z).
+
+(** A count that restarts where the clock rose and is otherwise at least
+    [a]. *)
+Lemma clock_post_rise : forall l t a a2,
+  clock_step_ok l t -> (bv_unsigned a <= bv_unsigned a2)%Z ->
+  clock_post l a t (clock_age_rise l t a2).
+Proof.
+  intros l t a a2 [Hle Hb] Ha. unfold clock_post, clock_age_rise.
+  destruct (bv_unsigned l <? bv_unsigned t)%Z eqn:E.
+  - apply Z.ltb_lt in E. split; [exact Hle|]. split; [exact Hb|].
+    split; [intros; lia | intros _; reflexivity].
+  - apply Z.ltb_ge in E. split; [exact Hle|]. split; [exact Hb|].
+    split; [intros _; exact Ha | intros; lia].
+Qed.
+
+Lemma clock_age_count_ge : forall age,
+  (bv_unsigned age <= bv_unsigned (if (bv_unsigned age <? clock_age_cap)%Z
+                                   then Z_to_bv 64 (bv_unsigned age + 1) else age))%Z.
+Proof.
+  intros age. destruct (bv_unsigned age <? clock_age_cap)%Z eqn:E; [|lia].
+  apply Z.ltb_lt in E. unfold clock_age_cap in E.
+  pose proof (bv_unsigned_in_range 64 age).
+  rewrite Z_to_bv_unsigned, bv_wrap_small; [lia|].
+  unfold bv_modulus. cbn. lia.
+Qed.
+
+Lemma clock_post_read : forall l t a,
+  clock_step_ok l t -> clock_post l a t (clock_age_read l t a).
+Proof.
+  intros l t a H. apply clock_post_rise; [exact H | apply clock_age_count_ge].
+Qed.
+
+(** What each clock setter does to [time_post], given how it moves its
+    clock. *)
+Lemma time_post_with_clock : forall t m,
+  clock_step_ok (m_clock m) t -> time_post m (with_clock t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_rise; [exact H | lia]|].
+  split; apply clock_post_refl.
+Qed.
+
+Lemma time_post_with_raw : forall t m,
+  clock_step_ok (m_raw m) t -> time_post m (with_raw t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_refl|].
+  split; [apply clock_post_rise; [exact H | lia] | apply clock_post_refl].
+Qed.
+
+Lemma time_post_with_boot : forall t m,
+  clock_step_ok (m_boot m) t -> time_post m (with_boot t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_refl|].
+  split; [apply clock_post_refl | apply clock_post_rise; [exact H | lia]].
+Qed.
+
+Lemma time_post_with_clock_read : forall t m,
+  clock_step_ok (m_clock m) t -> time_post m (with_clock_read t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_read; exact H|].
+  split; apply clock_post_refl.
+Qed.
+
+Lemma time_post_with_raw_read : forall t m,
+  clock_step_ok (m_raw m) t -> time_post m (with_raw_read t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_refl|].
+  split; [apply clock_post_read; exact H | apply clock_post_refl].
+Qed.
+
+Lemma time_post_with_boot_read : forall t m,
+  clock_step_ok (m_boot m) t -> time_post m (with_boot_read t m).
+Proof.
+  intros t m H. unfold time_post. autorewrite with model.
+  split; [apply clock_post_refl|].
+  split; [apply clock_post_refl | apply clock_post_read; exact H].
 Qed.
 
 (* =========================================================================
@@ -108,6 +211,28 @@ Proof.
   apply bv64_small. lia.
 Qed.
 
+(** What [monotone_ok_b] says of a reading, as numbers: [timespec_ok_b]'s
+    facts, and a rise where the read count says the reading must
+    advance. *)
+Lemma monotone_ok_b_spec : forall bs prev age,
+  monotone_ok_b bs prev age = true ->
+  timespec_ok_b bs prev = true
+  /\ (clock_spin_due_b prev age = true -> (bv_unsigned prev < timespec_ns bs)%Z).
+Proof.
+  intros bs prev age H. unfold monotone_ok_b in H.
+  apply andb_true_iff in H as [Hts Hs]. split; [exact Hts|].
+  intros Hd. rewrite Hd in Hs. cbn [negb orb] in Hs. apply Z.ltb_lt. exact Hs.
+Qed.
+
+(** A reading moves its clock as every writer does. *)
+Lemma monotone_read_step_ok : forall bs prev age,
+  monotone_ok_b bs prev age = true -> clock_step_ok prev (Z_to_bv 64 (timespec_ns bs)).
+Proof.
+  intros bs prev age H. destruct (monotone_ok_b_spec _ _ _ H) as [Hts _].
+  destruct (timespec_ok_b_spec _ _ Hts) as (_ & _ & Hle & Hv).
+  unfold clock_step_ok. rewrite Hv. unfold KTIME_MAX. split; [lia | intros _; lia].
+Qed.
+
 Lemma wait_clock_value : forall prev k,
   bv_unsigned (wait_clock prev k)
   = Z.max (bv_unsigned prev) (Z.min (bv_unsigned prev + k) KTIME_MAX).
@@ -121,13 +246,20 @@ Lemma wait_clock_ge : forall prev k,
   (bv_unsigned prev <= bv_unsigned (wait_clock prev k))%Z.
 Proof. intros prev k. rewrite wait_clock_value. lia. Qed.
 
-Lemma nanosleep_clock_ge : forall prev req rem,
-  (bv_unsigned prev <= bv_unsigned (nanosleep_clock prev req rem))%Z.
+Lemma wait_clock_step_ok : forall prev k, clock_step_ok prev (wait_clock prev k).
 Proof.
-  intros prev req rem. unfold nanosleep_clock.
+  intros prev k. unfold clock_step_ok. rewrite wait_clock_value.
+  split; [lia | intros; lia].
+Qed.
+
+Lemma nanosleep_clock_step_ok : forall prev req rem,
+  clock_step_ok prev (nanosleep_clock prev req rem).
+Proof.
+  intros prev req rem. unfold clock_step_ok, nanosleep_clock.
   pose proof (bv_unsigned_in_range 64 prev).
   pose proof (timespec_ns_nonneg rem).
-  rewrite bv64_small; [lia|]. unfold KTIME_MAX, bv_modulus in *. cbn in *. lia.
+  rewrite bv64_small; [split; [lia | intros; lia]|].
+  unfold KTIME_MAX, bv_modulus in *. cbn in *. lia.
 Qed.
 
 (** The three clocks after a wait that ran out [k], as numbers: exactly
@@ -150,8 +282,21 @@ Qed.
 Lemma clocks_after_timeout_kept : forall k m, time_kept m (clocks_after_timeout k m).
 Proof.
   intros k m. split; [|reflexivity].
-  destruct (clocks_after_timeout_values k m) as (Hc & Hr & Hb & _).
-  unfold time_post. rewrite Hc, Hr, Hb. lia.
+  unfold clocks_after_timeout, time_post. autorewrite with model.
+  split; [apply clock_post_rise; [apply wait_clock_step_ok | lia]|].
+  split; (apply clock_post_rise; [apply wait_clock_step_ok | lia]).
+Qed.
+
+(** An interrupted [nanosleep] that reported its remainder: CLOCK_MONOTONIC
+    and CLOCK_BOOTTIME move by [nanosleep_clock], the raw clock stays. *)
+Lemma nanosleep_interrupted_kept : forall req rem m,
+  time_kept m (with_boot (nanosleep_clock (m_boot m) req rem)
+                 (with_clock (nanosleep_clock (m_clock m) req rem) m)).
+Proof.
+  intros req rem m. split; [|reflexivity]. unfold time_post. autorewrite with model.
+  split; [apply clock_post_rise; [apply nanosleep_clock_step_ok | lia]|].
+  split; [apply clock_post_refl|].
+  apply clock_post_rise; [apply nanosleep_clock_step_ok | lia].
 Qed.
 
 (* =========================================================================
@@ -384,16 +529,16 @@ Qed.
    ========================================================================= *)
 
 (** An accepted [check_monotone_read]: the -EFAULT that moves nothing, or
-    a reading [timespec_ok_b] admits against [last], recorded by
-    [save]. *)
-Lemma check_monotone_read_ok_inv : forall last save i tp eff m m' evs,
-  check_monotone_read last save i tp eff m = CheckOk m' evs ->
+    a reading [monotone_ok_b] admits against [last] and [age], recorded
+    by [save]. *)
+Lemma check_monotone_read_ok_inv : forall last age save i tp eff m m' evs,
+  check_monotone_read last age save i tp eff m = CheckOk m' evs ->
   (eff = mkEffect (errno_ret EFAULT) [] [] /\ m' = m /\ evs = [])
   \/ (exists bs, eff = mkEffect (Z_to_bv 64 0) [(tp, bs)] []
-        /\ timespec_ok_b bs (last m) = true
+        /\ monotone_ok_b bs (last m) (age m) = true
         /\ m' = save (Z_to_bv 64 (timespec_ns bs)) m /\ evs = []).
 Proof.
-  intros last save i tp [ret ws zs us cs copyins] m m' evs H.
+  intros last age save i tp [ret ws zs us cs copyins] m m' evs H.
   unfold check_monotone_read in H.
   destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)); [discriminate H|].
   destruct (copy_bytes_map (in_wmem i) tp 16).
@@ -406,7 +551,7 @@ Proof.
   destruct cs as [|? ?]; [|discriminate].
   destruct copyins as [|? ?]; [|discriminate].
   destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
-            && timespec_ok_b bs (last m)) eqn:Hok; [|discriminate].
+            && monotone_ok_b bs (last m) (age m)) eqn:Hok; [|discriminate].
   injection H as <- <-.
   apply andb_true_iff in Hok as [Hok1 Hts].
   apply andb_true_iff in Hok1 as [Hr Ha].
@@ -497,26 +642,19 @@ Proof.
   destruct (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW); cbv iota in H.
   { apply check_monotone_read_ok_inv in H.
     destruct H as [(_ & -> & _) | (bs & _ & Hts & -> & _)]; [apply Hkeep; reflexivity|].
-    destruct (timespec_ok_b_spec _ _ Hts) as (_ & _ & Hle & Hv).
     split; [|reflexivity].
-    unfold time_post. autorewrite with model.
-    rewrite Hv. lia. }
+    exact (time_post_with_raw_read _ _ (monotone_read_step_ok _ _ _ Hts)). }
   destruct (Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME); cbv iota in H.
   { apply check_monotone_read_ok_inv in H.
     destruct H as [(_ & -> & _) | (bs & _ & Hts & -> & _)]; [apply Hkeep; reflexivity|].
-    destruct (timespec_ok_b_spec _ _ Hts) as (_ & _ & Hle & Hv).
     split; [|reflexivity].
-    unfold time_post. autorewrite with model.
-    rewrite Hv. lia. }
+    exact (time_post_with_boot_read _ _ (monotone_read_step_ok _ _ _ Hts)). }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)); cbv iota in H;
     [discriminate H|].
-  change (check_monotone_read m_clock with_clock i tp eff m = CheckOk m' evs) in H.
   apply check_monotone_read_ok_inv in H.
   destruct H as [(_ & -> & _) | (bs & _ & Hts & -> & _)]; [apply Hkeep; reflexivity|].
-  destruct (timespec_ok_b_spec _ _ Hts) as (_ & _ & Hle & Hv).
   split; [|reflexivity].
-  unfold time_post. autorewrite with model.
-  rewrite Hv. lia.
+  exact (time_post_with_clock_read _ _ (monotone_read_step_ok _ _ _ Hts)).
 Qed.
 
 Lemma check_gettimeofday_tf : forall i tv tz eff m m' evs,
@@ -536,9 +674,7 @@ Proof.
     first
     [ tf_close
     | apply clocks_after_timeout_kept
-    | (split; [|reflexivity];
-        unfold time_post; autorewrite with model;
-       split; [apply nanosleep_clock_ge|]; split; [lia|apply nanosleep_clock_ge]) ].
+    | apply nanosleep_interrupted_kept ].
 Qed.
 
 Lemma check_pselect6_tf : forall i n32 inp outp exp tsp sig eff m m' evs,

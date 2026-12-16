@@ -16,21 +16,30 @@ Open Scope bv_scope.
 From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
   Prelude.
 
-(** clock_gettime: the witness reads the clock WITHOUT ADVANCING IT.
+(** clock_gettime: the witness reads a monotone clock WITHOUT ADVANCING
+    IT, unless the read count says the reading must advance, and then
+    one nanosecond past the recorded reading.
 
     [timespec_ok_b] is satisfied non-strictly, so leaving the clock
-    where it is is always admissible — which is what makes a witness
-    possible at all for an arbitrary model state.  The bytes are the
-    recorded nanosecond count split the way [ktime_to_timespec64]
-    splits it, and [Z_to_le_bytes] is [bytes_le_to_Z]'s inverse
+    where it is is admissible until [clock_spin_due_b] holds; there the
+    recorded reading is below [KTIME_MAX], so one nanosecond more is
+    still inside the envelope.  That is what makes a witness possible at
+    all for an arbitrary model state.  The bytes are the nanosecond
+    count split the way [ktime_to_timespec64] splits it, and
+    [Z_to_le_bytes] is [bytes_le_to_Z]'s inverse
     ([BvBase.bytes_le_to_Z_of_le_bytes]), so the reading decodes back
-    to exactly [m_clock m]. *)
+    to exactly that count. *)
 Definition clock_gettime_bytes (t : Z) : list byte :=
   Z_to_le_bytes 8 (t / 1000000000) ++ Z_to_le_bytes 8 (t mod 1000000000).
 
-(** [Kernel.Time.PosixTimers.monotone_read]'s witness: the monotonic
-    one below, against [last]. *)
-Definition monotone_read_witness (last : Model -> word)
+(** The nanosecond count the witness reads: the recorded reading, or one
+    more where [clock_spin_due_b] holds. *)
+Definition monotone_witness_ns (prev age : word) : Z :=
+  if clock_spin_due_b prev age then (bv_unsigned prev + 1)%Z else bv_unsigned prev.
+
+(** [Kernel.Time.PosixTimers.monotone_read]'s witness: [last], or one
+    nanosecond past it. *)
+Definition monotone_read_witness (last age : Model -> word)
     (save : word -> Model -> Model) (tp : word) (i : SyscallInput)
     (m : Model) : outcome SyscallEffect :=
   if negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)
@@ -40,7 +49,7 @@ Definition monotone_read_witness (last : Model -> word)
            if negb (access_okb tp 16) then ret_outcome (errno_ret EFAULT) m
            else Unmodeled                         (* unwritable destination *)
        | Some _ =>
-           let bs := clock_gettime_bytes (bv_unsigned (last m)) in
+           let bs := clock_gettime_bytes (monotone_witness_ns (last m) (age m)) in
            Ok (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
               (save (Z_to_bv 64 (timespec_ns bs)) m) []
        end.
@@ -88,21 +97,11 @@ Definition clock_gettime_witness (clkid tp : word) (i : SyscallInput)
            m []
     end
   else if Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_RAW
-  then monotone_read_witness m_raw with_raw tp i m
+  then monotone_read_witness m_raw m_raw_age with_raw_read tp i m
   else if Z.eqb (bv_unsigned clkid) CLOCK_BOOTTIME
-  then monotone_read_witness m_boot with_boot tp i m
+  then monotone_read_witness m_boot m_boot_age with_boot_read tp i m
   else if negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC) then Unmodeled
-  else if negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)
-  then Unmodeled
-  else match copy_bytes_map (in_wmem i) tp 16 with
-       | None =>
-           if negb (access_okb tp 16) then ret_outcome (errno_ret EFAULT) m
-           else Unmodeled                         (* unwritable destination *)
-       | Some _ =>
-           let bs := clock_gettime_bytes (bv_unsigned (m_clock m)) in
-           Ok (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
-              (with_clock (Z_to_bv 64 (timespec_ns bs)) m) []
-       end.
+  else monotone_read_witness m_clock m_clock_age with_clock_read tp i m.
 
 (** The witness's bytes decode to the recorded reading exactly. *)
 Lemma clock_gettime_bytes_ns : forall t,
@@ -140,8 +139,8 @@ Proof.
     try (rewrite Z.mul_comm; symmetry; apply Z.div_mod; lia).
 Qed.
 
-Lemma monotone_read_witness_ok : forall last save tp i m,
-  monotone_read last save tp i m (monotone_read_witness last save tp i m).
+Lemma monotone_read_witness_ok : forall last age save tp i m,
+  monotone_read last age save tp i m (monotone_read_witness last age save tp i m).
 Proof.
   intros. unfold monotone_read, monotone_read_witness.
   eapply bind_step; [apply get_model_ok|]. cbv beta.
@@ -154,16 +153,28 @@ Proof.
       unfold err_ret, ret_only, ret_outcome. apply pure_ok. }
   apply negb_false_iff, Z.ltb_lt in Henv.
   pose proof (bv_unsigned_in_range 64 (last m)).
-  destruct (clock_gettime_bytes_ns (bv_unsigned (last m)))
+  assert (Ht : (bv_unsigned (last m) <= monotone_witness_ns (last m) (age m) < CLOCK_NS_ENVELOPE)%Z
+               /\ (clock_spin_due_b (last m) (age m) = true ->
+                   bv_unsigned (last m) < monotone_witness_ns (last m) (age m))%Z).
+  { unfold monotone_witness_ns, clock_spin_due_b.
+    destruct ((clock_age_cap <=? bv_unsigned (age m))%Z
+              && (bv_unsigned (last m) <? KTIME_MAX)%Z) eqn:Hd.
+    - apply andb_true_iff in Hd as [_ Hk]. apply Z.ltb_lt in Hk.
+      unfold KTIME_MAX, CLOCK_NS_ENVELOPE in *. split; [lia | intros _; lia].
+    - split; [lia | intros E; discriminate E]. }
+  destruct Ht as [Hrange Hspin].
+  destruct (clock_gettime_bytes_ns (monotone_witness_ns (last m) (age m)))
     as [Hns [Hnsec Hlen]]; [lia|].
   eapply bind_step.
-  { apply (choose_ok _ (clock_gettime_bytes (bv_unsigned (last m)))).
-    unfold timespec_ok_b. rewrite Hlen, Hns, Hnsec. cbn [Nat.eqb].
-    pose proof (Z.mod_pos_bound (bv_unsigned (last m)) 1000000000).
+  { apply (choose_ok _ (clock_gettime_bytes (monotone_witness_ns (last m) (age m)))).
+    unfold monotone_ok_b, timespec_ok_b. rewrite Hlen, Hns, Hnsec. cbn [Nat.eqb].
+    pose proof (Z.mod_pos_bound (monotone_witness_ns (last m) (age m)) 1000000000).
     rewrite (proj2 (Z.ltb_lt _ 1000000000)) by lia.
     rewrite (proj2 (Z.leb_le _ _)) by lia.
     rewrite (proj2 (Z.ltb_lt _ CLOCK_NS_ENVELOPE)) by lia.
-    reflexivity. }
+    cbn [andb].
+    destruct (clock_spin_due_b (last m) (age m)); [|reflexivity].
+    cbn [negb orb]. apply Z.ltb_lt. exact (Hspin eq_refl). }
   eapply bind_step; [apply modify_ok|].
   apply pure_ok.
 Qed.
@@ -225,28 +236,7 @@ Proof.
   { apply monotone_read_witness_ok. }
   destruct (negb (Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC)) eqn:Hid;
     [apply unmodeled_intro|].
-  eapply bind_step; [apply get_model_ok|]. cbv beta.
-  destruct (negb (Z.ltb (bv_unsigned (m_clock m)) CLOCK_NS_ENVELOPE)) eqn:Henv;
-    [apply unmodeled_intro|].
-  eapply bind_step; [apply input_ok|]. cbv beta.
-  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hw.
-  2:{ cbv iota. destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota;
-        [|apply unmodeled_intro].
-      unfold err_ret, ret_only, ret_outcome. apply pure_ok. }
-  apply negb_false_iff, Z.ltb_lt in Henv.
-  pose proof (bv_unsigned_in_range 64 (m_clock m)).
-  destruct (clock_gettime_bytes_ns (bv_unsigned (m_clock m)))
-    as [Hns [Hnsec Hlen]]; [lia|].
-  eapply bind_step.
-  { apply (choose_ok _ (clock_gettime_bytes (bv_unsigned (m_clock m)))).
-    unfold timespec_ok_b. rewrite Hlen, Hns, Hnsec. cbn [Nat.eqb].
-    pose proof (Z.mod_pos_bound (bv_unsigned (m_clock m)) 1000000000).
-    rewrite (proj2 (Z.ltb_lt _ 1000000000)) by lia.
-    rewrite (proj2 (Z.leb_le _ _)) by lia.
-    rewrite (proj2 (Z.ltb_lt _ CLOCK_NS_ENVELOPE)) by lia.
-    reflexivity. }
-  eapply bind_step; [apply modify_ok|].
-  apply pure_ok.
+  apply monotone_read_witness_ok.
 Qed.
 
 (** clock_getres: a range [access_ok] refuses is -EFAULT on every

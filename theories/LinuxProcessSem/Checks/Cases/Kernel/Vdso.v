@@ -460,6 +460,51 @@ Example vb_checker :
   = CheckOk (vb_model 0) [].
 Proof. vm_compute. reflexivity. Qed.
 
+(** THE vDSO ROUTE READS AND COUNTS ON THE ONE RECORD.  The same call
+    with a0 = 1, [__vdso_clock_gettime(CLOCK_MONOTONIC, tp)], over a
+    model whose CLOCK_MONOTONIC reads 0 and has counted [a] readings
+    since it last rose.  The step hands system call 113's specification
+    this very input ([vdso_call_agrees_with_ecall_113]), so the call
+    counts a reading that leaves the clock where it was, and at a count
+    of 2^32 refuses such a reading and admits a later one, which
+    restarts the count, as an [ecall] of 113 does. *)
+Definition vc_ms : machine_state :=
+  {| ms_regs := bvmap_set 10 (Z_to_bv 64 1) (ms_regs vb_ms);
+     ms_fregs := ms_fregs vb_ms;
+     ms_pc_val := ms_pc_val vb_ms;
+     ms_svc_pending := ms_svc_pending vb_ms;
+     ms_resv := ms_resv vb_ms;
+     ms_fcsr := ms_fcsr vb_ms;
+     ms_mem := ms_mem vb_ms;
+     ms_rom := ms_rom vb_ms |}.
+
+Definition vc_model (a : Z) : Model :=
+  let m := vb_model page_size in
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+    (mkTimeState (m_clock m) (m_raw m) (m_boot m) (m_real m)
+       (Z_to_bv 64 a) (m_raw_age m) (m_boot_age m)).
+
+(** A reading one nanosecond past the epoch. *)
+Definition vc_eff_1ns : SyscallEffect :=
+  mkEffect (Z_to_bv 64 0)
+    [(Z_to_bv 64 vb_tp, Z_to_le_bytes 8 0 ++ Z_to_le_bytes 8 1)] [].
+
+Example vdso_clock_read_is_counted :
+  check_syscall (sys_input fx_segs vc_ms (Z_to_bv 64 113)) vb_eff (vc_model 0)
+  = CheckOk (vc_model 1) [].
+Proof.
+  vm_compute. repeat first [reflexivity | (apply bv_eq; reflexivity) | progress f_equal].
+Qed.
+
+Example vdso_clock_read_must_rise_at_two_to_the_32 :
+  check_syscall (sys_input fx_segs vc_ms (Z_to_bv 64 113)) vb_eff (vc_model (2 ^ 32))
+  = CheckReject
+  /\ check_syscall (sys_input fx_segs vc_ms (Z_to_bv 64 113)) vc_eff_1ns (vc_model (2 ^ 32))
+     = CheckOk (with_clock (Z_to_bv 64 1) (vb_model page_size)) [].
+Proof.
+  split; vm_compute; repeat first [reflexivity | (apply bv_eq; reflexivity) | progress f_equal].
+Qed.
+
 (** THE CASE: with the budget spent (zero), the call is budget-refused,
     by the vDSO clause. *)
 Example vdso_call_on_spent_budget_is_budget_refused :

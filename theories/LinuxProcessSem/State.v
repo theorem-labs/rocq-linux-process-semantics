@@ -4877,7 +4877,28 @@ Record TimeState := mkTimeState {
        ([Kernel.Time.PosixTimers.realtime_ok_b]), so a reading below it is
        admitted; the field is there so that a statement about a run can
        compare each reading with the one before it.  It starts at 0,
-       below every reading. *)
+       below every reading. *);
+  timest_clock_age : word
+    (* How many successful CLOCK_MONOTONIC readings the process has taken
+       since [timest_clock] last ROSE, through the system call or the
+       vDSO (both answer from [Kernel.Time.PosixTimers.clock_gettime_spec]).
+       Every rise of [timest_clock] sets it to 0, whether a reading or a
+       wait raised the clock: the clock is written only by [with_clock]
+       and [with_clock_read], and both reset the count at a rise
+       ([clock_age_rise]).  A reading that leaves the clock where it was
+       adds 1 while the count is below [clock_age_cap], 2^32, and leaves
+       it as it is after that ([clock_age_read]), so from the launch's 0
+       it never passes 2^32.  From 2^32 on, a reading must be above
+       [timest_clock], unless the clock is at [Uapi.KTIME_MAX]
+       ([Kernel.Time.PosixTimers.clock_spin_due_b]): 2^32 readings take
+       at least 2^32 instructions, about 0.4 s or more on any real
+       machine, and every monotonic clock source moves within that time.
+       It counts readings and not instructions, so the instruction step
+       leaves the model as it is.  It starts at 0. *);
+  timest_raw_age : word
+    (* The same count for CLOCK_MONOTONIC_RAW and [timest_raw]. *);
+  timest_boot_age : word
+    (* The same count for CLOCK_BOOTTIME and [timest_boot]. *)
 }.
 
 (** THREE WAYS THIS MODEL CARRIES A FACT IT CANNOT KNOW A PRIORI, and
@@ -5003,6 +5024,9 @@ Definition m_clock (m : Model) : word := timest_clock (m_time m).
 Definition m_raw (m : Model) : word := timest_raw (m_time m).
 Definition m_boot (m : Model) : word := timest_boot (m_time m).
 Definition m_real (m : Model) : word := timest_real (m_time m).
+Definition m_clock_age (m : Model) : word := timest_clock_age (m_time m).
+Definition m_raw_age (m : Model) : word := timest_raw_age (m_time m).
+Definition m_boot_age (m : Model) : word := timest_boot_age (m_time m).
 Definition m_creds (m : Model) : Creds := procst_creds (m_proc m).
 
 (** The id the kernel itself answers with when it has no id to answer:
@@ -5051,7 +5075,8 @@ Definition mkModel (fds : list (word * FdEntry)) (vm : VmMaps)
                false (Z_to_bv 64 0) false None false false false false []
                false true (sigpipe_action_at_exec true) false)
             (mkLimState rlim default_nofile)
-            (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+            (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)
+               (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
 
 (** Field-update helpers.  Each one rebuilds only its own subsystem and
     carries the other five across, so a new field inside a subsystem touches
@@ -5632,23 +5657,68 @@ Proof.
   destruct (procst_killed (m_proc m)); [exact H | reflexivity].
 Qed.
 
+(** Where a clock's read count ([TimeState.timest_clock_age]) stops. *)
+Definition clock_age_cap : Z := (2 ^ 32)%Z.
+
+(** The count a clock keeps when [t] is recorded over its last reading
+    [prev]: 0 where [t] is above [prev], [age] where it is not. *)
+Definition clock_age_rise (prev t age : word) : word :=
+  if (bv_unsigned prev <? bv_unsigned t)%Z then Z_to_bv 64 0 else age.
+
+(** The count after a successful READING of [t]: one more reading below
+    [clock_age_cap], the same count from there on, and 0 where the
+    reading rose ([clock_age_rise]). *)
+Definition clock_age_read (prev t age : word) : word :=
+  clock_age_rise prev t
+    (if (bv_unsigned age <? clock_age_cap)%Z
+     then Z_to_bv 64 (bv_unsigned age + 1)%Z else age).
+
+(** Record a CLOCK_MONOTONIC value that is not a reading: where a wait
+    leaves the clock ([Kernel.Time.Hrtimer]).  The read count restarts
+    where the value is above the last one. *)
 Definition with_clock (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState t (m_raw m) (m_boot m) (m_real m)).
+            (mkTimeState t (m_raw m) (m_boot m) (m_real m)
+               (clock_age_rise (m_clock m) t (m_clock_age m))
+               (m_raw_age m) (m_boot_age m)).
 
-(** Record a CLOCK_MONOTONIC_RAW, or a CLOCK_BOOTTIME, reading: the twins
-    of [with_clock]. *)
+(** The same for CLOCK_MONOTONIC_RAW and CLOCK_BOOTTIME: the twins of
+    [with_clock]. *)
 Definition with_raw (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState (m_clock m) t (m_boot m) (m_real m)).
+            (mkTimeState (m_clock m) t (m_boot m) (m_real m)
+               (m_clock_age m) (clock_age_rise (m_raw m) t (m_raw_age m))
+               (m_boot_age m)).
 Definition with_boot (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState (m_clock m) (m_raw m) t (m_real m)).
+            (mkTimeState (m_clock m) (m_raw m) t (m_real m)
+               (m_clock_age m) (m_raw_age m)
+               (clock_age_rise (m_boot m) t (m_boot_age m))).
+
+(** Record a READING of CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW or
+    CLOCK_BOOTTIME ([Kernel.Time.PosixTimers.monotone_read]): the
+    setters above, with the reading counted ([clock_age_read]). *)
+Definition with_clock_read (t : word) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+            (mkTimeState t (m_raw m) (m_boot m) (m_real m)
+               (clock_age_read (m_clock m) t (m_clock_age m))
+               (m_raw_age m) (m_boot_age m)).
+Definition with_raw_read (t : word) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+            (mkTimeState (m_clock m) t (m_boot m) (m_real m)
+               (m_clock_age m) (clock_age_read (m_raw m) t (m_raw_age m))
+               (m_boot_age m)).
+Definition with_boot_read (t : word) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+            (mkTimeState (m_clock m) (m_raw m) t (m_real m)
+               (m_clock_age m) (m_raw_age m)
+               (clock_age_read (m_boot m) t (m_boot_age m))).
 
 (** Record a CLOCK_REALTIME reading ([TimeState.timest_real]). *)
 Definition with_real (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState (m_clock m) (m_raw m) (m_boot m) t).
+            (mkTimeState (m_clock m) (m_raw m) (m_boot m) t
+               (m_clock_age m) (m_raw_age m) (m_boot_age m)).
 
 (** Hand over the head of the accept queue: the fd table gains the
     accepted socket, the queue advances past the connection just taken,
@@ -7952,7 +8022,8 @@ Definition init_model (reserved : list (word * word)) (brk0 mbase sp : word)
        (in_abort_terminal inp) [] false (in_channel_reader inp)
        (sigpipe_action_at_exec (in_sigpipe_default inp)) (in_sigpipe_terminal inp))
     (mkLimState None (in_nofile inp))
-    (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+    (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)
+       (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
 
 (** THE CHAIN THIS REPLACED, kept only so that the claim above — that
     the flattening changes the term's shape and not its meaning — is a
@@ -11855,3 +11926,180 @@ Proof. reflexivity. Qed.
 
 Arguments m_real : simpl never.
 Arguments with_real : simpl never.
+
+(* =========================================================================
+   The read counts: what each clock setter leaves of them, and what the
+   reading setters leave of the clocks
+   ========================================================================= *)
+
+Lemma m_clock_age_with_clock : forall (v : word) (m : Model),
+  m_clock_age (with_clock v m) = clock_age_rise (m_clock m) v (m_clock_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_clock : model.
+
+Lemma m_clock_age_with_raw : forall (v : word) (m : Model),
+  m_clock_age (with_raw v m) = m_clock_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_raw : model.
+
+Lemma m_clock_age_with_boot : forall (v : word) (m : Model),
+  m_clock_age (with_boot v m) = m_clock_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_boot : model.
+
+Lemma m_clock_age_with_real : forall (v : word) (m : Model),
+  m_clock_age (with_real v m) = m_clock_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_real : model.
+
+Lemma m_clock_age_with_clock_read : forall (v : word) (m : Model),
+  m_clock_age (with_clock_read v m) = clock_age_read (m_clock m) v (m_clock_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_clock_read : model.
+
+Lemma m_clock_age_with_raw_read : forall (v : word) (m : Model),
+  m_clock_age (with_raw_read v m) = m_clock_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_raw_read : model.
+
+Lemma m_clock_age_with_boot_read : forall (v : word) (m : Model),
+  m_clock_age (with_boot_read v m) = m_clock_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_age_with_boot_read : model.
+
+Lemma m_raw_age_with_clock : forall (v : word) (m : Model),
+  m_raw_age (with_clock v m) = m_raw_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_clock : model.
+
+Lemma m_raw_age_with_raw : forall (v : word) (m : Model),
+  m_raw_age (with_raw v m) = clock_age_rise (m_raw m) v (m_raw_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_raw : model.
+
+Lemma m_raw_age_with_boot : forall (v : word) (m : Model),
+  m_raw_age (with_boot v m) = m_raw_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_boot : model.
+
+Lemma m_raw_age_with_real : forall (v : word) (m : Model),
+  m_raw_age (with_real v m) = m_raw_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_real : model.
+
+Lemma m_raw_age_with_clock_read : forall (v : word) (m : Model),
+  m_raw_age (with_clock_read v m) = m_raw_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_clock_read : model.
+
+Lemma m_raw_age_with_raw_read : forall (v : word) (m : Model),
+  m_raw_age (with_raw_read v m) = clock_age_read (m_raw m) v (m_raw_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_raw_read : model.
+
+Lemma m_raw_age_with_boot_read : forall (v : word) (m : Model),
+  m_raw_age (with_boot_read v m) = m_raw_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_age_with_boot_read : model.
+
+Lemma m_boot_age_with_clock : forall (v : word) (m : Model),
+  m_boot_age (with_clock v m) = m_boot_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_clock : model.
+
+Lemma m_boot_age_with_raw : forall (v : word) (m : Model),
+  m_boot_age (with_raw v m) = m_boot_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_raw : model.
+
+Lemma m_boot_age_with_boot : forall (v : word) (m : Model),
+  m_boot_age (with_boot v m) = clock_age_rise (m_boot m) v (m_boot_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_boot : model.
+
+Lemma m_boot_age_with_real : forall (v : word) (m : Model),
+  m_boot_age (with_real v m) = m_boot_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_real : model.
+
+Lemma m_boot_age_with_clock_read : forall (v : word) (m : Model),
+  m_boot_age (with_clock_read v m) = m_boot_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_clock_read : model.
+
+Lemma m_boot_age_with_raw_read : forall (v : word) (m : Model),
+  m_boot_age (with_raw_read v m) = m_boot_age m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_raw_read : model.
+
+Lemma m_boot_age_with_boot_read : forall (v : word) (m : Model),
+  m_boot_age (with_boot_read v m) = clock_age_read (m_boot m) v (m_boot_age m).
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_age_with_boot_read : model.
+
+Lemma m_clock_with_clock_read : forall (v : word) (m : Model),
+  m_clock (with_clock_read v m) = v.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_with_clock_read : model.
+
+Lemma m_raw_with_clock_read : forall (v : word) (m : Model),
+  m_raw (with_clock_read v m) = m_raw m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_with_clock_read : model.
+
+Lemma m_boot_with_clock_read : forall (v : word) (m : Model),
+  m_boot (with_clock_read v m) = m_boot m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_with_clock_read : model.
+
+Lemma m_real_with_clock_read : forall (v : word) (m : Model),
+  m_real (with_clock_read v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_clock_read : model.
+
+Lemma m_clock_with_raw_read : forall (v : word) (m : Model),
+  m_clock (with_raw_read v m) = m_clock m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_with_raw_read : model.
+
+Lemma m_raw_with_raw_read : forall (v : word) (m : Model),
+  m_raw (with_raw_read v m) = v.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_with_raw_read : model.
+
+Lemma m_boot_with_raw_read : forall (v : word) (m : Model),
+  m_boot (with_raw_read v m) = m_boot m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_with_raw_read : model.
+
+Lemma m_real_with_raw_read : forall (v : word) (m : Model),
+  m_real (with_raw_read v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_raw_read : model.
+
+Lemma m_clock_with_boot_read : forall (v : word) (m : Model),
+  m_clock (with_boot_read v m) = m_clock m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_with_boot_read : model.
+
+Lemma m_raw_with_boot_read : forall (v : word) (m : Model),
+  m_raw (with_boot_read v m) = m_raw m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_with_boot_read : model.
+
+Lemma m_boot_with_boot_read : forall (v : word) (m : Model),
+  m_boot (with_boot_read v m) = v.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_with_boot_read : model.
+
+Lemma m_real_with_boot_read : forall (v : word) (m : Model),
+  m_real (with_boot_read v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_boot_read : model.
+
+Arguments m_clock_age : simpl never.
+Arguments m_raw_age : simpl never.
+Arguments m_boot_age : simpl never.
+Arguments with_clock_read : simpl never.
+Arguments with_raw_read : simpl never.
+Arguments with_boot_read : simpl never.

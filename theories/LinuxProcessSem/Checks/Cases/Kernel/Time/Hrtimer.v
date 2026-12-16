@@ -93,7 +93,8 @@ Definition ts_500ms : list byte :=
     CLOCK_MONOTONIC_RAW or CLOCK_BOOTTIME reading of 0 after the second
     above is refused, where the model before this change admitted both;
     the raw clock's half second and the boottime's whole second are
-    admitted. *)
+    admitted, and counted, since they leave the clock where the sleep
+    put it. *)
 Example raw_and_boot_readings_after_a_completed_sleep :
   check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_zero)] [])
     (clocks_model 1000000000 500000000 1000000000) = CheckReject
@@ -101,11 +102,39 @@ Example raw_and_boot_readings_after_a_completed_sleep :
        (clocks_model 1000000000 500000000 1000000000) = CheckReject
   /\ check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_500ms)] [])
        (clocks_model 1000000000 500000000 1000000000)
-     = CheckOk (clocks_model 1000000000 500000000 1000000000) []
+     = CheckOk (with_counts 0 1 0 (clocks_model 1000000000 500000000 1000000000)) []
   /\ check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s)] [])
        (clocks_model 1000000000 500000000 1000000000)
-     = CheckOk (clocks_model 1000000000 500000000 1000000000) [].
+     = CheckOk (with_counts 0 0 1 (clocks_model 1000000000 500000000 1000000000)) [].
 Proof. repeat split; check_eq. Qed.
+
+(** A WAIT THAT RAISES A CLOCK RESTARTS ITS READ COUNT.  From counts of
+    2^32 on all three clocks, where a reading of the recorded value is
+    refused ([Checks.Cases.Kernel.Time.PosixTimers.clock_must_rise_at_two_to_the_32]),
+    a completed one-second sleep moves the three clocks and leaves every
+    count at 0, so a reading of the clock where the sleep left it is
+    admitted again, and counted. *)
+Example completed_sleep_restarts_the_counts :
+  check_syscall (nanosleep_input 0 ts_1s)
+    (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
+    (with_counts (2 ^ 32) (2 ^ 32) (2 ^ 32) (clock_model 0))
+  = CheckOk (clocks_model 1000000000 500000000 1000000000) []
+  /\ check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_1s)] [])
+       (clocks_model 1000000000 500000000 1000000000)
+     = CheckOk (with_counts 1 0 0 (clocks_model 1000000000 500000000 1000000000)) [].
+Proof. split; check_eq. Qed.
+
+(** ...and only a rise does: a sleep of no time leaves the clocks where
+    they were, so it leaves the counts too, and the reading that must
+    advance still must. *)
+Example empty_sleep_keeps_the_counts :
+  check_syscall (nanosleep_input 0 ts_zero)
+    (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
+    (with_counts (2 ^ 32) 0 0 (clock_model 0))
+  = CheckOk (with_counts (2 ^ 32) 0 0 (clock_model 0)) []
+  /\ check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_zero)] [])
+       (with_counts (2 ^ 32) 0 0 (clock_model 0)) = CheckReject.
+Proof. split; check_eq. Qed.
 
 (** MODEL-INTERNAL STATE.  With a NULL [rmtp] the interrupted arm has
     nowhere to report the remainder, so how much of the sleep elapsed is

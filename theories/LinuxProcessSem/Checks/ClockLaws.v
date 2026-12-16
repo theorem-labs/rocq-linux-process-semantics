@@ -5,8 +5,10 @@
 
     - [clock_last m cid] is the last recorded reading of the monotone
       clock [cid] -- CLOCK_MONOTONIC (1), CLOCK_MONOTONIC_RAW (4) and
-      CLOCK_BOOTTIME (7) -- in nanoseconds, and [rt_last m] the last
-      CLOCK_REALTIME reading ([State.m_real]).
+      CLOCK_BOOTTIME (7) -- in nanoseconds, [clock_age m cid] how many
+      successful readings of it the process took since that record last
+      rose, and [rt_last m] the last CLOCK_REALTIME reading
+      ([State.m_real]).
     - THE READ LAW ([clock_gettime_read_law], and its [syscall_spec]
       form): a successful [clock_gettime] of 1, 4 or 7 writes a
       normalized timespec whose total is at least [clock_last] and below
@@ -14,24 +16,39 @@
       [clock_gettime_valid_buffer_outcomes] says what else such a call can
       answer when its destination is writable: nothing but that success,
       and a decline once [clock_last] has reached the 2^63 ns envelope.
-    - THE STEP LAW ([sstep_time_post] and its siblings): no machine step
-      lowers any [clock_last], over every arm of the dispatcher
-      ([Checks.ClockFrame.check_syscall_time_frame]).
+    - THE STEP LAW ([clock_step_law], [sstep_time_post] and their
+      siblings): no machine step lowers any [clock_last], and none
+      raises it past [KTIME_MAX] from at most [KTIME_MAX], over every
+      arm of the dispatcher ([Checks.ClockFrame.check_syscall_time_frame]);
+      so every clock a run from the launch reaches is at most
+      [KTIME_MAX] ([star_init_clock_bound]).
+    - THE AGE AND SPIN LAWS ([clock_age_law], [clock_spin_law]): a step
+      that does not raise a clock does not lower its count, a read that
+      does not raise it counts it while the count is below 2^32, and a
+      read at a count of 2^32 or more raises it unless it is at
+      [KTIME_MAX]; every rise restarts the count at 0
+      ([sstep_clock_age_reset]).  A read is [clock_read_step], by the
+      system call or the vDSO entry.  Each law also holds for any step
+      relation that keeps its rule ([age_law_of] and its siblings), and
+      a control beside each shows a relation that breaks one rule
+      breaking the law.
     - THE WAIT LAW ([ppoll_timeout_moves_the_clocks],
       [pselect6_timeout_moves_the_clocks],
       [nanosleep_completed_moves_the_clocks]): a wait that ran out its
       timeout [k] leaves CLOCK_MONOTONIC and CLOCK_BOOTTIME at least
       [Z.min (last + k) KTIME_MAX] and CLOCK_MONOTONIC_RAW at least
       [Z.min (last + k / 2) KTIME_MAX]
-      ([Kernel.Time.Hrtimer.clocks_after_timeout]).
+      ([Kernel.Time.Hrtimer.clocks_after_timeout]).  [epoll_pwait]
+      never returns 0 ([epoll_pwait_never_zero]), so it is no such wait.
     - THE WALL CLOCK ([realtime_read_records], [gettimeofday_records],
       [sstep_rt_last]): a successful CLOCK_REALTIME reading -- a
       [clock_gettime] of 0, or a [gettimeofday] -- is recorded as
       [rt_last] and is not constrained by it, and no other step changes
       [rt_last].
-    - THE LAUNCH ([init_config_clocks]): every recorded clock starts at
-      0, below 2^62 ns, and no wall-clock reading the model allows is
-      below that 0 ([realtime_read_nonneg], [gettimeofday_read_nonneg]).
+    - THE LAUNCH ([init_config_clocks], [init_config_ages]): every
+      recorded clock and every count starts at 0, below 2^62 ns, and no
+      wall-clock reading the model allows is below that 0
+      ([realtime_read_nonneg], [gettimeofday_read_nonneg]).
 
     Nothing here is assumed: no axiom, no admitted step. *)
 
@@ -56,16 +73,42 @@ Definition clock_last (m : Model) (cid : Z) : Z :=
   else if Z.eqb cid CLOCK_BOOTTIME then bv_unsigned (m_boot m)
   else bv_unsigned (m_clock m).
 
+(** The successful readings of monotone clock [cid] since its
+    [clock_last] last rose ([State.TimeState.timest_clock_age]), by the
+    same ids as [clock_last]. *)
+Definition clock_age (m : Model) (cid : Z) : Z :=
+  if Z.eqb cid CLOCK_MONOTONIC_RAW then bv_unsigned (m_raw_age m)
+  else if Z.eqb cid CLOCK_BOOTTIME then bv_unsigned (m_boot_age m)
+  else bv_unsigned (m_clock_age m).
+
 (** The last CLOCK_REALTIME reading, in nanoseconds. *)
 Definition rt_last (m : Model) : Z := bv_unsigned (m_real m).
 
-Lemma time_post_clock_last : forall m m', time_post m m' ->
-  forall cid, (clock_last m cid <= clock_last m' cid)%Z.
+Lemma clock_last_time : forall m m' cid, m_time m' = m_time m ->
+  clock_last m' cid = clock_last m cid.
+Proof. intros m m' cid H. unfold clock_last, m_clock, m_raw, m_boot. rewrite H. reflexivity. Qed.
+
+Lemma clock_age_time : forall m m' cid, m_time m' = m_time m ->
+  clock_age m' cid = clock_age m cid.
 Proof.
-  intros m m' (Hc & Hr & Hb) cid. unfold clock_last.
+  intros m m' cid H. unfold clock_age, m_clock_age, m_raw_age, m_boot_age. rewrite H. reflexivity.
+Qed.
+
+(** What [time_post] says of each [clock_last] and [clock_age]. *)
+Lemma time_post_clock : forall m m', time_post m m' -> forall cid,
+  (clock_last m cid <= clock_last m' cid)%Z
+  /\ ((clock_last m cid <= KTIME_MAX)%Z -> (clock_last m' cid <= KTIME_MAX)%Z)
+  /\ ((clock_last m' cid <= clock_last m cid)%Z -> (clock_age m cid <= clock_age m' cid)%Z)
+  /\ ((clock_last m cid < clock_last m' cid)%Z -> clock_age m' cid = 0%Z).
+Proof.
+  intros m m' (Hc & Hr & Hb) cid. unfold clock_last, clock_age.
   destruct (cid =? CLOCK_MONOTONIC_RAW)%Z; [exact Hr|].
   destruct (cid =? CLOCK_BOOTTIME)%Z; [exact Hb|exact Hc].
 Qed.
+
+Lemma time_post_clock_last : forall m m', time_post m m' ->
+  forall cid, (clock_last m cid <= clock_last m' cid)%Z.
+Proof. intros m m' H cid. exact (proj1 (time_post_clock _ _ H cid)). Qed.
 
 (* =========================================================================
    THE STEP LAW
@@ -85,8 +128,9 @@ Definition step_reads_realtime (segs : list Segment) (c : config) : Prop :=
 Local Lemma time_post_same_time : forall m0 m1 m2,
   m_time m2 = m_time m1 -> time_post m0 m1 -> time_post m0 m2.
 Proof.
-  intros m0 m1 m2 H (Hc & Hr & Hb). unfold time_post, m_clock, m_raw, m_boot in *.
-  rewrite H. lia.
+  intros m0 m1 m2 H Hp.
+  unfold time_post, m_clock, m_raw, m_boot, m_clock_age, m_raw_age, m_boot_age in *.
+  rewrite H. exact Hp.
 Qed.
 
 Local Lemma m_time_with_vdso_bump : forall m, m_time (with_vdso_bump m) = m_time m.
@@ -195,9 +239,97 @@ Corollary star_cfg_clock_last : forall segs cfg c tr c',
   forall cid, (clock_last (cfg_model c) cid <= clock_last (cfg_model c') cid)%Z.
 Proof. intros segs cfg c tr c' H. exact (star_clock_last _ _ _ _ (star_cfg_sub _ _ _ _ _ H)). Qed.
 
+(** THE STEP LAW as a statement takes it: no step lowers [clock_last],
+    and none raises it past [KTIME_MAX] from at most [KTIME_MAX] -- a
+    reading stays below 2^63 ns and a wait's raise stops at
+    [KTIME_MAX]. *)
+Corollary clock_step_law : forall segs c evs c' cid,
+  sstep segs c evs (SNext c') ->
+  (clock_last (cfg_model c) cid <= clock_last (cfg_model c') cid)%Z
+  /\ ((clock_last (cfg_model c) cid <= KTIME_MAX)%Z ->
+      (clock_last (cfg_model c') cid <= KTIME_MAX)%Z).
+Proof.
+  intros segs c evs c' cid Hs.
+  destruct (time_post_clock _ _ (proj1 (sstep_time_post _ _ _ _ Hs)) cid) as (H1 & H2 & _).
+  split; [exact H1 | exact H2].
+Qed.
+
+Corollary sstep_clock_bound : forall segs c evs c' cid,
+  sstep segs c evs (SNext c') -> (clock_last (cfg_model c) cid <= KTIME_MAX)%Z ->
+  (clock_last (cfg_model c') cid <= KTIME_MAX)%Z.
+Proof. intros segs c evs c' cid Hs. exact (proj2 (clock_step_law _ _ _ _ cid Hs)). Qed.
+
+(** A step that does not raise a clock's [clock_last] does not lower its
+    [clock_age]: only a rise restarts the count. *)
+Corollary sstep_clock_age_keep : forall segs c evs c' cid,
+  sstep segs c evs (SNext c') ->
+  (clock_last (cfg_model c') cid <= clock_last (cfg_model c) cid)%Z ->
+  (clock_age (cfg_model c) cid <= clock_age (cfg_model c') cid)%Z.
+Proof.
+  intros segs c evs c' cid Hs.
+  exact (proj1 (proj2 (proj2 (time_post_clock _ _ (proj1 (sstep_time_post _ _ _ _ Hs)) cid)))).
+Qed.
+
+(** EVERY RISE RESTARTS THE COUNT.  For each of CLOCK_MONOTONIC (1),
+    CLOCK_MONOTONIC_RAW (4) and CLOCK_BOOTTIME (7), a step that raises
+    the clock's [clock_last] leaves its [clock_age] at 0, whether a read
+    raised it -- by system call 113 or by the vDSO's clock_gettime
+    entry, which answers from the one specification and so shares the
+    one count ([Run.sstep_vdso_call]) -- or a wait did: a [ppoll] or
+    [pselect6] that ran out its timeout, a completed or interrupted
+    [nanosleep] ([State.with_clock] and its twins restart the count at a
+    rise, [State.with_clock_read] and its twins too). *)
+Corollary sstep_clock_age_reset : forall segs c evs c' cid,
+  sstep segs c evs (SNext c') ->
+  (clock_last (cfg_model c) cid < clock_last (cfg_model c') cid)%Z ->
+  clock_age (cfg_model c') cid = 0%Z.
+Proof.
+  intros segs c evs c' cid Hs.
+  exact (proj2 (proj2 (proj2 (time_post_clock _ _ (proj1 (sstep_time_post _ _ _ _ Hs)) cid)))).
+Qed.
+
+Corollary sstep_cfg_clock_step_law : forall segs cfg c evs c' cid,
+  sstep_cfg segs cfg c evs (SNext c') ->
+  (clock_last (cfg_model c) cid <= clock_last (cfg_model c') cid)%Z
+  /\ ((clock_last (cfg_model c) cid <= KTIME_MAX)%Z ->
+      (clock_last (cfg_model c') cid <= KTIME_MAX)%Z).
+Proof. intros segs cfg c evs c' cid Hs. exact (clock_step_law _ _ _ _ cid (sstep_cfg_sub _ _ _ _ _ Hs)). Qed.
+
+Corollary sstep_cfg_clock_age_keep : forall segs cfg c evs c' cid,
+  sstep_cfg segs cfg c evs (SNext c') ->
+  (clock_last (cfg_model c') cid <= clock_last (cfg_model c) cid)%Z ->
+  (clock_age (cfg_model c) cid <= clock_age (cfg_model c') cid)%Z.
+Proof. intros segs cfg c evs c' cid Hs. exact (sstep_clock_age_keep _ _ _ _ cid (sstep_cfg_sub _ _ _ _ _ Hs)). Qed.
+
+Corollary sstep_cfg_clock_age_reset : forall segs cfg c evs c' cid,
+  sstep_cfg segs cfg c evs (SNext c') ->
+  (clock_last (cfg_model c) cid < clock_last (cfg_model c') cid)%Z ->
+  clock_age (cfg_model c') cid = 0%Z.
+Proof. intros segs cfg c evs c' cid Hs. exact (sstep_clock_age_reset _ _ _ _ cid (sstep_cfg_sub _ _ _ _ _ Hs)). Qed.
+
+Corollary star_clock_bound : forall segs c tr c',
+  star segs c tr c' ->
+  forall cid, (clock_last (cfg_model c) cid <= KTIME_MAX)%Z ->
+  (clock_last (cfg_model c') cid <= KTIME_MAX)%Z.
+Proof.
+  intros segs c tr c' H. induction H as [c0 | c1 evs c2 tr' c3 Hs _ IH]; intros cid Hb;
+    [exact Hb|].
+  exact (IH cid (sstep_clock_bound _ _ _ _ cid Hs Hb)).
+Qed.
+
+Corollary star_cfg_clock_bound : forall segs cfg c tr c',
+  star_cfg segs cfg c tr c' ->
+  forall cid, (clock_last (cfg_model c) cid <= KTIME_MAX)%Z ->
+  (clock_last (cfg_model c') cid <= KTIME_MAX)%Z.
+Proof. intros segs cfg c tr c' H. exact (star_clock_bound _ _ _ _ (star_cfg_sub _ _ _ _ _ H)). Qed.
+
 (* =========================================================================
    THE READ LAW
    ========================================================================= *)
+
+(** The three monotone clocks. *)
+Definition mono_clock_id (cid : Z) : Prop :=
+  cid = CLOCK_MONOTONIC \/ cid = CLOCK_MONOTONIC_RAW \/ cid = CLOCK_BOOTTIME.
 
 Lemma clock_last_monotonic : forall m, clock_last m CLOCK_MONOTONIC = bv_unsigned (m_clock m).
 Proof. reflexivity. Qed.
@@ -205,13 +337,20 @@ Lemma clock_last_raw : forall m, clock_last m CLOCK_MONOTONIC_RAW = bv_unsigned 
 Proof. reflexivity. Qed.
 Lemma clock_last_boot : forall m, clock_last m CLOCK_BOOTTIME = bv_unsigned (m_boot m).
 Proof. reflexivity. Qed.
+Lemma clock_age_monotonic : forall m, clock_age m CLOCK_MONOTONIC = bv_unsigned (m_clock_age m).
+Proof. reflexivity. Qed.
+Lemma clock_age_raw : forall m, clock_age m CLOCK_MONOTONIC_RAW = bv_unsigned (m_raw_age m).
+Proof. reflexivity. Qed.
+Lemma clock_age_boot : forall m, clock_age m CLOCK_BOOTTIME = bv_unsigned (m_boot_age m).
+Proof. reflexivity. Qed.
 
 Local Lemma efault_not_zero : errno_ret EFAULT <> Z_to_bv 64 0.
 Proof. intro E. apply (f_equal bv_unsigned) in E. vm_compute in E. discriminate E. Qed.
 
 Local Lemma check_clock_gettime_mono : forall i clkid tp eff m,
   bv_unsigned clkid = CLOCK_MONOTONIC ->
-  check_clock_gettime i clkid tp eff m = check_monotone_read m_clock with_clock i tp eff m.
+  check_clock_gettime i clkid tp eff m
+  = check_monotone_read m_clock m_clock_age with_clock_read i tp eff m.
 Proof.
   intros i clkid tp eff m E. unfold check_clock_gettime, clockid_percall_b.
   rewrite E. reflexivity.
@@ -219,7 +358,8 @@ Qed.
 
 Local Lemma check_clock_gettime_raw : forall i clkid tp eff m,
   bv_unsigned clkid = CLOCK_MONOTONIC_RAW ->
-  check_clock_gettime i clkid tp eff m = check_monotone_read m_raw with_raw i tp eff m.
+  check_clock_gettime i clkid tp eff m
+  = check_monotone_read m_raw m_raw_age with_raw_read i tp eff m.
 Proof.
   intros i clkid tp eff m E. unfold check_clock_gettime, clockid_percall_b.
   rewrite E. reflexivity.
@@ -227,7 +367,8 @@ Qed.
 
 Local Lemma check_clock_gettime_boot : forall i clkid tp eff m,
   bv_unsigned clkid = CLOCK_BOOTTIME ->
-  check_clock_gettime i clkid tp eff m = check_monotone_read m_boot with_boot i tp eff m.
+  check_clock_gettime i clkid tp eff m
+  = check_monotone_read m_boot m_boot_age with_boot_read i tp eff m.
 Proof.
   intros i clkid tp eff m E. unfold check_clock_gettime, clockid_percall_b.
   rewrite E. reflexivity.
@@ -235,11 +376,11 @@ Qed.
 
 (** At a destination it can write whole, an accepted monotone read
     returns 0, and a declined one met the envelope. *)
-Local Lemma check_monotone_read_ok_ret0 : forall last save i tp w eff m m' evs,
+Local Lemma check_monotone_read_ok_ret0 : forall last age save i tp w eff m m' evs,
   copy_bytes_map (in_wmem i) tp 16 = Some w ->
-  check_monotone_read last save i tp eff m = CheckOk m' evs -> eff_ret eff = Z_to_bv 64 0.
+  check_monotone_read last age save i tp eff m = CheckOk m' evs -> eff_ret eff = Z_to_bv 64 0.
 Proof.
-  intros last save i tp w [r ws zs us cs ci] m m' evs Hw H.
+  intros last age save i tp w [r ws zs us cs ci] m m' evs Hw H.
   unfold check_monotone_read in H.
   destruct (negb (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE)); [discriminate H|].
   rewrite Hw in H.
@@ -249,25 +390,25 @@ Proof.
   destruct us as [|? ?]; [|discriminate].
   destruct cs as [|? ?]; [|discriminate].
   destruct ci as [|? ?]; [|discriminate].
-  destruct (bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp && timespec_ok_b bs (last m)) eqn:Hok;
+  destruct (bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp && monotone_ok_b bs (last m) (age m)) eqn:Hok;
     [|discriminate].
   apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [Hr _].
   apply bv_eqb_eq in Hr. exact Hr.
 Qed.
 
-Local Lemma check_monotone_read_unmodeled_env : forall last save i tp w eff m,
+Local Lemma check_monotone_read_unmodeled_env : forall last age save i tp w eff m,
   copy_bytes_map (in_wmem i) tp 16 = Some w ->
-  check_monotone_read last save i tp eff m = CheckUnmodeled ->
+  check_monotone_read last age save i tp eff m = CheckUnmodeled ->
   (CLOCK_NS_ENVELOPE <= bv_unsigned (last m))%Z.
 Proof.
-  intros last save i tp w [r ws zs us cs ci] m Hw H.
+  intros last age save i tp w [r ws zs us cs ci] m Hw H.
   unfold check_monotone_read in H.
   destruct (Z.ltb (bv_unsigned (last m)) CLOCK_NS_ENVELOPE) eqn:Henv;
     [|apply Z.ltb_ge in Henv; exact Henv].
   exfalso. cbn [negb] in H. rewrite Hw in H.
   destruct ws as [|[a bs] [|? ?]]; destruct zs as [|? ?]; destruct us as [|? ?];
     destruct cs as [|? ?]; destruct ci as [|? ?]; try discriminate H.
-  destruct (bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp && timespec_ok_b bs (last m));
+  destruct (bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp && monotone_ok_b bs (last m) (age m));
     discriminate H.
 Qed.
 
@@ -293,16 +434,17 @@ Proof.
     | rewrite (check_clock_gettime_boot _ _ _ _ _ E) in H ];
     rewrite E.
   all: apply check_monotone_read_ok_inv in H.
-  all: destruct H as [(-> & _ & _) | (bs & Heff & Hts & -> & ->)];
+  all: destruct H as [(-> & _ & _) | (bs & Heff & Hok & -> & ->)];
          [exfalso; exact (efault_not_zero Hr)|].
-  all: destruct (timespec_ok_b_spec _ _ Hts) as (_ & Hfrac & Hle & Hv).
+  all: destruct (timespec_ok_b_spec _ _ (proj1 (monotone_ok_b_spec _ _ _ Hok)))
+         as (_ & Hfrac & Hle & Hv).
   all: exists bs; split; [exact Heff|]; split; [exact Hfrac|].
   - rewrite !clock_last_monotonic. split; [exact Hle|].
-    rewrite m_clock_with_clock. split; [exact Hv|]. split; reflexivity.
+    rewrite m_clock_with_clock_read. split; [exact Hv|]. split; reflexivity.
   - rewrite !clock_last_raw. split; [exact Hle|].
-    rewrite m_raw_with_raw. split; [exact Hv|]. split; reflexivity.
+    rewrite m_raw_with_raw_read. split; [exact Hv|]. split; reflexivity.
   - rewrite !clock_last_boot. split; [exact Hle|].
-    rewrite m_boot_with_boot. split; [exact Hv|]. split; reflexivity.
+    rewrite m_boot_with_boot_read. split; [exact Hv|]. split; reflexivity.
 Qed.
 
 (** ...through the dispatcher, which is the form a step consumes. *)
@@ -346,14 +488,526 @@ Proof.
       [ rewrite (check_clock_gettime_mono _ _ _ _ _ E) in H
       | rewrite (check_clock_gettime_raw _ _ _ _ _ E) in H
       | rewrite (check_clock_gettime_boot _ _ _ _ _ E) in H ];
-      exact (check_monotone_read_ok_ret0 _ _ _ _ _ _ _ _ _ Hw H).
+      exact (check_monotone_read_ok_ret0 _ _ _ _ _ _ _ _ _ _ Hw H).
   - left. split; [reflexivity|].
     apply (check_clock_gettime_complete_unmodeled _ _ _ _ (mkEffect (Z_to_bv 64 0) [] [])) in H.
     destruct Hid as [E|[E|E]];
       [ rewrite (check_clock_gettime_mono _ _ _ _ _ E) in H
       | rewrite (check_clock_gettime_raw _ _ _ _ _ E) in H
       | rewrite (check_clock_gettime_boot _ _ _ _ _ E) in H ];
-      rewrite E; exact (check_monotone_read_unmodeled_env _ _ _ _ _ _ _ Hw H).
+      rewrite E; exact (check_monotone_read_unmodeled_env _ _ _ _ _ _ _ _ Hw H).
+Qed.
+
+(** A reading of [bs] that [monotone_ok_b] admitted against [last] and
+    [age], recorded by a [save] that sets [last] to it and [age] by
+    [State.clock_age_read], as numbers. *)
+Local Lemma monotone_count : forall (last age : Model -> word) save m bs,
+  monotone_ok_b bs (last m) (age m) = true ->
+  last (save (Z_to_bv 64 (timespec_ns bs)) m) = Z_to_bv 64 (timespec_ns bs) ->
+  age (save (Z_to_bv 64 (timespec_ns bs)) m)
+    = clock_age_read (last m) (Z_to_bv 64 (timespec_ns bs)) (age m) ->
+  length bs = 16%nat
+  /\ bv_unsigned (last (save (Z_to_bv 64 (timespec_ns bs)) m)) = timespec_ns bs
+  /\ bv_unsigned (age (save (Z_to_bv 64 (timespec_ns bs)) m))
+     = (if (bv_unsigned (last m) <? timespec_ns bs)%Z then 0%Z
+        else if (bv_unsigned (age m) <? 2 ^ 32)%Z then (bv_unsigned (age m) + 1)%Z
+        else bv_unsigned (age m))
+  /\ ((2 ^ 32 <= bv_unsigned (age m))%Z -> (bv_unsigned (last m) < KTIME_MAX)%Z ->
+      (bv_unsigned (last m) < timespec_ns bs)%Z).
+Proof.
+  intros last age save m bs Hok Hl Ha.
+  destruct (monotone_ok_b_spec _ _ _ Hok) as [Hts Hspin].
+  destruct (timespec_ok_b_spec _ _ Hts) as (Hlen & _ & _ & Hv).
+  split; [exact Hlen|]. split; [rewrite Hl; exact Hv|]. split.
+  - rewrite Ha. unfold clock_age_read, clock_age_rise, clock_age_cap. rewrite Hv.
+    destruct (bv_unsigned (last m) <? timespec_ns bs)%Z; [reflexivity|].
+    destruct (bv_unsigned (age m) <? 2 ^ 32)%Z eqn:E; [|reflexivity].
+    apply Z.ltb_lt in E. pose proof (bv_unsigned_in_range 64 (age m)).
+    apply bv64_small. lia.
+  - intros Hc Hk. apply Hspin. unfold clock_spin_due_b, clock_age_cap.
+    apply andb_true_iff. split; [apply Z.leb_le | apply Z.ltb_lt]; assumption.
+Qed.
+
+(** A SUCCESSFUL READ OF 1, 4 OR 7 IS COUNTED: the clock's [clock_age]
+    restarts at 0 where the reading rose, and otherwise goes up by one
+    below 2^32 and stays from there; and where the count was 2^32 or
+    more and the clock below [KTIME_MAX], the reading rose. *)
+Theorem clock_gettime_count : forall clkid tp i m eff m' evs,
+  mono_clock_id (bv_unsigned clkid) ->
+  clock_gettime_spec clkid tp i m (Ok eff m' evs) ->
+  eff_ret eff = Z_to_bv 64 0 ->
+  let cid := bv_unsigned clkid in
+  exists bs, eff = mkEffect (Z_to_bv 64 0) [(tp, bs)] []
+    /\ length bs = 16%nat
+    /\ clock_last m' cid = timespec_ns bs
+    /\ clock_age m' cid
+       = (if (clock_last m cid <? timespec_ns bs)%Z then 0%Z
+          else if (clock_age m cid <? 2 ^ 32)%Z then (clock_age m cid + 1)%Z
+          else clock_age m cid)
+    /\ ((2 ^ 32 <= clock_age m cid)%Z -> (clock_last m cid < KTIME_MAX)%Z ->
+        (clock_last m cid < timespec_ns bs)%Z).
+Proof.
+  intros clkid tp i m eff m' evs Hid H Hr cid. subst cid.
+  apply check_clock_gettime_complete_ok in H.
+  destruct Hid as [E|[E|E]];
+    [ rewrite (check_clock_gettime_mono _ _ _ _ _ E) in H
+    | rewrite (check_clock_gettime_raw _ _ _ _ _ E) in H
+    | rewrite (check_clock_gettime_boot _ _ _ _ _ E) in H ];
+    rewrite E.
+  all: apply check_monotone_read_ok_inv in H.
+  all: destruct H as [(-> & _ & _) | (bs & Heff & Hok & -> & _)];
+         [exfalso; exact (efault_not_zero Hr)|].
+  all: exists bs; split; [exact Heff|].
+  - rewrite !clock_last_monotonic, !clock_age_monotonic.
+    exact (monotone_count m_clock m_clock_age with_clock_read m bs Hok eq_refl eq_refl).
+  - rewrite !clock_last_raw, !clock_age_raw.
+    exact (monotone_count m_raw m_raw_age with_raw_read m bs Hok eq_refl eq_refl).
+  - rewrite !clock_last_boot, !clock_age_boot.
+    exact (monotone_count m_boot m_boot_age with_boot_read m bs Hok eq_refl eq_refl).
+Qed.
+
+(* =========================================================================
+   A READ OF A MONOTONE CLOCK, AS A STEP
+   ========================================================================= *)
+
+(** [c] is at a call of [clock_gettime] (113) of clock [cid]: the process
+    runs, and either an ecall is pending with 113, or nothing is pending,
+    the instruction step declines and pc is the vDSO's clock_gettime
+    entry, which [Run.sstep_vdso_call] answers with 113's specification.
+    The clock is a0's low 32 bits ([Sys.Syscall.clockid32]), as the
+    dispatcher reads it. *)
+Definition clock_call (segs : list Segment) (cid : Z) (c : config) : Prop :=
+  m_halted (cfg_model c) = None /\
+  (ms_svc_pending (cfg_ms c) = Some (Z_to_bv 64 113) \/
+   (ms_svc_pending (cfg_ms c) = None
+    /\ mi_account_step segs (cfg_ms c) (cfg_model c) = MachineUnmodeled
+    /\ vdso_entry_fn segs (ms_pc (cfg_ms c)) = Some VdsoClockGettime)) /\
+  bv_unsigned (clockid32 (ms_gpr (cfg_ms c) 0)) = cid.
+
+(** The step from [c] to [c'] is such a call that returns 0 to the
+    program, and [bs] is what it left in the 16 bytes at a1. *)
+Definition clock_read_step (segs : list Segment) (cid : Z) (c c' : config)
+    (bs : list byte) : Prop :=
+  clock_call segs cid c /\ (exists evs, sstep segs c evs (SNext c')) /\
+  ms_svc_pending (cfg_ms c') = None /\ ms_gpr (cfg_ms c') 0 = Z_to_bv 64 0 /\
+  copy_bytes_map (ms_read_byte (cfg_ms c')) (ms_gpr (cfg_ms c) 1) 16 = Some bs.
+
+Local Lemma bv_add_small : forall (a : word) (n : Z),
+  (0 <= n)%Z -> (bv_unsigned a + n < 2 ^ 64)%Z ->
+  bv_unsigned (a + Z_to_bv 64 n) = (bv_unsigned a + n)%Z.
+Proof.
+  intros a n H0 H1. pose proof (bv_unsigned_in_range 64 a) as Ha.
+  rewrite bv_add_unsigned, (bv64_small n) by lia. apply bv_wrap_small.
+  unfold bv_modulus. cbn. lia.
+Qed.
+
+Local Lemma bv_add_one : forall a : word,
+  (bv_unsigned a + 1 < 2 ^ 64)%Z -> bv_unsigned (a + 1) = (bv_unsigned a + 1)%Z.
+Proof.
+  intros a H. pose proof (bv_unsigned_in_range 64 a) as Ha.
+  rewrite bv_add_unsigned. change (bv_unsigned (1 : word)) with 1%Z.
+  apply bv_wrap_small. unfold bv_modulus. cbn. lia.
+Qed.
+
+(** [write_to_mem] leaves every address outside the range it writes, when
+    the range does not wrap. *)
+Local Lemma write_to_mem_outside : forall bs (X : word -> option byte) (a y : word),
+  (bv_unsigned a + Z.of_nat (length bs) < 2 ^ 64)%Z ->
+  (bv_unsigned y < bv_unsigned a \/ bv_unsigned a + Z.of_nat (length bs) <= bv_unsigned y)%Z ->
+  write_to_mem X a bs y = X y.
+Proof.
+  induction bs as [|b bs IH]; intros X a y Hw Hy; [reflexivity|].
+  cbn [write_to_mem length] in *.
+  rewrite IH by (rewrite bv_add_one by lia; lia).
+  cbv beta. unfold bv_eqb.
+  destruct (Z.eqb_spec (bv_unsigned y) (bv_unsigned a)); [exfalso; lia | reflexivity].
+Qed.
+
+(** ...and reads back the [k]-th byte it wrote at [a + k]. *)
+Local Lemma write_to_mem_nth : forall bs (X : word -> option byte) (a : word) (k : nat),
+  (bv_unsigned a + Z.of_nat (length bs) < 2 ^ 64)%Z -> (k < length bs)%nat ->
+  write_to_mem X a bs (a + Z_to_bv 64 (Z.of_nat k)) = nth_error bs k.
+Proof.
+  induction bs as [|b bs IH]; intros X a k Hw Hk; [cbn in Hk; exfalso; lia|].
+  cbn [write_to_mem length] in *.
+  assert (Ha1 : bv_unsigned (a + 1) = (bv_unsigned a + 1)%Z) by (apply bv_add_one; lia).
+  destruct k as [|k].
+  - rewrite write_to_mem_outside.
+    + cbv beta. unfold bv_eqb. rewrite (bv_add_small a (Z.of_nat 0)) by lia.
+      replace (bv_unsigned a + Z.of_nat 0)%Z with (bv_unsigned a) by lia.
+      rewrite Z.eqb_refl. reflexivity.
+    + rewrite Ha1. lia.
+    + left. rewrite Ha1, (bv_add_small a (Z.of_nat 0)) by lia. lia.
+  - replace (a + Z_to_bv 64 (Z.of_nat (S k))) with (a + 1 + Z_to_bv 64 (Z.of_nat k)).
+    + cbn [nth_error]. apply IH; [rewrite Ha1; lia | lia].
+    + apply bv_eq. rewrite (bv_add_small (a + 1) (Z.of_nat k)) by (rewrite ?Ha1; lia).
+      rewrite (bv_add_small a (Z.of_nat (S k))) by lia. rewrite Ha1. lia.
+Qed.
+
+Local Lemma read_bytes_aux_written : forall bs (mp : word -> option byte) (a : word),
+  (forall k, (k < length bs)%nat -> mp (a + Z_to_bv 64 (Z.of_nat k)) = nth_error bs k) ->
+  (bv_unsigned a + Z.of_nat (length bs) < 2 ^ 64)%Z ->
+  read_bytes_aux mp a (length bs) = Some bs.
+Proof.
+  induction bs as [|b bs IH]; intros mp a Hm Hw; [reflexivity|].
+  cbn [read_bytes_aux length] in *.
+  assert (Ha1 : bv_unsigned (a + 1) = (bv_unsigned a + 1)%Z) by (apply bv_add_one; lia).
+  assert (H0 : mp a = Some b).
+  { specialize (Hm 0%nat ltac:(lia)).
+    replace (a + Z_to_bv 64 (Z.of_nat 0)) with a in Hm; [exact Hm|].
+    apply bv_eq. rewrite (bv_add_small a (Z.of_nat 0)) by lia. lia. }
+  rewrite H0, IH; [reflexivity | | rewrite Ha1; lia].
+  intros k Hk. specialize (Hm (S k) ltac:(lia)).
+  replace (a + 1 + Z_to_bv 64 (Z.of_nat k)) with (a + Z_to_bv 64 (Z.of_nat (S k)));
+    [exact Hm|].
+  apply bv_eq. rewrite (bv_add_small (a + 1) (Z.of_nat k)) by (rewrite ?Ha1; lia).
+  rewrite (bv_add_small a (Z.of_nat (S k))) by lia. rewrite Ha1. lia.
+Qed.
+
+(** THE BYTES A READ LEAVES ARE THE BYTES ITS EFFECT WROTE: a machine
+    whose writable memory is [write_to_mem X tp bs], for 16 bytes [bs]
+    at a [tp] [access_ok] admits, reads [bs] back at [tp]. *)
+Local Lemma copy_bytes_written : forall (ms : machine_state) (X : word -> option byte) tp bs bs',
+  ms_mem ms = write_to_mem X tp bs -> length bs = 16%nat ->
+  copy_bytes_map (ms_read_byte ms) tp 16 = Some bs' -> bs' = bs.
+Proof.
+  intros ms X tp bs bs' Hm Hl H. unfold copy_bytes_map in H.
+  destruct (access_okb tp 16) eqn:Ho; [|discriminate H].
+  assert (Hw : (bv_unsigned tp + Z.of_nat (length bs) < 2 ^ 64)%Z).
+  { unfold access_okb, TASK_SIZE in Ho. apply andb_true_iff in Ho as [_ Ho].
+    apply Z.leb_le in Ho. rewrite Hl. lia. }
+  rewrite read_bytes_map_eq in H.
+  change (word_to_nat (Z_to_bv 64 16)) with 16%nat in H.
+  rewrite <- Hl, read_bytes_aux_written in H; [injection H as <-; reflexivity | | exact Hw].
+  intros k Hk. unfold ms_read_byte. rewrite Hm, (write_to_mem_nth bs X tp k Hw Hk).
+  destruct (nth_error bs k) eqn:E; [reflexivity|].
+  apply nth_error_None in E. exfalso. lia.
+Qed.
+
+Local Lemma gpr0_apply_effect : forall ms eff, ms_gpr (apply_effect ms eff) 0 = eff_ret eff.
+Proof.
+  intros ms eff. unfold ms_gpr, apply_effect, set_reg. cbv zeta.
+  match goal with |- context [if ?b then _ else _] =>
+    let v := eval vm_compute in b in change b with v end.
+  cbv iota. cbn [ms_regs]. unfold Sem.reg_get.
+  match goal with |- context [bvmap_get ?k' (bvmap_set ?k _ _)] =>
+    replace k' with k by (apply bv_eq; reflexivity) end.
+  rewrite bvmap_get_set_same. reflexivity.
+Qed.
+
+(** What the two routes leave: a0 is the effect's return, and the
+    writable memory ends with the effect's writes. *)
+Local Lemma gpr0_syscall_post : forall ms eff,
+  ms_gpr (advance_past_svc (apply_effect ms eff)) 0 = eff_ret eff.
+Proof. intros ms eff. exact (gpr0_apply_effect ms eff). Qed.
+
+Local Lemma gpr0_vdso_set_pc : forall ms pc, ms_gpr (vdso_set_pc ms pc) 0 = ms_gpr ms 0.
+Proof. reflexivity. Qed.
+
+Local Lemma gpr0_vdso_post : forall segs ms md f eff,
+  ms_gpr (vdso_post segs ms md f eff) 0 = eff_ret eff.
+Proof.
+  intros segs ms md f eff. unfold vdso_post. cbv zeta.
+  rewrite gpr0_vdso_set_pc. apply gpr0_apply_effect.
+Qed.
+
+Local Lemma mem_syscall_post : forall ms eff,
+  exists X, ms_mem (advance_past_svc (apply_effect ms eff)) = apply_writes X (eff_writes eff).
+Proof.
+  intros ms eff. eexists. unfold advance_past_svc, apply_effect. cbv zeta.
+  cbn [ms_mem]. reflexivity.
+Qed.
+
+Local Lemma mem_vdso_post : forall segs ms md f eff,
+  exists X, ms_mem (vdso_post segs ms md f eff) = apply_writes X (eff_writes eff).
+Proof.
+  intros segs ms md f eff. eexists. unfold vdso_post, vdso_set_pc, apply_effect. cbv zeta.
+  cbn [ms_mem]. reflexivity.
+Qed.
+
+(** A READ STEP IS A SUCCESS OF 113'S SPECIFICATION, by either route:
+    its effect returns 0, the model after the step keeps the
+    specification's clocks and counts, and the writable memory ends with
+    the effect's writes. *)
+Lemma clock_read_step_spec : forall segs cid c c' bs,
+  clock_read_step segs cid c c' bs ->
+  exists eff m1 evs,
+    clock_gettime_spec (clockid32 (ms_gpr (cfg_ms c) 0)) (ms_gpr (cfg_ms c) 1)
+      (sys_input segs (cfg_ms c) (Z_to_bv 64 113)) (cfg_model c) (Ok eff m1 evs)
+    /\ eff_ret eff = Z_to_bv 64 0
+    /\ m_time (cfg_model c') = m_time m1
+    /\ (exists X, ms_mem (cfg_ms c') = apply_writes X (eff_writes eff)).
+Proof.
+  intros segs cid [ms md] [ms' md'] bs ((Hh & Hpend & _) & (evs & Hs) & Hp' & Ha0 & _).
+  cbn [cfg_ms cfg_model] in *.
+  inversion Hs; subst.
+  - (* an instruction *)
+    destruct Hpend as [E | (_ & E & _)]; congruence.
+  - (* a vDSO call *)
+    destruct Hpend as [E | (_ & _ & E)]; [congruence|].
+    match goal with
+    | Hf : vdso_entry_fn _ _ = Some ?fn, Hn : vdso_fn_sysno ?fn = Some ?n,
+      Hsp : syscall_spec _ _ (Ok ?eff ?m1 ?evs0),
+      Hm : materialize_model_accesses ?m1 _ = Some ?m2 |- _ =>
+        rewrite E in Hf; injection Hf as <-; cbn in Hn; injection Hn as <-;
+        exists eff, m1, evs0;
+        split; [exact (proj1 (syscall_spec_at_113 (sys_input segs ms (Z_to_bv 64 113)) md
+                                (Ok eff m1 evs0) eq_refl) Hsp)|];
+        split; [exact (eq_trans (eq_sym (gpr0_vdso_post _ _ _ _ _)) Ha0)|];
+        split; [exact (materialize_model_accesses_time _ _ _ Hm)|];
+        apply mem_vdso_post
+    end.
+  - (* a system call *)
+    destruct Hpend as [E | (E & _)]; [|congruence].
+    match goal with
+    | Hx : ms_svc_pending ms = Some ?x8, Hsp : syscall_spec _ _ (Ok ?eff ?m1 ?evs0),
+      Hm : materialize_model_accesses ?m1 _ = Some ?m2 |- _ =>
+        rewrite E in Hx; injection Hx as <-;
+        exists eff, m1, evs0;
+        split; [exact (proj1 (syscall_spec_at_113 (sys_input segs ms (Z_to_bv 64 113)) md
+                                (Ok eff m1 evs0) eq_refl) Hsp)|];
+        split; [exact (eq_trans (eq_sym (gpr0_syscall_post ms eff)) Ha0)|];
+        split; [exact (materialize_model_accesses_time _ _ _ Hm)|];
+        apply mem_syscall_post
+    end.
+  - (* exit: the call stays pending *)
+    destruct Hpend as [E | (E & _)]; congruence.
+  - (* killed: the call stays pending *)
+    destruct Hpend as [E | (E & _)]; congruence.
+Qed.
+
+(** A read step of 1, 4 or 7, as numbers: the reading [bs] is the new
+    [clock_last], the count is [clock_gettime_count]'s, and at a count of
+    2^32 or more below [KTIME_MAX] the reading rose. *)
+Lemma clock_read_step_count : forall segs cid c c' bs,
+  mono_clock_id cid -> clock_read_step segs cid c c' bs ->
+  clock_last (cfg_model c') cid = timespec_ns bs
+  /\ clock_age (cfg_model c') cid
+     = (if (clock_last (cfg_model c) cid <? timespec_ns bs)%Z then 0%Z
+        else if (clock_age (cfg_model c) cid <? 2 ^ 32)%Z
+             then (clock_age (cfg_model c) cid + 1)%Z
+        else clock_age (cfg_model c) cid)
+  /\ ((2 ^ 32 <= clock_age (cfg_model c) cid)%Z ->
+      (clock_last (cfg_model c) cid < KTIME_MAX)%Z ->
+      (clock_last (cfg_model c) cid < timespec_ns bs)%Z).
+Proof.
+  intros segs cid c c' bs Hmono Hr.
+  destruct (clock_read_step_spec _ _ _ _ _ Hr) as (eff & m1 & evs & Hsp & Hret & Ht & X & Hmem).
+  destruct Hr as ((_ & _ & Hid) & _ & _ & _ & Hbs).
+  subst cid.
+  destruct (clock_gettime_count _ _ _ _ _ _ _ Hmono Hsp Hret)
+    as (bs0 & -> & Hlen & Hl & Ha & Hs).
+  cbn [eff_writes apply_writes] in Hmem.
+  rewrite (copy_bytes_written _ _ _ _ _ Hmem Hlen Hbs).
+  rewrite (clock_last_time _ _ _ Ht), (clock_age_time _ _ _ Ht).
+  split; [exact Hl|]. split; [exact Ha | exact Hs].
+Qed.
+
+Lemma clock_age_nonneg : forall m cid, (0 <= clock_age m cid)%Z.
+Proof.
+  intros m cid. unfold clock_age.
+  destruct (cid =? CLOCK_MONOTONIC_RAW)%Z; [|destruct (cid =? CLOCK_BOOTTIME)%Z];
+    apply (proj1 (bv_unsigned_in_range _ _)).
+Qed.
+
+(** THE AGE LAW.  Every step leaves each [clock_age] at 0 or more, and a
+    step that does not raise a clock's [clock_last] does not lower its
+    [clock_age]; a successful read of 1, 4 or 7 that does not raise the
+    clock raises its count by at least one while the count is below
+    2^32.  The count is the model's own
+    ([State.TimeState.timest_clock_age] and its twins): for each of
+    ids 1, 4 and 7, every rise of the clock restarts it at 0, whether a
+    read or a wait raised the clock ([sstep_clock_age_reset]), and the
+    vDSO step and system call 113 share the one count, since both answer
+    from [Kernel.Time.PosixTimers.clock_gettime_spec]
+    ([Run.sstep_vdso_call]). *)
+Theorem clock_age_law :
+  (forall segs c evs c' cid, sstep segs c evs (SNext c') ->
+     (0 <= clock_age (cfg_model c') cid)%Z /\
+     ((clock_last (cfg_model c') cid <= clock_last (cfg_model c) cid)%Z ->
+      (clock_age (cfg_model c) cid <= clock_age (cfg_model c') cid)%Z)) /\
+  (forall segs cid c c' bs, mono_clock_id cid -> clock_read_step segs cid c c' bs ->
+     (clock_age (cfg_model c) cid < 2 ^ 32)%Z ->
+     (clock_last (cfg_model c') cid <= clock_last (cfg_model c) cid)%Z ->
+     (clock_age (cfg_model c) cid + 1 <= clock_age (cfg_model c') cid)%Z).
+Proof.
+  split.
+  - intros segs c evs c' cid Hs. split; [apply clock_age_nonneg|].
+    exact (sstep_clock_age_keep _ _ _ _ cid Hs).
+  - intros segs cid c c' bs Hid Hr Hlt Hle.
+    destruct (clock_read_step_count _ _ _ _ _ Hid Hr) as (Hl & Ha & _).
+    rewrite Ha. rewrite Hl in Hle.
+    destruct (clock_last (cfg_model c) cid <? timespec_ns bs)%Z eqn:E;
+      [apply Z.ltb_lt in E; lia|].
+    destruct (clock_age (cfg_model c) cid <? 2 ^ 32)%Z eqn:E2; [lia|].
+    apply Z.ltb_ge in E2. lia.
+Qed.
+
+(** THE SPIN LAW.  A successful read of 1, 4 or 7, by either route,
+    whose [clock_age] is 2^32 or more returns a reading above
+    [clock_last], unless [clock_last] is [KTIME_MAX], the largest reading
+    below [CLOCK_NS_ENVELOPE]: 2^32 reads take at least 2^32
+    instructions, and every monotonic clock source moves within that
+    time ([Kernel.Time.PosixTimers.clock_spin_due_b]). *)
+Theorem clock_spin_law : forall segs cid c c' bs,
+  mono_clock_id cid -> clock_read_step segs cid c c' bs ->
+  (2 ^ 32 <= clock_age (cfg_model c) cid)%Z ->
+  (clock_last (cfg_model c) cid < KTIME_MAX)%Z ->
+  (clock_last (cfg_model c) cid < timespec_ns bs)%Z.
+Proof.
+  intros segs cid c c' bs Hid Hr. exact (proj2 (proj2 (clock_read_step_count _ _ _ _ _ Hid Hr))).
+Qed.
+
+(* =========================================================================
+   THE LAWS FOR ANY STEP RELATION, AND A CONTROL FOR EACH
+   ========================================================================= *)
+
+(** The age, spin, bound and reset laws for a step relation [st] and a
+    read relation [rd] on models, where [rd cid m m' r] is a step from
+    [m] to [m'] that is a successful read of clock [cid] answering [r]
+    ns.  At the model's own steps ([model_step], [model_read]) they are
+    [clock_age_law], [clock_spin_law], [sstep_clock_bound] and
+    [sstep_clock_age_reset]; each control below plants one rule the model
+    does not have and the law fails. *)
+Definition age_law_of (st : Model -> Model -> Prop) (rd : Z -> Model -> Model -> Z -> Prop)
+    : Prop :=
+  (forall m m' cid, st m m' ->
+     (0 <= clock_age m' cid)%Z /\
+     ((clock_last m' cid <= clock_last m cid)%Z -> (clock_age m cid <= clock_age m' cid)%Z)) /\
+  (forall cid m m' r, mono_clock_id cid -> rd cid m m' r -> (clock_age m cid < 2 ^ 32)%Z ->
+     (clock_last m' cid <= clock_last m cid)%Z -> (clock_age m cid + 1 <= clock_age m' cid)%Z).
+
+Definition spin_law_of (rd : Z -> Model -> Model -> Z -> Prop) : Prop :=
+  forall cid m m' r, mono_clock_id cid -> rd cid m m' r -> (2 ^ 32 <= clock_age m cid)%Z ->
+    (clock_last m cid < KTIME_MAX)%Z -> (clock_last m cid < r)%Z.
+
+Definition bound_law_of (st : Model -> Model -> Prop) : Prop :=
+  forall m m' cid, st m m' -> (clock_last m cid <= KTIME_MAX)%Z ->
+    (clock_last m' cid <= KTIME_MAX)%Z.
+
+Definition reset_law_of (st : Model -> Model -> Prop) : Prop :=
+  forall m m' cid, st m m' -> (clock_last m cid < clock_last m' cid)%Z ->
+    clock_age m' cid = 0%Z.
+
+(** The model's steps, and its read steps, on models. *)
+Definition model_step (m m' : Model) : Prop :=
+  exists segs ms evs ms', sstep segs (mkCfg ms m) evs (SNext (mkCfg ms' m')).
+
+Definition model_read (cid : Z) (m m' : Model) (r : Z) : Prop :=
+  exists segs ms ms' bs,
+    clock_read_step segs cid (mkCfg ms m) (mkCfg ms' m') bs /\ timespec_ns bs = r.
+
+(** A model the controls start from: every clock at [t], CLOCK_MONOTONIC's
+    count at [a], every other count at 0. *)
+Definition ctl_model (t a : Z) : Model :=
+  let m := mkModel [] (mkVmMaps [] [] (Z_to_bv 64 0) (Z_to_bv 64 0) 0) IEof [] None None None in
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+    (mkTimeState (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 t) (Z_to_bv 64 0)
+       (Z_to_bv 64 a) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+
+Corollary model_age_law : age_law_of model_step model_read.
+Proof.
+  split.
+  - intros m m' cid (segs & ms & evs & ms' & Hs).
+    exact (proj1 clock_age_law segs (mkCfg ms m) evs (mkCfg ms' m') cid Hs).
+  - intros cid m m' r Hid (segs & ms & ms' & bs & Hr & _).
+    exact (proj2 clock_age_law segs cid (mkCfg ms m) (mkCfg ms' m') bs Hid Hr).
+Qed.
+
+(** CONTROL for the age law: a read that leaves CLOCK_MONOTONIC where it
+    was and does not count, recording the same reading with
+    [State.with_clock] rather than [State.with_clock_read]. *)
+Definition ctl_read_uncounted (cid : Z) (m m' : Model) (r : Z) : Prop :=
+  cid = CLOCK_MONOTONIC /\ r = bv_unsigned (m_clock m) /\ m' = with_clock (m_clock m) m.
+
+Lemma ctl_age_law_fails : ~ age_law_of (fun _ _ => False) ctl_read_uncounted.
+Proof.
+  intros [_ H].
+  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 0)
+                  (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0)) 0%Z
+                  (or_introl eq_refl) (conj eq_refl (conj eq_refl eq_refl))).
+  assert (E1 : clock_age (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by reflexivity.
+  assert (E2 : clock_last (ctl_model 0 0) CLOCK_MONOTONIC = 0%Z) by reflexivity.
+  assert (E3 : clock_age (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0))
+                 CLOCK_MONOTONIC = 0%Z) by reflexivity.
+  assert (E4 : clock_last (with_clock (m_clock (ctl_model 0 0)) (ctl_model 0 0))
+                 CLOCK_MONOTONIC = 0%Z) by reflexivity.
+  rewrite E1, E2, E3, E4 in Hc.
+  assert (Hf : (0 + 1 <= 0)%Z) by (apply Hc; lia). lia.
+Qed.
+
+Corollary model_spin_law : spin_law_of model_read.
+Proof.
+  intros cid m m' r Hid (segs & ms & ms' & bs & Hr & <-).
+  exact (clock_spin_law segs cid (mkCfg ms m) (mkCfg ms' m') bs Hid Hr).
+Qed.
+
+(** CONTROL for the spin law: a read at a count of 2^32 that answers the
+    recorded reading again. *)
+Definition ctl_read_stuck (cid : Z) (m m' : Model) (r : Z) : Prop :=
+  cid = CLOCK_MONOTONIC /\ r = bv_unsigned (m_clock m) /\ m' = with_clock_read (m_clock m) m.
+
+Lemma ctl_spin_law_fails : ~ spin_law_of ctl_read_stuck.
+Proof.
+  intros H.
+  assert (Hc := H CLOCK_MONOTONIC (ctl_model 0 (2 ^ 32))
+                  (with_clock_read (m_clock (ctl_model 0 (2 ^ 32))) (ctl_model 0 (2 ^ 32))) 0%Z
+                  (or_introl eq_refl) (conj eq_refl (conj eq_refl eq_refl))).
+  assert (E1 : clock_age (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = (2 ^ 32)%Z) by reflexivity.
+  assert (E2 : clock_last (ctl_model 0 (2 ^ 32)) CLOCK_MONOTONIC = 0%Z) by reflexivity.
+  rewrite E1, E2 in Hc. unfold KTIME_MAX in Hc.
+  assert (Hf : (0 < 0)%Z) by (apply Hc; lia). lia.
+Qed.
+
+Corollary model_bound_law : bound_law_of model_step.
+Proof.
+  intros m m' cid (segs & ms & evs & ms' & Hs).
+  exact (sstep_clock_bound segs (mkCfg ms m) evs (mkCfg ms' m') cid Hs).
+Qed.
+
+(** CONTROL for the bound: a wait of 1 ns whose raise does not stop at
+    [KTIME_MAX]. *)
+Definition ctl_wait_unsaturated (m m' : Model) : Prop :=
+  m' = with_clock (Z_to_bv 64 (bv_unsigned (m_clock m) + 1)) m.
+
+Lemma ctl_bound_law_fails : ~ bound_law_of ctl_wait_unsaturated.
+Proof.
+  intros H.
+  assert (Hc := H (ctl_model KTIME_MAX 0)
+                  (with_clock (Z_to_bv 64 (bv_unsigned (m_clock (ctl_model KTIME_MAX 0)) + 1))
+                     (ctl_model KTIME_MAX 0)) CLOCK_MONOTONIC eq_refl).
+  assert (E1 : clock_last (ctl_model KTIME_MAX 0) CLOCK_MONOTONIC = KTIME_MAX)
+    by (vm_compute; reflexivity).
+  assert (E2 : clock_last (with_clock (Z_to_bv 64 (bv_unsigned (m_clock (ctl_model KTIME_MAX 0)) + 1))
+                             (ctl_model KTIME_MAX 0)) CLOCK_MONOTONIC = (KTIME_MAX + 1)%Z)
+    by (vm_compute; reflexivity).
+  rewrite E1, E2 in Hc.
+  assert (Hf : (KTIME_MAX + 1 <= KTIME_MAX)%Z) by (apply Hc; lia). lia.
+Qed.
+
+Corollary model_reset_law : reset_law_of model_step.
+Proof.
+  intros m m' cid (segs & ms & evs & ms' & Hs).
+  exact (sstep_clock_age_reset segs (mkCfg ms m) evs (mkCfg ms' m') cid Hs).
+Qed.
+
+(** CONTROL for the reset: a rise of CLOCK_MONOTONIC by 1 ns that keeps
+    its count. *)
+Definition ctl_raise_keeping_count (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+    (mkTimeState (Z_to_bv 64 (bv_unsigned (m_clock m) + 1)) (m_raw m) (m_boot m) (m_real m)
+       (m_clock_age m) (m_raw_age m) (m_boot_age m)).
+
+Definition ctl_rise_kept (m m' : Model) : Prop := m' = ctl_raise_keeping_count m.
+
+Lemma ctl_reset_law_fails : ~ reset_law_of ctl_rise_kept.
+Proof.
+  intros H.
+  assert (Hlt : (clock_last (ctl_model 0 1) CLOCK_MONOTONIC
+                 < clock_last (ctl_raise_keeping_count (ctl_model 0 1)) CLOCK_MONOTONIC)%Z)
+    by (vm_compute; reflexivity).
+  assert (Hc := H (ctl_model 0 1) _ CLOCK_MONOTONIC eq_refl Hlt).
+  vm_compute in Hc. discriminate Hc.
 Qed.
 
 (* =========================================================================
@@ -543,6 +1197,38 @@ Proof.
     injection H as <- _. reflexivity.
 Qed.
 
+Local Lemma epoll_pwait_outcome_not_zero :
+  forall i m epfd events maxevents32 sigmask sigsetsize r,
+  epoll_pwait_outcome i m epfd events maxevents32 sigmask sigsetsize = Some r ->
+  r <> Z_to_bv 64 0.
+Proof.
+  intros i m epfd events maxevents32 sigmask sigsetsize r H.
+  unfold epoll_pwait_outcome in H. cbv zeta in H.
+  repeat match type of H with
+         | context [match ?x with _ => _ end] => destruct x
+         end;
+    try discriminate H; injection H as <-;
+    intro Hz; apply (f_equal bv_unsigned) in Hz; vm_compute in Hz; discriminate Hz.
+Qed.
+
+(** [epoll_pwait] NEVER RETURNS 0, so no step of it is a wait that ran
+    out its timeout: no model state holds an epoll instance
+    ([Fs.EventPoll]'s header; [epoll_create1] declines its success), so
+    every call it answers is -EBADF, -EINVAL or -EFAULT, at once
+    ([Fs.EventPoll.epoll_pwait_outcome]). *)
+Theorem epoll_pwait_never_zero :
+  forall epfd events maxevents32 sigmask sigsetsize i m eff m' evs,
+  epoll_pwait_spec epfd events maxevents32 sigmask sigsetsize i m (Ok eff m' evs) ->
+  eff_ret eff <> Z_to_bv 64 0.
+Proof.
+  intros epfd events maxevents32 sigmask sigsetsize i m eff m' evs H.
+  apply check_epoll_pwait_complete_ok in H. unfold check_epoll_pwait in H.
+  destruct (epoll_pwait_outcome i m epfd events maxevents32 sigmask sigsetsize) as [r|] eqn:Ho;
+    [|discriminate H].
+  apply check_ret_only_ok_iff in H. destruct H as (-> & _ & _). cbn [eff_ret].
+  exact (epoll_pwait_outcome_not_zero _ _ _ _ _ _ _ _ Ho).
+Qed.
+
 (* =========================================================================
    THE LAUNCH
    ========================================================================= *)
@@ -562,6 +1248,27 @@ Proof.
     destruct (cid =? CLOCK_BOOTTIME)%Z; reflexivity. }
   split; [exact Hc|]. split; [reflexivity|].
   intros cid. rewrite Hc. lia.
+Qed.
+
+(** EVERY COUNT STARTS AT 0. *)
+Theorem init_config_ages : forall segs pc ph sp brk0 mbase rnd lim inp cid,
+  clock_age (cfg_model (init_config segs pc ph sp brk0 mbase rnd lim inp)) cid = 0%Z.
+Proof.
+  intros segs pc ph sp brk0 mbase rnd lim inp cid. unfold clock_age.
+  destruct (cid =? CLOCK_MONOTONIC_RAW)%Z; [reflexivity|].
+  destruct (cid =? CLOCK_BOOTTIME)%Z; reflexivity.
+Qed.
+
+(** EVERY CLOCK A RUN FROM THE LAUNCH REACHES IS AT MOST [KTIME_MAX]:
+    it starts at 0, and the step law keeps the bound. *)
+Corollary star_init_clock_bound : forall segs pc ph sp brk0 mbase rnd lim inp tr c,
+  star segs (init_config segs pc ph sp brk0 mbase rnd lim inp) tr c ->
+  forall cid, (clock_last (cfg_model c) cid <= KTIME_MAX)%Z.
+Proof.
+  intros segs pc ph sp brk0 mbase rnd lim inp tr c H cid.
+  apply (star_clock_bound _ _ _ _ H cid).
+  destruct (init_config_clocks segs pc ph sp brk0 mbase rnd lim inp) as (Hc & _).
+  rewrite Hc. unfold KTIME_MAX. lia.
 Qed.
 
 (** EVERY WALL-CLOCK READING THE MODEL ALLOWS IS AT LEAST THE LAUNCH'S
