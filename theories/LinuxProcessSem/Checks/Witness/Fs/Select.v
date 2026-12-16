@@ -64,7 +64,7 @@ Definition pselect6_witness (i : SyscallInput) (m : Model)
   | None => Unmodeled
   | Some pa =>
       pselect_answer_witness (pselect6_reads i n32 inp outp exp tsp sig) pa
-        (fun _ m0 => m0) m
+        (pselect_waited (pselect_timeout (in_mem i) tsp) pa) m
   end.
 
 Lemma pselect6_witness_ok : forall n32 inp outp exp tsp sig i m,
@@ -85,7 +85,7 @@ Definition ppoll_witness (i : SyscallInput) (m : Model)
   | None => Unmodeled
   | Some pa =>
       pselect_answer_witness (ppoll_reads i m ufds nfds tsp sig sigsetsize) pa
-        (ppoll_rec pa) m
+        (ppoll_rec (pselect_timeout (in_mem i) tsp) pa) m
   end.
 
 Lemma ppoll_witness_ok : forall ufds nfds tsp sig sigsetsize i m,

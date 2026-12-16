@@ -48,6 +48,11 @@ Definition mem_at (base : Z) (bs : list byte) : word -> option byte :=
 Definition nanosleep_input (rmtp : word) (req : list byte) : SyscallInput :=
   mkInput 101 [8192; rmtp; 0; 0; 0; 0] (mem_at 8192 req) wmem_ts.
 
+(** A model whose three monotone clocks read [mono], [raw] and [boot]
+    nanoseconds: [clock_model] with the other two set on top. *)
+Definition clocks_model (mono raw boot : Z) : Model :=
+  with_boot (Z_to_bv 64 boot) (with_raw (Z_to_bv 64 raw) (clock_model mono)).
+
 (** Requests and remainders, each 16 bytes of [struct timespec]. *)
 (** tv_sec = 0, tv_nsec = 0 — no time at all. *)
 Definition ts_zero : list byte :=
@@ -71,13 +76,36 @@ Definition ts_51us : list byte :=
     advance directly; a run feels it only indirectly, through a
     later [clock_gettime] being judged against a clock a second further
     on.  [rmtp] is NULL here, the shape a program that does not care
-    what was left passes. *)
+    what was left passes.  The boottime moves by the same second and the
+    raw clock by half of it ([Kernel.Time.Hrtimer.clocks_after_timeout]). *)
 Example nanosleep_completed_sleep_advances_the_clock :
   check_syscall (nanosleep_input 0 ts_1s)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model 0)
-  = CheckOk (clock_model 1000000000) [].
+  = CheckOk (clocks_model 1000000000 500000000 1000000000) [].
 Proof. check_eq. Qed.
+
+(** tv_sec = 0, tv_nsec = 500000000 — half a second. *)
+Definition ts_500ms : list byte :=
+  [0; 0; 0; 0; 0; 0; 0; 0] ++ [0; 101; 205; 29; 0; 0; 0; 0].
+
+(** A READING AFTER THE SLEEP IS JUDGED AGAINST ALL THREE CLOCKS.  A
+    CLOCK_MONOTONIC_RAW or CLOCK_BOOTTIME reading of 0 after the second
+    above is refused, where the model before this change admitted both;
+    the raw clock's half second and the boottime's whole second are
+    admitted. *)
+Example raw_and_boot_readings_after_a_completed_sleep :
+  check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_zero)] [])
+    (clocks_model 1000000000 500000000 1000000000) = CheckReject
+  /\ check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_zero)] [])
+       (clocks_model 1000000000 500000000 1000000000) = CheckReject
+  /\ check_syscall (clock_input 4) (mkEffect 0 [(4096, ts_500ms)] [])
+       (clocks_model 1000000000 500000000 1000000000)
+     = CheckOk (clocks_model 1000000000 500000000 1000000000) []
+  /\ check_syscall (clock_input 7) (mkEffect 0 [(4096, ts_1s)] [])
+       (clocks_model 1000000000 500000000 1000000000)
+     = CheckOk (clocks_model 1000000000 500000000 1000000000) [].
+Proof. repeat split; check_eq. Qed.
 
 (** MODEL-INTERNAL STATE.  With a NULL [rmtp] the interrupted arm has
     nowhere to report the remainder, so how much of the sleep elapsed is
@@ -102,7 +130,7 @@ Example nanosleep_interruption_advances_by_the_difference :
     (with_copyins [(8192, 16%nat)]
        (mkEffect (errno_ret EINTR) [(4096, ts_250ms)] []))
     (clock_model 0)
-  = CheckOk (clock_model 750000000) [].
+  = CheckOk (clocks_model 750000000 0 750000000) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE, and the sharp one.  A remainder LARGER than
@@ -168,7 +196,7 @@ Example nanosleep_request_at_the_ceiling_sleeps_to_ktime_max :
   check_syscall (nanosleep_input 0 ts_ceiling)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model 0)
-  = CheckOk (clock_model (2 ^ 63 - 1)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1) (2 ^ 62 - 1) (2 ^ 63 - 1)) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE — the control, and the reason the case above is
@@ -183,7 +211,7 @@ Example nanosleep_request_below_the_ceiling_converts :
   check_syscall (nanosleep_input 0 ts_below_ceiling)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model 0)
-  = CheckOk (clock_model 9223372035000000000) [].
+  = CheckOk (clocks_model 9223372035000000000 4611686017500000000 9223372035000000000) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE — the band's TOP, and the case that stops the
@@ -208,7 +236,7 @@ Example nanosleep_request_at_the_top_of_the_band_sleeps_to_ktime_max :
   check_syscall (nanosleep_input 0 ts_top_of_band)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model 0)
-  = CheckOk (clock_model (2 ^ 63 - 1)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1) (2 ^ 62 - 1) (2 ^ 63 - 1)) [].
 Proof. check_eq. Qed.
 
 (** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT — the same rejection at
@@ -232,7 +260,7 @@ Example nanosleep_request_at_the_ceiling_interrupted :
     (with_copyins [(8192, 16%nat)]
        (mkEffect (errno_ret EINTR) [(4096, ts_250ms)] []))
     (clock_model 0)
-  = CheckOk (clock_model 9223372036604775807) [].
+  = CheckOk (clocks_model 9223372036604775807 0 9223372036604775807) [].
 Proof. check_eq. Qed.
 
 (** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT, and this is the
@@ -492,7 +520,7 @@ Example nanosleep_clock_near_envelope_clamps :
   check_syscall (nanosleep_input 0 ts_1s)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model (2 ^ 63 - 1000000000))
-  = CheckOk (clock_model (2 ^ 63 - 1)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1) 500000000 1000000000) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE — the control for the case above, and the
@@ -505,7 +533,7 @@ Example nanosleep_clock_below_the_ceiling_does_not_clamp :
   check_syscall (nanosleep_input 0 ts_1s)
     (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
     (clock_model (2 ^ 63 - 2000000000))
-  = CheckOk (clock_model (2 ^ 63 - 1000000000)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1000000000) 500000000 1000000000) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE, and the case that pins WHERE the remainder is
@@ -536,7 +564,7 @@ Example nanosleep_saturated_deadline_less_the_remainder :
     (with_copyins [(8192, 16%nat)]
        (mkEffect (errno_ret EINTR) [(4096, ts_1us)] []))
     (clock_model (2 ^ 63 - 2000))
-  = CheckOk (clock_model (2 ^ 63 - 1001)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1001) 0 999999000) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE — the [Z.max prev] floor, in its SECOND form.
@@ -557,7 +585,7 @@ Example nanosleep_saturated_deadline_never_steps_the_clock_back :
     (with_copyins [(8192, 16%nat)]
        (mkEffect (errno_ret EINTR) [(4096, ts_250ms)] []))
     (clock_model (2 ^ 63 - 1000))
-  = CheckOk (clock_model (2 ^ 63 - 1000)) [].
+  = CheckOk (clocks_model (2 ^ 63 - 1000) 0 750000000) [].
 Proof. check_eq. Qed.
 
 (** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT, and this is the
@@ -789,7 +817,7 @@ Example nanosleep_rqtp_at_the_top_still_sleeps :
   check_syscall nanosleep_top_rqtp_input
     (with_copyins [(nanosleep_top_rqtp, 16%nat)] (mkEffect 0 [] []))
     (clock_model 0)
-  = CheckOk (clock_model 1000000000) []
+  = CheckOk (clocks_model 1000000000 500000000 1000000000) []
   /\ check_syscall nanosleep_top_rqtp_input
        (mkEffect (errno_ret EFAULT) [] []) (clock_model 0)
      = CheckReject.
@@ -830,7 +858,7 @@ Example nanosleep_wrapping_rmtp_is_efault_or_completed :
   /\ check_syscall nanosleep_wrap_rmtp_input
        (with_copyins [(8192, 16%nat)] (mkEffect 0 [] []))
        (clock_model 0)
-     = CheckOk (clock_model 1000000000) []
+     = CheckOk (clocks_model 1000000000 500000000 1000000000) []
   /\ check_syscall nanosleep_wrap_rmtp_input
        (with_copyins [(8192, 16%nat)]
           (mkEffect (errno_ret EINTR) [(nanosleep_wrap_rmtp, ts_250ms)] []))
@@ -861,7 +889,7 @@ Example nanosleep_rmtp_at_the_top_still_gets_the_remainder :
     (with_copyins [(8192, 16%nat)]
        (mkEffect (errno_ret EINTR) [(nanosleep_top_rmtp, ts_250ms)] []))
     (clock_model 0)
-  = CheckOk (clock_model 750000000) []
+  = CheckOk (clocks_model 750000000 0 750000000) []
   /\ check_syscall nanosleep_top_rmtp_input
        (with_copyins [(8192, 16%nat)] (mkEffect (errno_ret EFAULT) [] []))
        (clock_model 0)

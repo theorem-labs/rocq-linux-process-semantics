@@ -14,6 +14,8 @@ From Stdlib Require Import ZArith List Bool Lia.
 From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase Fs State Monad.
 From LinuxProcessSemantics.LinuxProcessSem.Sys Require Export
   Syscall Uapi Uaccess.
+From LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time Require Import
+  Hrtimer.
 Import ListNotations.
 Open Scope bv_scope.
 Open Scope sys_scope.
@@ -1067,10 +1069,11 @@ Definition pselect_finish (i : SyscallInput) (tsp : word)
     Both are in the effect -- [sel] in the result words or the
     [revents], the time in the last write -- so each admitted effect
     determines its choices.  [rec sel] is what the call records of its
-    choice in the model: nothing for pselect6 ([fun _ m => m]), and for
-    ppoll the EPOLLERR each survivor it named has now shown
-    ([ppoll_rec]).  So the model after the call is a function of the
-    model before it and of the effect. *)
+    choice in the model: for pselect6 the clocks a deadline that ran out
+    moved ([pselect_waited]), and for ppoll that, the EPOLLERR each
+    survivor it named has now shown and the room each writer it showed
+    writable had ([ppoll_rec]).  So the model after the call is a
+    function of the model before it and of the effect. *)
 Definition pselect_answer (reads : list (word * nat)) (pa : PselectAnswers)
     (rec : Z -> Model -> Model) : Sys SyscallEffect :=
   sel <- choose (fun sel => Z.land (pa_und pa) sel = sel) ;;
@@ -1081,6 +1084,37 @@ Definition pselect_answer (reads : list (word * nat)) (pa : PselectAnswers)
       rem <- choose (fun rem => pselect_remaining_ok sec nsec rem = true) ;;
       pure (with_copyins reads (mkEffect r (ws ++ [(tsp, rem)]) []))
   end.
+
+(** A real deadline in nanoseconds.  [poll_select_set_timeout] adds the
+    pair to the monotonic clock as it is (fs/select.c), after
+    [timespec64_valid] has held [tv_sec] non-negative and [tv_nsec]
+    below a second; no bound is put on the sum here, because
+    [Kernel.Time.Hrtimer.clocks_after_timeout] saturates it as the
+    kernel's expiry arithmetic does. *)
+Definition pselect_deadline_ns (sec nsec : word) : Z :=
+  (bv_unsigned sec * 1000000000 + bv_unsigned nsec)%Z.
+
+(** How long the answer [sel] of [pa] waited out: the whole deadline when
+    the call returned 0 at a real one, and nothing otherwise.  A zero
+    return under a deadline is exactly [pselect_finish]'s expiry (its
+    note: nothing can become ready during the wait), every errno is
+    negative, and a positive count returned early.  The other timeouts
+    wait nothing: a NULL one that answers has something ready, and
+    [{0, 0}] polls once. *)
+Definition pselect_wait_ns (tmo : PselectTimeout) (pa : PselectAnswers)
+    (sel : Z) : Z :=
+  match tmo with
+  | PsToDeadline sec nsec =>
+      if w_is0 (fst (fst (pa_ans pa sel))) then pselect_deadline_ns sec nsec else 0
+  | _ => 0
+  end.
+
+(** WHAT A PSELECT6 RECORDS: the clocks after the wait its answer waited
+    out, by [Kernel.Time.Hrtimer.clocks_after_timeout], which argues the
+    move from [do_select]'s hrtimer.  A wait of 0 moves no clock. *)
+Definition pselect_waited (tmo : PselectTimeout) (pa : PselectAnswers)
+    (sel : Z) (m : Model) : Model :=
+  clocks_after_timeout (pselect_wait_ns tmo pa sel) m.
 
 (** [pselect6 n inp outp exp tsp sig] -- the answers the modeled band
     admits, or [None] where the model declines (fail closed).
@@ -1185,7 +1219,9 @@ Definition pselect6_spec (n32 inp outp exp tsp sig : word)
   m <- get_model ;;
   match pselect6_outcome i m n32 inp outp exp tsp sig with
   | None => unmodeled
-  | Some pa => pselect_answer (pselect6_reads i n32 inp outp exp tsp sig) pa (fun _ m => m)
+  | Some pa =>
+      pselect_answer (pselect6_reads i n32 inp outp exp tsp sig) pa
+        (pselect_waited (pselect_timeout (in_mem i) tsp) pa)
   end.
 
 (** ** ppoll (73)
@@ -1574,31 +1610,51 @@ Definition ppoll_core (i : SyscallInput) (m : Model) (ufds nfds : word)
   end.
 
 (** WHAT A PPOLL RECORDS: the EPOLLERR that each survivor it named has
-    now shown.  [und] is the call's undecided descriptors -- [pa_und] of
-    its answer, which is [ppoll_undecided] of the entries when [do_poll]'s
-    [revents] are written back and 0 on every errno -- and [sel] is the
-    choice.  A descriptor in [und] that holds a survivor still at
-    [State.RsUnknown] had EPOLLERR as its undecided bit, because every
-    filter holds EPOLLERR, and its entry now records what its [revents]
-    showed: [RsPending] where [sel] chose [hi] (EPOLLERR set), [RsNone]
-    where it chose [lo] (clear).  Every other entry stays as it is: a
-    live peer's end in [und] is the truesize band's, which is not
-    recorded; a survivor that has shown its error already had one
-    answer; and no other descriptor's entry is touched.  Keyed by the
-    descriptor, as [ppoll_pick] is, so an end that two entries name
-    records one choice. *)
+    now shown, and the room each live writer it named has.  [und] is the
+    call's undecided descriptors -- [pa_und] of its answer, which is
+    [ppoll_undecided] of the entries when [do_poll]'s [revents] are
+    written back and 0 on every errno -- and [sel] is the choice.
+
+    - A descriptor in [und] that holds a survivor still at
+      [State.RsUnknown] had EPOLLERR as its undecided bit, because every
+      filter holds EPOLLERR, and its entry now records what its
+      [revents] showed: [RsPending] where [sel] chose [hi] (EPOLLERR
+      set), [RsNone] where it chose [lo] (clear).
+    - A descriptor in [und] that holds an end with a LIVE peer had the
+      write bits as its undecided ones, the truesize band of
+      [stream_poll_mask], and the call asked for one of them.  Where [sel]
+      chose [hi] the call answered it writable, which [unix_writable]
+      gives only with its [sk_wmem_alloc] below a quarter of its
+      [sk_sndbuf] (net/unix/af_unix.c); the PEER's entry, where that
+      writer's skbs sit, records the [sk_sndbuf]
+      ([State.StreamEnd.se_room_shown]), and where [sel] chose [lo] it
+      records nothing shown.
+
+    Every other entry stays as it is: a survivor that has shown its
+    error already had one answer, and no other descriptor's entry is
+    touched.  Keyed by the descriptor, as [ppoll_pick] is, so an end that
+    two entries name records one choice. *)
 Definition ppoll_record_entry (fds : list (word * FdEntry)) (und sel : Z)
     (fd : word) (e : FdEntry) : FdEntry :=
   match e with
   | FdStream id side st =>
-      if Z.testbit und (bv_unsigned fd) then
-        match stream_peer fds id side, se_reset st with
-        | None, RsUnknown =>
+      match stream_peer fds id side with
+      | None =>
+          if Z.testbit und (bv_unsigned fd) then
+            match se_reset st with
+            | RsUnknown =>
+                FdStream id side
+                  (se_set_reset st (if Z.testbit sel (bv_unsigned fd) then RsPending else RsNone))
+            | _ => e
+            end
+          else e
+      | Some (wfd, wst) =>
+          if Z.testbit und (bv_unsigned wfd) then
             FdStream id side
-              (se_set_reset st (if Z.testbit sel (bv_unsigned fd) then RsPending else RsNone))
-        | _, _ => e
-        end
-      else e
+              (se_set_room_shown st
+                 (if Z.testbit sel (bv_unsigned wfd) then Some (se_sndbuf wst) else None))
+          else e
+      end
   | _ => e
   end.
 
@@ -1606,9 +1662,11 @@ Definition ppoll_record (fds : list (word * FdEntry)) (und sel : Z)
     : list (word * FdEntry) :=
   map (fun p => (fst p, ppoll_record_entry fds und sel (fst p) (snd p))) fds.
 
-(** [ppoll_record] as [pselect_answer]'s record step. *)
-Definition ppoll_rec (pa : PselectAnswers) (sel : Z) (m : Model) : Model :=
-  with_fds (ppoll_record (m_fds m) (pa_und pa) sel) m.
+(** [ppoll_record] as [pselect_answer]'s record step, and the clocks
+    after the wait the answer waited out ([pselect_waited]). *)
+Definition ppoll_rec (tmo : PselectTimeout) (pa : PselectAnswers) (sel : Z)
+    (m : Model) : Model :=
+  pselect_waited tmo pa sel (with_fds (ppoll_record (m_fds m) (pa_und pa) sel) m).
 
 (** [user_write_access_begin(ufds, nfds * sizeof pollfd)] (fs/select.c),
     the range test [do_sys_poll] makes on the write-back band.
@@ -1755,5 +1813,7 @@ Definition ppoll_spec (ufds nfds tsp sig sigsetsize : word)
   m <- get_model ;;
   match ppoll_outcome i m ufds nfds tsp sig sigsetsize with
   | None => unmodeled
-  | Some pa => pselect_answer (ppoll_reads i m ufds nfds tsp sig sigsetsize) pa (ppoll_rec pa)
+  | Some pa =>
+      pselect_answer (ppoll_reads i m ufds nfds tsp sig sigsetsize) pa
+        (ppoll_rec (pselect_timeout (in_mem i) tsp) pa)
   end.

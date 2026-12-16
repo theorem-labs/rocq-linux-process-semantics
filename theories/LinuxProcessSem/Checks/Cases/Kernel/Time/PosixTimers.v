@@ -152,6 +152,19 @@ Example clock_reading_at_envelope_minus_one_admissible :
   = CheckOk (clock_model (2 ^ 63 - 1)) [].
 Proof. check_eq. Qed.
 
+(** A READING OF 2^62 NS IS ADMITTED from a clock at 0, where the launch
+    starts it ([Checks.ClockLaws.init_config_clocks]).  The launch bound
+    says where the clocks start and not where they stay: a statement
+    that needs readings below 2^62 later carries that as a premise of its
+    own. *)
+Definition ts_2_62 : list byte :=
+  [130; 190; 224; 18; 1; 0; 0; 0] ++ [0; 108; 121; 25; 0; 0; 0; 0].
+
+Example clock_reading_of_two_to_the_62_admissible_from_zero :
+  check_syscall (clock_input 1) (mkEffect 0 [(4096, ts_2_62)] []) (clock_model 0)
+  = CheckOk (clock_model (2 ^ 62)) [].
+Proof. check_eq. Qed.
+
 (** One nanosecond further is refused: [ktime_t] is signed 64-bit, so
     2^63 ns is not a time a kernel can report. *)
 Example clock_reading_at_envelope_rejected :
@@ -182,19 +195,13 @@ Proof. check_eq. Qed.
     ------------------------------------------------------------------ *)
 
 (** UNIVERSALLY QUANTIFIED, and the load-bearing one: an accepted
-    per-call — CLOCK_REALTIME or coarse — call leaves
-    the model EXACTLY as it found it, for
+    per-call — coarse — call leaves the model EXACTLY as it found it, for
     every input, destination, effect and starting model.  This is what
-    stops a future change quietly giving any of those ids an [m_clock]-
-    style field — a field written by the spec and read by nothing would
-    look like a guarantee the kernel does not give.  For the wall clock
-    [Kernel.Time.PosixTimers.realtime_ok_b] says why there is none to
-    record: [do_settimeofday64] refuses nothing that sets the clock
-    EARLIER, and [adjtimex]'s ADJ_SETOFFSET steps it by a signed value
-    straight from userspace.  Neither needs the modeled process to do
-    anything.  For the other two ids
-    [Kernel.Time.PosixTimers.clockid_percall_b] says why the guarantees
-    they DO carry are deliberately not stated. *)
+    stops a future change quietly giving either id an [m_clock]-style
+    field; [Kernel.Time.PosixTimers.clockid_percall_b] says why the
+    guarantees they DO carry are deliberately not stated.  CLOCK_REALTIME
+    is not among them: its reading is as free, and it is recorded
+    ([Checks.ClockLaws.realtime_read_records]). *)
 Lemma clock_gettime_percall_leaves_the_model_alone :
   forall i clkid tp eff m m' evs,
     clockid_percall_b clkid = true ->
@@ -202,7 +209,11 @@ Lemma clock_gettime_percall_leaves_the_model_alone :
     m' = m /\ evs = [].
 Proof.
   intros i clkid tp [ret ws zs us cs copyins] m m' evs Hid H.
-  unfold check_clock_gettime in H. rewrite Hid in H. cbv iota in H.
+  assert (Hrl : (bv_unsigned clkid =? CLOCK_REALTIME)%Z = false).
+  { unfold clockid_percall_b in Hid.
+    apply orb_true_iff in Hid as [E | E]; apply Z.eqb_eq in E; rewrite E;
+      reflexivity. }
+  unfold check_clock_gettime in H. rewrite Hrl, Hid in H. cbv iota in H.
   destruct (copy_bytes_map (in_wmem i) tp 16).
   2:{ destruct (negb (access_okb tp 16)); [|discriminate].
       apply check_ret_only_ok_iff in H. destruct H as (_ & -> & ->).
@@ -224,12 +235,13 @@ Qed.
     bytes, the SAME recorded clock, the other id.  A wall-clock reading
     one nanosecond EARLIER than the last monotonic one is admissible,
     because CLOCK_REALTIME carries no monotonicity at all — and the
-    accepted step leaves the recorded clock where it was rather than
-    dragging it backwards. *)
+    accepted step leaves the recorded monotonic clock where it was
+    rather than dragging it backwards; the reading goes into
+    [State.m_real]. *)
 Example realtime_backwards_reading_is_admissible :
   check_syscall (clock_input 0) (mkEffect 0 [(4096, ts_1s_minus)] [])
     (clock_model 1000000000)
-  = CheckOk (clock_model 1000000000) [].
+  = CheckOk (with_real (Z_to_bv 64 999999999) (clock_model 1000000000)) [].
 Proof. check_eq. Qed.
 
 (** MODEL-INTERNAL STATE, and the counterpart of
@@ -241,7 +253,7 @@ Proof. check_eq. Qed.
 Example realtime_ignores_the_recorded_clock :
   check_syscall (clock_input 0) (mkEffect 0 [(4096, ts_1s)] [])
     (clock_model (2 ^ 63))
-  = CheckOk (clock_model (2 ^ 63)) [].
+  = CheckOk (with_real (Z_to_bv 64 1000000000) (clock_model (2 ^ 63))) [].
 Proof. check_eq. Qed.
 
 (** THE ENVIRONMENT CANNOT BE MADE TO PRODUCE IT.  What the wall clock
@@ -265,14 +277,15 @@ Example realtime_reading_at_envelope_rejected :
 Proof. check_eq. Qed.
 
 (** The largest wall-clock reading [ktime_t] can hold is admissible, and
-    is NOT recorded — the pair with the case above makes the boundary
-    non-vacuous, and the pair with
+    is recorded in [State.m_real] and not in [m_clock] — the pair with
+    the case above makes the boundary non-vacuous, and the pair with
     [clock_reading_at_envelope_minus_one_admissible], which records the
-    same bytes, makes the difference between the arms non-vacuous. *)
+    same bytes in [m_clock], makes the difference between the arms
+    non-vacuous. *)
 Example realtime_reading_at_envelope_minus_one_admissible :
   check_syscall (clock_input 0) (mkEffect 0 [(4096, ts_max)] [])
     (clock_model 0)
-  = CheckOk (clock_model 0) [].
+  = CheckOk (with_real (Z_to_bv 64 (2 ^ 63 - 1)) (clock_model 0)) [].
 Proof. check_eq. Qed.
 
 (** ---------------------------------------------------------------------
@@ -331,7 +344,9 @@ Proof.
   assert (Hpc : clockid_percall_b clkid = false).
   { unfold clockid_percall_b.
     rewrite (proj1 (Z.eqb_eq _ _) Hid). reflexivity. }
-  unfold check_clock_gettime in H. rewrite Hpc, Hid in H. cbv iota in H.
+  assert (Hrl : (bv_unsigned clkid =? CLOCK_REALTIME)%Z = false)
+    by (rewrite (proj1 (Z.eqb_eq _ _) Hid); reflexivity).
+  unfold check_clock_gettime in H. rewrite Hrl, Hpc, Hid in H. cbv iota in H.
   destruct (copy_bytes_map (in_wmem i) tp 16).
   2:{ destruct (negb (access_okb tp 16)); [|discriminate].
       apply check_ret_only_ok_iff in H. destruct H as (_ & -> & ->).
@@ -434,12 +449,12 @@ Example cputime_reading_at_envelope_rejected :
 Proof. check_eq. Qed.
 
 (** ---------------------------------------------------------------------
-    The coarse ids, which share the wall-clock arm.
+    The coarse ids, judged as CLOCK_REALTIME's reading is.
 
     [Kernel.Time.PosixTimers.clockid_percall_b] carries the argument;
-    what the cases below pin is that the sharing is REAL — each id is
-    judged exactly as CLOCK_REALTIME is, per call, against
-    [realtime_ok_b] alone, and the model is left exactly as found.
+    what the cases below pin is that each id is judged per call, against
+    [realtime_ok_b] alone, and that the model is left exactly as found:
+    unlike CLOCK_REALTIME's, their readings are not recorded.
     ------------------------------------------------------------------ *)
 
 (** The envelope survives the sharing: a CLOCK_REALTIME_COARSE reading
@@ -669,7 +684,7 @@ Definition clock_gettime_top_input (clkid : word) : SyscallInput :=
   mkInput 113 [clkid; clock_gettime_top_tp; 0; 0; 0; 0] (fun _ => None)
     clock_gettime_top_mem.
 
-(** The per-call arm, at CLOCK_REALTIME. *)
+(** The CLOCK_REALTIME arm. *)
 Example realtime_wrapping_tp_is_efault :
   check_syscall (clock_gettime_wrap_input 0)
     (mkEffect (errno_ret EFAULT) [] []) (clock_model 0)
@@ -682,7 +697,7 @@ Proof. split; check_eq. Qed.
 Example realtime_tp_at_the_top_still_answers :
   check_syscall (clock_gettime_top_input 0)
     (mkEffect 0 [(clock_gettime_top_tp, ts_1s)] []) (clock_model 0)
-  = CheckOk (clock_model 0) []
+  = CheckOk (with_real (Z_to_bv 64 1000000000) (clock_model 0)) []
   /\ check_syscall (clock_gettime_top_input 0)
        (mkEffect (errno_ret EFAULT) [] []) (clock_model 0)
      = CheckReject.

@@ -59,9 +59,15 @@ Definition timeval_ok_b (bs : list byte) : bool :=
   && (tv_frac_of bs <? 1000000)%Z
   && (tv_sec_of bs <? KTIME_SEC_MAX)%Z.
 
+(** The low end of the instant a [timeval] reading names, in
+    nanoseconds: the reading truncates the wall clock to a microsecond,
+    so the clock read at least this and less than 1000 ns more. *)
+Definition timeval_low_ns (bs : list byte) : Z :=
+  (tv_sec_of bs * 1000000000 + tv_frac_of bs * 1000)%Z.
+
 (** [gettimeofday tv tz]: read the WALL CLOCK into a [struct timeval].
 
-    A DIFFERENT QUANTITY FROM [m_clock], AND IT GETS NO MODEL FIELD.
+    A DIFFERENT QUANTITY FROM [m_clock], AND NOTHING CONSTRAINS IT.
     That is the decision this spec turns on, so here is the argument.
     [m_clock] exists for one reason: [CLOCK_MONOTONIC] carries a
     guarantee BETWEEN calls — it never runs backwards — and a relation
@@ -90,15 +96,13 @@ Definition timeval_ok_b (bs : list byte) : bool :=
     process on the machine with the capability, or an NTP daemon, can
     step the clock between two of its calls.
 
-    So there is no cross-call invariant to record, and a [Model] field
-    holding the last wall-clock reading would be written by this spec
-    and read by nothing.  The reading is [choose]n afresh per call,
-    constrained only by [timeval_ok_b] — per-sample well-formedness and
-    nothing else.  (A field WOULD be needed to state that realtime and
-    monotonic differ by a constant offset, which is true only while
-    nothing sets the clock.  That is not a fact about one process's
-    calls; it would have to be a parameter of the run, like
-    [ExecEntry]'s stack and brk bases, not a [Model] field.)
+    So there is no cross-call invariant to enforce.  The reading is
+    [choose]n afresh per call, constrained only by [timeval_ok_b] —
+    per-sample well-formedness and nothing else — and its low end
+    ([timeval_low_ns]) is RECORDED in [State.m_real], beside the
+    [CLOCK_REALTIME] readings [PosixTimers.realtime_read] records, and
+    read by nothing in the model: it is there so that a statement can
+    take as a premise that the run saw no step back.
 
     ORDER, and what each gate costs.  [tz] is decided FIRST because
     declining it is unconditional, then [tv].
@@ -197,5 +201,6 @@ Definition gettimeofday_spec (tv tz : word) : Sys SyscallEffect :=
                           mapped: a partial [put_user] then -EFAULT *)
   | Some _ =>
       bs <- choose (fun bs : list byte => timeval_ok_b bs = true) ;;
+      modify (with_real (Z_to_bv 64 (timeval_low_ns bs))) ;;
       pure (mkEffect (Z_to_bv 64 0) [(tv, bs)] [])
   end.

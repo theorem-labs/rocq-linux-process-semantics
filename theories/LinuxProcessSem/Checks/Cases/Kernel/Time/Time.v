@@ -55,18 +55,19 @@ Proof.
 Qed.
 
 (** UNIVERSALLY QUANTIFIED, and the pin on the central design decision.
-    There is deliberately no realtime field in [Model]: the reading is
-    chosen afresh per call and related to nothing, because relating
-    realtime to monotonic would need a per-run offset that stops being
-    constant the moment anything sets the clock.  The consequence is
-    that an accepted [gettimeofday] moves NOTHING — not the clock, not
-    the fds, not the maps — and emits no event.  No trace can establish
-    that: a trace shows what an execution did, not that a whole class of
-    executions left the model alone. *)
-Lemma gettimeofday_never_moves_the_model :
+    Nothing in [Model] constrains the reading: it is chosen afresh per
+    call and related to nothing, because relating realtime to monotonic
+    would need a per-run offset that stops being constant the moment
+    anything sets the clock.  The consequence is that an accepted
+    [gettimeofday] moves NOTHING but the recorded wall reading
+    [State.m_real] — not the clocks, not the fds, not the maps — and
+    emits no event.  No trace can establish that: a trace shows what an
+    execution did, not that a whole class of executions left the model
+    alone. *)
+Lemma gettimeofday_moves_only_the_wall_record :
   forall i tv tz eff m m' evs,
     check_gettimeofday i tv tz eff m = CheckOk m' evs ->
-    m' = m /\ evs = [].
+    (m' = m \/ exists v, m' = with_real v m) /\ evs = [].
 Proof.
   intros i tv tz eff m m' evs H.
   unfold check_gettimeofday in H.
@@ -75,7 +76,7 @@ Proof.
   destruct (copy_bytes_map (in_wmem i) tv 16).
   2:{ destruct (negb (access_okb tv 8)); [|discriminate].
       apply check_ret_only_ok_iff in H. destruct H as (_ & -> & ->).
-      split; reflexivity. }
+      split; [left|]; reflexivity. }
   destruct eff as [r ws zs us cs copyins].
   destruct ws as [|[a bs] ws']; [discriminate|].
   destruct ws'; [|discriminate].
@@ -84,7 +85,7 @@ Proof.
   destruct cs; [|discriminate].
   destruct copyins; [|discriminate].
   destruct (bv_eqb r (Z_to_bv 64 0) && bv_eqb a tv && timeval_ok_b bs);
-    [inversion H; subst; split; reflexivity | discriminate].
+    [inversion H; subst; split; [right; eexists|]; reflexivity | discriminate].
 Qed.
 
 (** tv_sec = KTIME_SEC_MAX - 1 = 9223372035, tv_usec = 999999 — the
@@ -105,7 +106,7 @@ Definition tv_at_ceiling : list byte :=
 Example gettimeofday_reading_below_ceiling_admissible :
   check_syscall (gettimeofday_input 0) (mkEffect 0 [(4096, tv_ceiling_minus)] [])
     (clock_model 0)
-  = CheckOk (clock_model 0) [].
+  = CheckOk (with_real (Z_to_bv 64 9223372035999999000) (clock_model 0)) [].
 Proof. check_eq. Qed.
 
 (** One second further is refused.  [KTIME_SEC_MAX] is
@@ -242,7 +243,7 @@ Definition task_size_minus (k : Z) : word := Z_to_bv 64 (TASK_SIZE - k).
 Example gettimeofday_last_admitted_tv_is_delivered :
   check_syscall (gettimeofday_at (task_size_minus 16))
     (mkEffect 0 [(task_size_minus 16, tv_ceiling_minus)] []) (clock_model 0)
-  = CheckOk (clock_model 0) [].
+  = CheckOk (with_real (Z_to_bv 64 9223372035999999000) (clock_model 0)) [].
 Proof. check_eq. Qed.
 
 Example gettimeofday_torn_band_declines :

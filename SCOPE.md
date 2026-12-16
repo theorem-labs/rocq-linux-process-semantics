@@ -863,12 +863,16 @@ serious half.
   Linux would admit one more skb, though never where
   `State.stream_wmem_bound`, the most truesize the queued bytes can
   hold, lies below the sender's `sk_sndbuf`: Linux surely admits the
-  first skb there. Readiness has the same cause: in the
-  band where `unix_writable` turns on truesize, `ppoll` and `pselect6`
-  admit both answers to a request for POLLOUT, writable and not
-  writable, and Linux gives the one that truesize decides. The choice is
-  made once for each end in a call, so two `ppoll` entries for one end
-  get the same answer, as in Linux.
+  first skb there, nor where a `ppoll` has answered the sender
+  writable since the last send onto that queue, at a `sk_sndbuf` no
+  larger than the sender's now: `unix_writable` then put
+  `sk_wmem_alloc` below that `sk_sndbuf` (`State.StreamEnd.se_room_shown`,
+  `Checks.ClockLaws.ppoll_pollout_then_send_not_eagain`). Readiness has
+  the same cause: in the band where `unix_writable` turns on truesize,
+  `ppoll` and `pselect6` admit both answers to a request for POLLOUT,
+  writable and not writable, and Linux gives the one that truesize
+  decides. The choice is made once for each end in a call, so two
+  `ppoll` entries for one end get the same answer, as in Linux.
 - **The open end's error after the peer of a stream pair closed.** Linux
   sets `sk_err` to `ECONNRESET` on the open end when the closing end
   left bytes unread (`unix_release_sock`, `net/unix/af_unix.c`). The
@@ -887,9 +891,24 @@ serious half.
   real timeout returns before the timeout runs out, Linux writes the
   time left to `*tsp` (`poll_select_finish`, `fs/select.c`). The model
   admits every normalized time from 0 to the timeout. It does not tie
-  that time to the clock: `State.m_clock` does not move, so a later
-  `clock_gettime` is not bounded by the time that the call took, as it
-  is on Linux.
+  that time to the clock: the clocks move only for a call that ran its
+  timeout out and returned 0 (`Hrtimer.clocks_after_timeout`), so after
+  an early return a later `clock_gettime` is not bounded by the time
+  that the call took, as it is on Linux.
+- **How far each clock moves in a wait, and the wall clock.** A wait
+  that ran its timeout of `k` ns out moves the recorded
+  `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` at least `k` on, and
+  `CLOCK_MONOTONIC_RAW` at least `k / 2` (`Hrtimer.clocks_after_timeout`,
+  `Checks.ClockLaws`). Linux's raw clock runs at the clocksource's own
+  rate, and `adjtimex` lets the monotonic one run less than twice as
+  fast (in practice a few parts per million faster), so the raw clock
+  moves nearly the whole `k`; the model admits raw readings slower than
+  a Linux run gives. The raw bound also takes it that an
+  expiry saturated at `KTIME_MAX` never fires, which no run of under
+  292 years reaches. A `CLOCK_REALTIME` reading, by `clock_gettime` or
+  `gettimeofday`, is recorded (`State.m_real`) and is not bounded by
+  the one before it, since `settimeofday` and NTP may step the wall
+  clock back.
 - **R-c, the stack guard gap: the hint half is CLOSED by a decline, the
   `brk` half is open.** When the stack has grown to its limit, Linux
   keeps a mapping `stack_guard_gap` below it: the hint test and the

@@ -453,7 +453,8 @@ Definition vb_eff : SyscallEffect :=
   mkEffect (Z_to_bv 64 0) [(Z_to_bv 64 vb_tp, repeat (Z_to_bv 8 0) 16%nat)] [].
 
 (** The specification admits that outcome and leaves the model as it
-    was: the realtime arm keeps no reading. *)
+    was: the realtime arm records the reading, 0, which [m_real]
+    already held. *)
 Example vb_checker :
   check_syscall (sys_input fx_segs vb_ms (Z_to_bv 64 113)) vb_eff (vb_model 0)
   = CheckOk (vb_model 0) [].

@@ -97,9 +97,8 @@ Definition timespec_ok_b (bs : list byte) (prev : word) : bool :=
     point of this definition: there is no [prev].
 
     THE WALL CLOCK CARRIES NO GUARANTEE IN EITHER DIRECTION, so there
-    is nothing to relate this reading to and no model field to record
-    it in.  Two writers settle that, and neither needs the modeled
-    process to do anything:
+    is nothing to relate this reading to.  Two writers settle that, and
+    neither needs the modeled process to do anything:
 
     - [do_settimeofday64] (kernel/time/timekeeping.c) refuses NOTHING
       for setting the wall clock EARLIER.  Its only ordering check is
@@ -121,12 +120,12 @@ Definition timespec_ok_b (bs : list byte) (prev : word) : bool :=
     same two -EINVAL conditions and the same writes.  All of it holds
     on the linux-6.10.y through linux-6.15.y stable branches too.)
 
-    A FIELD WRITTEN BY THE SPEC AND READ BY NOTHING WOULD BE WORSE
-    THAN NONE: it would look like a guarantee the model does not have.
-    So the reading is chosen per call, against this predicate alone,
-    and [clock_gettime_spec]'s [CLOCK_REALTIME] arm leaves the model
-    UNCHANGED — pinned as a [forall] in
-    [Checks/Cases/Kernel/Time/PosixTimers.v].
+    SO THE READING IS CHOSEN PER CALL, against this predicate alone.
+    [realtime_read] then RECORDS it in [State.m_real] and reads nothing
+    back: the field constrains no later reading.  It is there so that a
+    statement can take as a premise that the run saw no step back, which
+    leaves out exactly the runs in which some process set the clock, and
+    says so, rather than leaving them out of the model.
 
     What is left is what one reading, on its own, must look like:
 
@@ -232,10 +231,8 @@ Definition cputime_ok_b (bs : list byte) : bool :=
 
 (** The clock ids answered PER CALL, against [realtime_ok_b] alone — no
     model field read, none written, each call's reading independently
-    arbitrary.  [CLOCK_REALTIME] is here for [realtime_ok_b]'s reason:
-    the kernel guarantees NOTHING across two wall-clock readings, so
-    there is nothing to record.  The other two DO carry cross-call
-    guarantees in the kernel, and the model deliberately states NONE of
+    arbitrary.  Both carry cross-call guarantees in the kernel, and the
+    model deliberately states NONE of
     them — each is a strict over-approximation of exactly the kind the
     CPU-time arm already takes: every reading a kernel can produce is
     admitted, so no conforming trace is rejected, and the price is the
@@ -254,9 +251,10 @@ Definition cputime_ok_b (bs : list byte) : bool :=
       already recorded in [m_clock], so constraining it against that
       field would reject conforming traces.
 
-    [CLOCK_MONOTONIC_RAW] (4) and [CLOCK_BOOTTIME] (7) are NOT in this
-    set: each is monotone against its own last reading, through
-    [monotone_read] below, which says why.
+    [CLOCK_REALTIME] (0) is NOT in this set: its reading is as free as
+    these, and [realtime_read] records it.  [CLOCK_MONOTONIC_RAW] (4)
+    and [CLOCK_BOOTTIME] (7) are not either: each is monotone against
+    its own last reading, through [monotone_read] below, which says why.
 
     The per-reading conditions ARE [realtime_ok_b]'s, and that is a
     kernel fact three times over: every one of these paths writes a
@@ -271,9 +269,25 @@ Definition cputime_ok_b (bs : list byte) : bool :=
     [CONFIG_POSIX_TIMERS] on (kernel/time/posix-stubs.c serves REALTIME,
     MONOTONIC and BOOTTIME alone). *)
 Definition clockid_percall_b (clkid : word) : bool :=
-  Z.eqb (bv_unsigned clkid) CLOCK_REALTIME
-  || Z.eqb (bv_unsigned clkid) CLOCK_REALTIME_COARSE
+  Z.eqb (bv_unsigned clkid) CLOCK_REALTIME_COARSE
   || Z.eqb (bv_unsigned clkid) CLOCK_MONOTONIC_COARSE.
+
+(** A [CLOCK_REALTIME] reading: chosen against [realtime_ok_b] alone,
+    as before, and recorded in [State.m_real] (see [realtime_ok_b] for
+    why it is recorded and not enforced).  The destination gate and the
+    effect shape are the monotonic arm's, for the monotonic arm's
+    reasons. *)
+Definition realtime_read (tp : word) : Sys SyscallEffect :=
+  i <- input ;;
+  match copy_bytes_map (in_wmem i) tp 16 with
+  | None =>
+      if negb (access_okb tp 16) then err_ret EFAULT
+      else unmodeled   (* admitted, not fully writable: fail closed *)
+  | Some _ =>
+      bs <- choose (fun bs : list byte => realtime_ok_b bs = true) ;;
+      modify (with_real (Z_to_bv 64 (timespec_ns bs))) ;;
+      pure (mkEffect (Z_to_bv 64 0) [(tp, bs)] [])
+  end.
 
 (** A READING OF A MONOTONE CLOCK THAT IS NOT [CLOCK_MONOTONIC]: the
     monotonic arm of [clock_gettime_spec] below, read against [last] and
@@ -596,12 +610,12 @@ Definition monotone_read (last : Model -> word) (save : word -> Model -> Model)
       whole-buffer gate, which takes the same decision.  The cost is
       coverage on a shape the model could have answered. *)
 Definition clock_gettime_spec (clkid tp : word) : Sys SyscallEffect :=
-  if clockid_percall_b clkid then
+  if Z.eqb (bv_unsigned clkid) CLOCK_REALTIME then realtime_read tp
+  else if clockid_percall_b clkid then
     (* THE PER-CALL IDS, WHICH THE MODEL DOES NOT REMEMBER.  No
        [get_model], no [set_clock] and no relation to any earlier
-       reading: [realtime_ok_b] carries the argument that the wall
-       clock has nothing to relate to, and [clockid_percall_b] the
-       argument that relating the other two to nothing is a strict
+       reading: [clockid_percall_b] carries the
+       argument that relating them to nothing is a strict
        over-approximation taken on purpose.  The destination gate and
        the effect shape are the monotonic arm's, for the monotonic
        arm's reasons. *)

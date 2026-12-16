@@ -57,6 +57,13 @@ Definition pselect_model : Model :=
   mkModel [(0, FdChannel 0); (3, FdFile [102] 0)] (mkVmMaps [] [] 0 0 demo_limit) IEof
     [([102], [104; 105])] None None None.
 
+(** [pselect_model] after a wait that ran out a deadline of [k]
+    nanoseconds: the monotonic and boot clocks [k] on, the raw clock
+    half that ([Kernel.Time.Hrtimer.clocks_after_timeout]). *)
+Definition waited_model (k : Z) : Model :=
+  with_boot (Z_to_bv 64 k) (with_raw (Z_to_bv 64 (k / 2))
+    (with_clock (Z_to_bv 64 k) pselect_model)).
+
 (** The return value is a BIT count, not a descriptor count: [do_select]
     has three independent [retval++], one per result mask, so fd 3 named
     in both [readfds] and [writefds] contributes twice and the call
@@ -244,14 +251,14 @@ Qed.
     only ever fires LATE, so the remaining time can never be positive.
     This is [select(0, NULL, NULL, NULL, &tv)], the portable sleep — one
     of the two modeled shapes in which this syscall waits; the other is
-    just below. *)
+    just below.  The millisecond it waited out moves the clocks. *)
 Example pselect_an_empty_request_sleeps_and_writes_zeros :
   check_syscall
     (mkInput 72 [0; 0; 0; 0; ps_tsp; 0]
        (bytes_at ps_tsp (word_le8 0 ++ word_le8 1000000)) ps_wmem)
     (with_copyins [(ps_tsp, 16%nat)]
        (mkEffect 0 [(ps_tsp, word_le8 0 ++ word_le8 0)] [])) pselect_model
-  = CheckOk pselect_model [].
+  = CheckOk (waited_model 1000000) [].
 Proof. check_eq. Qed.
 
 (** AND THE EMPTY REQUEST IS NOT THE ONLY SHAPE THAT WAITS.
@@ -270,7 +277,7 @@ Example pselect_an_exceptfds_only_request_still_sleeps :
     (with_copyins [(ps_tsp, 16%nat); (ps_exp, 8%nat)]
        (mkEffect 0 [(ps_exp, word_le8 0); (ps_tsp, word_le8 0 ++ word_le8 0)] []))
     pselect_model
-  = CheckOk pselect_model [].
+  = CheckOk (waited_model 1000000) [].
 Proof. check_eq. Qed.
 
 (** The same empty request under a NULL timeout is DECLINED, and not
@@ -841,7 +848,7 @@ Example ppoll_a_deadline_expires_to_zeros_and_an_early_return_writes_the_remaini
        (bytes_at pp_tsp (pp_ts 0 1000000)) pp_wmem)
     (with_copyins [(pp_tsp, 16%nat)]
        (mkEffect 0 [(pp_tsp, repeat (Z_to_bv 8 0) 16)] [])) pselect_model
-  = CheckOk pselect_model []
+  = CheckOk (waited_model 1000000) []
   /\ check_syscall
        (mkInput 73 [pp_ufds; 1; pp_tsp; 0; 0; 0]
           (mem_join (bytes_at pp_ufds (pp_entry 3 1))
@@ -1122,7 +1129,7 @@ Example timespec_at_the_top_still_answers :
     (mkInput 72 [0; 0; 0; 0; sel_top_tsp; 0] sel_top_tsp_mem sel_top_tsp_mem)
     (with_copyins [(sel_top_tsp, 16%nat)]
        (mkEffect 0 [(sel_top_tsp, repeat (Z_to_bv 8 0) 16)] [])) pselect_model
-  = CheckOk pselect_model []
+  = CheckOk (waited_model 1000000) []
   /\ check_syscall
        (mkInput 72 [0; 0; 0; 0; sel_top_tsp; 0] sel_top_tsp_mem sel_top_tsp_mem)
        (mkEffect (errno_ret EFAULT) [] []) pselect_model
@@ -1131,7 +1138,7 @@ Example timespec_at_the_top_still_answers :
        (mkInput 73 [0; 0; sel_top_tsp; 0; 0; 0] sel_top_tsp_mem sel_top_tsp_mem)
        (with_copyins [(sel_top_tsp, 16%nat)]
           (mkEffect 0 [(sel_top_tsp, repeat (Z_to_bv 8 0) 16)] [])) pselect_model
-     = CheckOk pselect_model []
+     = CheckOk (waited_model 1000000) []
   /\ check_syscall
        (mkInput 73 [0; 0; sel_top_tsp; 0; 0; 0] sel_top_tsp_mem sel_top_tsp_mem)
        (mkEffect (errno_ret EFAULT) [] []) pselect_model
@@ -1254,3 +1261,84 @@ Example ppoll_mask_at_the_top_is_still_copied :
        (mkEffect (errno_ret EFAULT) [] []) pselect_model
      = CheckUnmodeled.
 Proof. split; vm_compute; reflexivity. Qed.
+
+(** ---------------------------------------------------------------------
+    WHERE A CALL WITH A REAL DEADLINE IS DECLINED.
+
+    The wait law ([Checks.ClockLaws.ppoll_timeout_moves_the_clocks])
+    speaks of answers; these say that under a real deadline nothing else
+    hides behind a decline: a scan the model does not answer, a signal
+    mask it would have to install, or a range the answer would write
+    that is not writable.  A deadline alone never declines.
+    ------------------------------------------------------------------ *)
+
+Lemma pselect_finish_deadline_none : forall i tsp sec nsec c,
+  pselect_finish i tsp (PsToDeadline sec nsec) c = None ->
+  c = PsCoreGap
+  \/ (exists e, c = PsCoreErr e
+        /\ writes_all_writable i [(tsp, pselect_timespec_zero)] = false)
+  \/ (exists und ans, c = PsCoreDone und ans
+        /\ writes_all_writable i (snd (ans 0%Z) ++ [(tsp, pselect_timespec_zero)]) = false).
+Proof.
+  intros i tsp sec nsec c H.
+  destruct c as [| e | und ans]; cbn [pselect_finish] in H.
+  - left. reflexivity.
+  - destruct (writes_all_writable i [(tsp, pselect_timespec_zero)]); [discriminate H|].
+    right. left. exists e. split; reflexivity.
+  - destruct (ans 0%Z) as [r0 ws0] eqn:Ea. cbv beta iota in H.
+    destruct (writes_all_writable i (ws0 ++ [(tsp, pselect_timespec_zero)])) eqn:Ew;
+      [discriminate H|].
+    right. right. exists und, ans. split; [reflexivity|]. rewrite Ea. exact Ew.
+Qed.
+
+Lemma ppoll_outcome_deadline_none : forall i m ufds nfds tsp sig sigsetsize sec nsec,
+  pselect_timeout (in_mem i) tsp = PsToDeadline sec nsec ->
+  ppoll_outcome i m ufds nfds tsp sig sigsetsize = None ->
+  ppoll_sigmask (in_mem i) sig sigsetsize = PpSigReal
+  \/ ppoll_scan i m ufds nfds = PpScanGap
+  \/ writes_all_writable i [(tsp, pselect_timespec_zero)] = false
+  \/ (exists und ans, ppoll_core i m ufds nfds = PsCoreDone und ans
+        /\ writes_all_writable i (snd (ans 0%Z) ++ [(tsp, pselect_timespec_zero)]) = false).
+Proof.
+  intros i m ufds nfds tsp sig sigsetsize sec nsec Ht H.
+  unfold ppoll_outcome in H. rewrite Ht in H.
+  destruct (ppoll_sigmask (in_mem i) sig sigsetsize) eqn:Es; cbv beta iota in H;
+    try (unfold pselect_err in H; discriminate H).
+  2:{ left. reflexivity. }
+  right.
+  apply pselect_finish_deadline_none in H.
+  unfold ppoll_writeback_access in H.
+  destruct (ppoll_core i m ufds nfds) as [| e | und ans] eqn:Ec; cbv beta iota in H.
+  - left. unfold ppoll_core in Ec.
+    destruct (ppoll_scan i m ufds nfds); [reflexivity | discriminate Ec | discriminate Ec].
+  - destruct H as [H | [(e' & He & Hw) | (und & ans & Hd & _)]];
+      [discriminate H | right; left; exact Hw | discriminate Hd].
+  - destruct (access_okb ufds (pollfd_bytes * bv_unsigned nfds)); cbv beta iota in H.
+    + destruct H as [H | [(e' & He & _) | (und' & ans' & Hd & Hw)]];
+        [discriminate H | discriminate He|].
+      injection Hd as <- <-. right. right. exists und, ans. split; [reflexivity | exact Hw].
+    + destruct H as [H | [(e' & He & Hw) | (und' & ans' & Hd & _)]];
+        [discriminate H | right; left; exact Hw | discriminate Hd].
+Qed.
+
+Lemma pselect6_outcome_deadline_none : forall i m n32 inp outp exp tsp sig sec nsec,
+  pselect_timeout (in_mem i) tsp = PsToDeadline sec nsec ->
+  pselect6_outcome i m n32 inp outp exp tsp sig = None ->
+  pselect_sigpack (in_mem i) sig = PsSigReal
+  \/ pselect_core i m n32 inp outp exp = PsCoreGap
+  \/ writes_all_writable i [(tsp, pselect_timespec_zero)] = false
+  \/ (exists und ans, pselect_core i m n32 inp outp exp = PsCoreDone und ans
+        /\ writes_all_writable i (snd (ans 0%Z) ++ [(tsp, pselect_timespec_zero)]) = false).
+Proof.
+  intros i m n32 inp outp exp tsp sig sec nsec Ht H.
+  unfold pselect6_outcome in H. rewrite Ht in H. cbv zeta in H.
+  destruct (pselect_sigpack (in_mem i) sig) eqn:Es; cbv beta iota in H;
+    try (unfold pselect_err in H; discriminate H).
+  2:{ left. reflexivity. }
+  right.
+  apply pselect_finish_deadline_none in H.
+  destruct H as [H | [(e & He & Hw) | (und & ans & Hd & Hw)]].
+  - left. exact H.
+  - right. left. exact Hw.
+  - right. right. exists und, ans. split; [exact Hd | exact Hw].
+Qed.

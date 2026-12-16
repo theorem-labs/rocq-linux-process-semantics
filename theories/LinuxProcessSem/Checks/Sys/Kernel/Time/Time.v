@@ -42,7 +42,7 @@ Definition check_gettimeofday (i : SyscallInput) (tv tz : word)
       match eff with
       | mkEffectU r [(a, bs)] [] [] [] [] =>
           if bv_eqb r (Z_to_bv 64 0) && bv_eqb a tv && timeval_ok_b bs
-          then CheckOk m []
+          then CheckOk (with_real (Z_to_bv 64 (timeval_low_ns bs)) m) []
           else CheckReject
       | _ => CheckReject
       end
@@ -74,6 +74,7 @@ Proof.
   apply andb_true_iff in Hok1 as [Hr Ha].
   apply bv_eqb_eq in Hr. apply bv_eqb_eq in Ha. subst.
   eapply bind_ok0; [apply (choose_ok _ bs); exact Htv2|].
+  eapply bind_ok0; [apply modify_ok|].
   apply pure_ok.
 Qed.
 

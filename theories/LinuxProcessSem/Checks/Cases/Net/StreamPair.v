@@ -688,3 +688,49 @@ Example payload_fits_true_size_does_not :
   is_ok (after eight_tiny_queued (write_in 3 1) (errno_eff EAGAIN)) = true
   /\ is_ok (after eight_tiny_queued (write_in 3 1) (write_ok 1)) = true.
 Proof. split; check_eq. Qed.
+
+(** A SEND THAT FOLLOWS A POLLOUT IS NOT REFUSED.  With SO_SNDBUF at its
+    floor and one byte queued, the truesize bound ([45313]) is above
+    [sk_sndbuf] (4608), so on its own the model admits -EAGAIN; Linux
+    would not refuse here (one skb is at most a few kilobytes), but the
+    model cannot tell that from eight.  [unix_writable] can: the queue is
+    in the band where POLLOUT turns on truesize ([4 * (1 + 1) <= 4608]),
+    so a ppoll may answer either way, and an answer of POLLOUT (4) puts
+    [sk_wmem_alloc] below a quarter of [sk_sndbuf].  The ppoll records
+    that on the peer ([Fs.Select.ppoll_record]), and the -EAGAIN after
+    it is refused while the one-byte move is still accepted
+    ([Checks.ClockLaws.ppoll_pollout_then_send_not_eagain]). *)
+Definition one_tiny_queued : list (SyscallInput * SyscallEffect) :=
+  pair_nb ++ [(setsockopt_in 3 1 7 100, setsockopt_ok); (write_in 3 1, write_ok 1)].
+
+Definition pollout_answer (revents : Z) : SyscallInput * SyscallEffect :=
+  (ppoll_in 3 4,
+   with_copyins [(ts_addr, 16%nat); (pfd_addr, 8%nat)]
+     (mkEffect (if Z.eqb revents 0 then 0 else 1)
+        [(pfd_addr + Z_to_bv 64 6, [Z_to_bv 8 revents; 0])] [])).
+
+Example pollout_is_undecided_in_the_band :
+  is_ok (after one_tiny_queued (fst (pollout_answer 4)) (snd (pollout_answer 4))) = true
+  /\ is_ok (after one_tiny_queued (fst (pollout_answer 0)) (snd (pollout_answer 0))) = true.
+Proof. split; check_eq. Qed.
+
+Example send_after_pollout_is_not_refused :
+  after (one_tiny_queued ++ [pollout_answer 4]) (write_in 3 1) (errno_eff EAGAIN)
+    = Some CheckReject
+  /\ is_ok (after (one_tiny_queued ++ [pollout_answer 4]) (write_in 3 1) (write_ok 1)) = true.
+Proof. split; check_eq. Qed.
+
+(** The controls.  With no ppoll, and after a ppoll that answered the
+    end NOT writable, the -EAGAIN is admitted as before. *)
+Example send_without_pollout_may_be_refused :
+  is_ok (after one_tiny_queued (write_in 3 1) (errno_eff EAGAIN)) = true
+  /\ is_ok (after (one_tiny_queued ++ [pollout_answer 0]) (write_in 3 1)
+                  (errno_eff EAGAIN)) = true.
+Proof. split; check_eq. Qed.
+
+(** A send that queues more after the POLLOUT ends what the answer
+    showed ([State.se_push_rx]): the next -EAGAIN is admitted again. *)
+Example pollout_lasts_until_the_next_send :
+  is_ok (after (one_tiny_queued ++ [pollout_answer 4; (write_in 3 1, write_ok 1)])
+               (write_in 3 1) (errno_eff EAGAIN)) = true.
+Proof. check_eq. Qed.

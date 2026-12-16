@@ -12,7 +12,7 @@
     they call:
 
     1. ONLY FORWARD ([reads_on_forward], [ppoll_forward],
-       [pselect6_keeps_the_model]): none of those arms moves [se_reset]
+       [pselect6_keeps_the_fds]): none of those arms moves [se_reset]
        back.  [RsNone] stays [RsNone] and [RsPending] becomes only
        [RsPending] or [RsNone].  The one-field updates below
        ([se_reset_of_set_rx] and the rest) keep the field, and
@@ -122,6 +122,10 @@ Lemma se_reset_of_set_rcvbuf : forall st v, se_reset (se_set_rcvbuf st v) = se_r
 Proof. reflexivity. Qed.
 Lemma se_reset_of_add_shut : forall st rd wr, se_reset (se_add_shut st rd wr) = se_reset st.
 Proof. reflexivity. Qed.
+Lemma se_reset_of_push_rx : forall st bs, se_reset (se_push_rx st bs) = se_reset st.
+Proof. reflexivity. Qed.
+Lemma se_reset_of_set_room_shown : forall st r, se_reset (se_set_room_shown st r) = se_reset st.
+Proof. reflexivity. Qed.
 Lemma se_reset_of_fresh : forall nb s r, se_reset (stream_fresh nb s r) = RsUnknown.
 Proof. reflexivity. Qed.
 
@@ -217,8 +221,9 @@ Lemma lookup_ppoll_record : forall fds und sel k,
 Proof. intros. unfold ppoll_record. apply sr_lookup_record. Qed.
 
 (** The record rewrites a stream end into the same end, and changes its
-    state only from [RsUnknown], only where the call's undecided set
-    names the descriptor, and only while the peer is gone. *)
+    [se_reset] only from [RsUnknown], only where the call's undecided set
+    names the descriptor, and only while the peer is gone; with the peer
+    live it changes nothing but [se_room_shown]. *)
 Lemma ppoll_record_entry_stream : forall fds und sel k e id s st',
   ppoll_record_entry fds und sel k e = FdStream id s st' ->
   exists st, e = FdStream id s st /\
@@ -226,19 +231,23 @@ Lemma ppoll_record_entry_stream : forall fds und sel k e id s st',
      \/ (Z.testbit und (bv_unsigned k) = true /\ stream_peer fds id s = None
          /\ se_reset st = RsUnknown
          /\ st' = se_set_reset st
-                    (if Z.testbit sel (bv_unsigned k) then RsPending else RsNone))).
+                    (if Z.testbit sel (bv_unsigned k) then RsPending else RsNone))
+     \/ (stream_peer fds id s <> None /\ exists r, st' = se_set_room_shown st r)).
 Proof.
   intros fds und sel k e id s st' H.
   destruct e; cbn [ppoll_record_entry] in H; try discriminate H.
   match goal with |- exists st0, FdStream ?a ?b ?c = _ /\ _ =>
     rename a into eid, b into eside, c into est end.
+  destruct (stream_peer fds eid eside) as [[wfd wst]|] eqn:Hp; cbv beta iota in H.
+  { destruct (Z.testbit und (bv_unsigned wfd)); cbv beta iota in H;
+      injection H as <- <- <-; exists est; (split; [reflexivity|]).
+    - right; right. split; [rewrite Hp; discriminate|]. eexists; reflexivity.
+    - left; reflexivity. }
   destruct (Z.testbit und (bv_unsigned k)) eqn:Hu; cbv beta iota in H.
   2:{ injection H as <- <- <-. exists est. split; [reflexivity|left; reflexivity]. }
-  destruct (stream_peer fds eid eside) as [pp|] eqn:Hp; cbv beta iota in H.
-  { injection H as <- <- <-. exists est. split; [reflexivity|left; reflexivity]. }
   destruct (se_reset est) eqn:Hr; cbv beta iota in H;
     injection H as <- <- <-; exists est; (split; [reflexivity|]).
-  - right. split; [reflexivity|split; [exact Hp|split; [exact Hr|reflexivity]]].
+  - right; left. split; [reflexivity|split; [exact Hp|split; [exact Hr|reflexivity]]].
   - left; reflexivity.
   - left; reflexivity.
 Qed.
@@ -282,15 +291,17 @@ Proof.
   rewrite Hu, Hp, Hr. reflexivity.
 Qed.
 
-(** A ppoll leaves an end that has shown its error exactly as it was. *)
+(** A ppoll leaves a survivor that has shown its error exactly as it
+    was. *)
 Lemma ppoll_record_keeps_decided : forall fds und sel k id side st,
-  fd_lookup fds k = Some (FdStream id side st) -> se_reset st <> RsUnknown ->
+  fd_lookup fds k = Some (FdStream id side st) ->
+  stream_peer fds id side = None -> se_reset st <> RsUnknown ->
   fd_lookup (ppoll_record fds und sel) k = Some (FdStream id side st).
 Proof.
-  intros fds und sel k id side st Hk Hr.
+  intros fds und sel k id side st Hk Hp Hr.
   rewrite lookup_ppoll_record, Hk. cbn [option_map ppoll_record_entry].
+  rewrite Hp.
   destruct (Z.testbit und (bv_unsigned k)); [|reflexivity].
-  destruct (stream_peer fds id side); [reflexivity|].
   destruct (se_reset st) eqn:Hr'; [exfalso; congruence|reflexivity|reflexivity].
 Qed.
 
@@ -301,23 +312,24 @@ Proof.
   destruct (fd_lookup fds fd) as [e|] eqn:He; cbn [option_map] in H; [|discriminate H].
   injection H as H.
   apply ppoll_record_entry_stream in H.
-  destruct H as (st & -> & [-> | (_ & _ & Hr & _)]).
+  destruct H as (st & -> & [-> | [(_ & _ & Hr & _) | (_ & r & ->)]]).
   - exists st. split; [first [exact He | reflexivity] | apply reset_forward_refl].
   - exists st. split; [first [exact He | reflexivity]|]. rewrite Hr. exact I.
+  - exists st. split; [first [exact He | reflexivity] | apply reset_forward_refl].
 Qed.
 
-(** What ppoll_spec does to the model: the record of one choice. *)
+(** What ppoll_spec does to the fd table: the record of one choice. *)
 Lemma ppoll_spec_records : forall ufds nfds tsp sig sigsetsize i m eff m' evs,
   ppoll_spec ufds nfds tsp sig sigsetsize i m (Ok eff m' evs) ->
   exists pa sel, ppoll_outcome i m ufds nfds tsp sig sigsetsize = Some pa
-    /\ m' = with_fds (ppoll_record (m_fds m) (pa_und pa) sel) m.
+    /\ m_fds m' = ppoll_record (m_fds m) (pa_und pa) sel.
 Proof.
   intros ufds nfds tsp sig sigsetsize i m eff m' evs H.
   apply check_ppoll_complete_ok in H. unfold check_ppoll in H.
   destruct (ppoll_outcome i m ufds nfds tsp sig sigsetsize) as [pa|]; [|discriminate H].
   apply check_pselect_answer_model in H.
   exists pa, (Z.land (pa_und pa) (ppoll_rd i m ufds nfds (eff_writes eff))).
-  split; [reflexivity|exact H].
+  split; [reflexivity|rewrite H; reflexivity].
 Qed.
 
 (** The call's undecided set is empty, or it is [ppoll_undecided] of the
@@ -617,18 +629,20 @@ Theorem ppoll_forward : forall ufds nfds tsp sig sigsetsize i m eff m' evs,
   resets_forward (m_fds m) (m_fds m').
 Proof.
   intros ufds nfds tsp sig sigsetsize i m eff m' evs H.
-  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & _ & ->).
-  rewrite m_fds_with_fds. apply record_forward.
+  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & _ & Hf).
+  rewrite Hf. apply record_forward.
 Qed.
 
-(** ...and pselect6 moves nothing at all: one answer, no record. *)
-Theorem pselect6_keeps_the_model : forall n32 inp outp exp tsp sig i m eff m' evs,
-  pselect6_spec n32 inp outp exp tsp sig i m (Ok eff m' evs) -> m' = m.
+(** ...and pselect6 moves no end at all: one answer, no record.  What it
+    does move is the clocks a deadline that ran out moved
+    ([Fs.Select.pselect_waited]). *)
+Theorem pselect6_keeps_the_fds : forall n32 inp outp exp tsp sig i m eff m' evs,
+  pselect6_spec n32 inp outp exp tsp sig i m (Ok eff m' evs) -> m_fds m' = m_fds m.
 Proof.
   intros n32 inp outp exp tsp sig i m eff m' evs H.
   apply check_pselect6_complete_ok in H. unfold check_pselect6 in H.
   destruct (pselect6_outcome i m n32 inp outp exp tsp sig) as [pa|]; [|discriminate H].
-  apply check_pselect_answer_model in H. exact H.
+  apply check_pselect_answer_model in H. rewrite H. reflexivity.
 Qed.
 
 (* =========================================================================
@@ -830,20 +844,21 @@ Proof.
   - rewrite m_fds_with_fds. apply sr_peer_insert_none. exact Hp.
 Qed.
 
-(** ...and no ppoll between them changes that: a ppoll leaves an end that
-    has shown its error exactly as it was, and its peer gone. *)
+(** ...and no ppoll between them changes that: a ppoll leaves a survivor
+    that has shown its error exactly as it was, and its peer gone. *)
 Theorem ppoll_keeps_a_decided_end : forall ufds nfds tsp sig sigsetsize i m eff m' evs
     fd id side st,
   ppoll_spec ufds nfds tsp sig sigsetsize i m (Ok eff m' evs) ->
-  fd_lookup (m_fds m) fd = Some (FdStream id side st) -> se_reset st <> RsUnknown ->
+  fd_lookup (m_fds m) fd = Some (FdStream id side st) ->
+  stream_peer (m_fds m) id side = None -> se_reset st <> RsUnknown ->
   fd_lookup (m_fds m') fd = Some (FdStream id side st)
-  /\ (stream_peer (m_fds m) id side = None -> stream_peer (m_fds m') id side = None).
+  /\ stream_peer (m_fds m') id side = None.
 Proof.
-  intros ufds nfds tsp sig sigsetsize i m eff m' evs fd id side st H Hfd Hr.
-  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & _ & ->).
-  rewrite m_fds_with_fds. split.
+  intros ufds nfds tsp sig sigsetsize i m eff m' evs fd id side st H Hfd Hp Hr.
+  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & _ & Hf).
+  rewrite Hf. split.
   - apply ppoll_record_keeps_decided; assumption.
-  - apply peer_ppoll_record_none.
+  - apply peer_ppoll_record_none. exact Hp.
 Qed.
 
 (* =========================================================================
@@ -892,12 +907,13 @@ Theorem ppoll_single_reporter : forall ufds nfds tsp sig sigsetsize i m eff m' e
   /\ exists cs lo hi, ppoll_scan i m ufds nfds = PpScanDone cs /\ In (bv_unsigned fd, lo, hi) cs.
 Proof.
   intros ufds nfds tsp sig sigsetsize i m eff m' evs fd id s st0 st1 H H0 H1 Hne.
-  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & Ho & ->).
-  rewrite m_fds_with_fds, lookup_ppoll_record, H0 in H1. cbn [option_map] in H1.
+  destruct (ppoll_spec_records _ _ _ _ _ _ _ _ _ _ H) as (pa & sel & Ho & Hf).
+  rewrite Hf, lookup_ppoll_record, H0 in H1. cbn [option_map] in H1.
   assert (H1' : ppoll_record_entry (m_fds m) (pa_und pa) sel fd (FdStream id s st0)
                 = FdStream id s st1) by (injection H1 as H1; exact H1).
   clear H1. apply ppoll_record_entry_stream in H1'.
-  destruct H1' as (st & E & [-> | (Hu & Hp & _ & _)]).
+  destruct H1' as (st & E & [-> | [(Hu & Hp & _ & _) | (_ & r & ->)]]).
+  3:{ injection E as E. subst st. exfalso. apply Hne. reflexivity. }
   - injection E as E. subst st. exfalso. apply Hne. reflexivity.
   - split; [exact Hp|].
     destruct (ppoll_outcome_und _ _ _ _ _ _ _ _ Ho) as [H0u | (cs & Hs & Hcs)].

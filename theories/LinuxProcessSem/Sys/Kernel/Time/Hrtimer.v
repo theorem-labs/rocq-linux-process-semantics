@@ -189,6 +189,78 @@ Definition nanosleep_clock (prev : word) (req rem : list byte) : word :=
        (Z.min (bv_unsigned prev + timespec_ktime req) KTIME_MAX
         - timespec_ns rem)).
 
+(** A recorded clock after a wait that RAN OUT its timeout of [k]
+    nanoseconds: [nanosleep_clock]'s completed arm, with the timeout as a
+    number of nanoseconds rather than a request.  [k] is not bounded;
+    the [Z.min] is the saturation the kernel's own expiry arithmetic
+    makes, and the [Z.max] keeps the clock from running back. *)
+Definition wait_clock (prev : word) (k : Z) : word :=
+  Z_to_bv 64 (Z.max (bv_unsigned prev) (Z.min (bv_unsigned prev + k) KTIME_MAX)).
+
+(** WHAT A WAIT THAT RAN OUT ITS TIMEOUT [k] PROVES OF THE THREE CLOCKS
+    THE MODEL RECORDS: a completed [nanosleep] ([nanosleep_spec]), and a
+    [pselect6] or [ppoll] that returned 0 at a real deadline
+    ([Fs.Select.pselect_waited]).  Every claim here is Linux v6.18.46
+    (commit 1f99e9ab748f).
+
+    THE WAIT IS AN HRTIMER ON CLOCK_MONOTONIC THAT FIRED.  [nanosleep]
+    arms it relative ([nanosleep_clock]'s note).  [pselect6] and
+    [ppoll] fix [end_time] as [ktime_get_ts64] plus the timeout, through
+    [timespec64_add_safe], which saturates ([poll_select_set_timeout],
+    fs/select.c; kernel/time/time.c); [do_select] and [do_poll] convert
+    it with [timespec64_to_ktime], which returns [KTIME_MAX] past
+    [KTIME_SEC_MAX], and sleep in [poll_schedule_timeout], which is
+    [schedule_hrtimeout_range(expires, slack, HRTIMER_MODE_ABS)] on
+    CLOCK_MONOTONIC (kernel/time/sleep_timeout.c).  [timed_out] is set
+    only when that returns 0, and it returns 0 only when the timer's
+    callback cleared [t.task]: [return !t.task ? 0 : -EINTR].  The
+    callback runs once the clock base reaches the soft expiry
+    ([__hrtimer_run_queues], kernel/time/hrtimer.c:
+    [if (basenow < hrtimer_get_softexpires_tv64(timer)) break;]).  So
+    with [now] the monotonic clock at the call's start, at least the
+    recorded [m_clock], the clock at the return is at least
+    [Z.min (now + k) KTIME_MAX].
+
+    - [CLOCK_MONOTONIC]: at least [Z.min (m_clock + k) KTIME_MAX], by
+      [now >= m_clock] and the [Z.min] being monotone, exactly as
+      [nanosleep_clock] argues it.
+    - [CLOCK_BOOTTIME]: at least [Z.min (m_boot + k) KTIME_MAX].  It is
+      the monotonic clock plus [offs_boot], which starts at 0 and which
+      only [tk_update_sleep_time] changes, by adding a checked sleep
+      (kernel/time/timekeeping.c), so it gains at least what the
+      monotonic clock gains and is never below it.  With [b] the
+      boottime at the start, the gain is at least
+      [Z.min k (KTIME_MAX - now)], which is at least
+      [Z.min k (KTIME_MAX - b)] since [b >= now]: the return reads at
+      least [Z.min (b + k) KTIME_MAX], and [b >= m_boot].
+    - [CLOCK_MONOTONIC_RAW]: at least [Z.min (m_raw + k / 2) KTIME_MAX].
+      Both clocks count the same clocksource cycles and both stop across
+      a suspend; the raw one at the clocksource's own [mult]
+      ([tk_setup_internals], kernel/time/timekeeping.c), the monotonic
+      one at a [mult] that NTP steers within what [adjtimex] allows: the
+      tick within 10% ([timekeeping_validate_timex], same file), the
+      frequency within [MAXFREQ], 500 ppm, a phase slew of at most
+      [MAXPHASE], 0.5 s, in a second ([ntp_update_offset] clamps the
+      offset to it and [ntp_offset_chunk] applies at most all of it), and
+      [adjtime]'s [MAX_TICKADJ], 500 us per second (kernel/time/ntp.c).
+      So the monotonic clock runs at most 1.11 + 0.5 + 0.0005 < 2 times
+      as fast as the raw one, and a monotonic gain of [k] is a raw gain
+      of at least [k / 2].  That
+      gain is [k] when the expiry did not saturate.  A saturated expiry
+      fires only once the monotonic clock reaches [KTIME_MAX], 292 years
+      of uptime, and the model takes it that no run does; this is the
+      one premise of this definition that is not a fact of the kernel's
+      code, and only the raw clock leans on it.
+
+    WHAT IS NOT MOVED.  A [CLOCK_MONOTONIC] reading moves [m_clock] and
+    no other clock: the reading says where that clock is, not how much
+    time passed, so it bounds no gain of the others
+    ([PosixTimers.clock_gettime_spec]). *)
+Definition clocks_after_timeout (k : Z) (m : Model) : Model :=
+  with_boot (wait_clock (m_boot m) k)
+    (with_raw (wait_clock (m_raw m) (k / 2))
+       (with_clock (wait_clock (m_clock m) k) m)).
+
 (** [nanosleep rqtp rmtp]: sleep for a relative [struct timespec], and
     on interruption report what was left.
 
@@ -363,6 +435,20 @@ Definition nanosleep_clock (prev : word) (req rem : list byte) : word :=
       goes the other way: the clock stands still rather than running
       backwards.
 
+    THE OTHER TWO MONOTONE CLOCKS ADVANCE WITH IT.  A completed sleep
+    ran out its timeout, so it moves all three by [clocks_after_timeout],
+    which says why.  An interruption moves [m_boot] by the same
+    [nanosleep_clock] arithmetic as [m_clock]: the boottime gains at
+    least what the monotonic clock gains and is never below it, so the
+    argument above, read with the boottime at the start in place of
+    [now], gives [Z.min (m_boot + timespec_ktime req) KTIME_MAX - rem]
+    as a lower bound at the return.  It leaves [m_raw] where it was:
+    the monotonic gain of an interrupted sleep is [k - rem] only when
+    the expiry did not saturate, and a request past [KTIME_SEC_MAX] (a
+    sleep "forever", as coreutils' [sleep infinity] issues) saturates it
+    at any clock, so the gain is then unknown and the raw clock has no
+    floor to move to.
+
     A REMAINDER IS WRITTEN ONLY WITH THE INTERRUPTION, and only when
     it is strictly positive: [do_nanosleep] returns 0 without writing
     when the computed remainder is at or below zero, so the completed
@@ -446,7 +532,7 @@ Definition nanosleep_spec (rqtp rmtp : word) : Sys SyscallEffect :=
       else
       m <- get_model ;;
       let slept :=
-        (set_clock (nanosleep_clock (m_clock m) req []) ;;
+        (modify (clocks_after_timeout (timespec_ktime req)) ;;
          ret_only (Z_to_bv 64 0)) in
       if w_is0 rmtp
       then alt slept (err_ret EINTR)   (* nothing to report the remainder in *)
@@ -487,6 +573,7 @@ Definition nanosleep_spec (rqtp rmtp : word) : Sys SyscallEffect :=
               (rem <- choose (fun rem : list byte =>
                                 nanosleep_rem_ok_b rem = true) ;;
                set_clock (nanosleep_clock (m_clock m) req rem) ;;
+               set_boot (nanosleep_clock (m_boot m) req rem) ;;
                pure (mkEffect (errno_ret EINTR) [(rmtp, rem)] []))
         end)
   end.

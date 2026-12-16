@@ -1480,7 +1480,10 @@ Qed.
       queued, and [State.stream_wmem_bound], the most truesize those
       bytes can hold, does not lie below the writer's [sk_sndbuf].
       Where it does, Linux surely admits the first skb, and the send
-      moves bytes.  An empty queue is never refused.
+      moves bytes.  An empty queue is never refused, and neither is a
+      queue a ppoll has shown the writer room on since this end last
+      sent ([State.StreamEnd.se_room_shown]).  Every send that moves
+      bytes clears that record on the peer ([State.se_push_rx]).
     - A BLOCKING CALL is answered only where it cannot sleep
       ([State.stream_send_fits_one]): it moves all [n] bytes.  Anywhere
       else it might sleep forever, and declines.
@@ -1513,11 +1516,12 @@ Definition stream_send (id : word) (side : bool) (st : StreamEnd)
       let send (k : Z) : Sys SyscallEffect :=
         set_fds (fd_insert (m_fds m) pfd
                    (FdStream id (negb side)
-                      (se_set_rx pst (se_rx pst ++ firstn (Z.to_nat k) bs)))) ;;
+                      (se_push_rx pst (firstn (Z.to_nat k) bs)))) ;;
         record_copyins (ledger (Z.to_nat k)) (ret_only (Z_to_bv 64 k)) in
       if nonblock then
         let moved := (k <- choose (fun k => stream_send_ok q s n k) ;; send k) in
-        if stream_send_may_refuse (m_kernel m) q s then alt (err_ret EAGAIN) moved
+        if stream_send_may_refuse (m_kernel m) q s (se_room_shown pst)
+        then alt (err_ret EAGAIN) moved
         else moved
       else if stream_send_fits_one q s n then send n
       else unmodeled               (* a blocking send that may sleep forever *)

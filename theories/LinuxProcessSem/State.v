@@ -2829,6 +2829,18 @@ Inductive ResetState := RsUnknown | RsPending | RsNone.
       ([Fs.Select.ppoll_record]) -- and only while the peer is gone.
       [stream_fresh] makes it [RsUnknown], and while the peer is live
       nothing writes it.
+    - [se_room_shown] is what a [ppoll] last showed of the PEER's room to
+      write into this end: [Some s] when it answered the peer writable
+      with the peer's [sk_sndbuf] at [s], and nothing has been queued
+      here since; [None] otherwise.  It lives on this end because the
+      peer's [sk_wmem_alloc] is the truesize of the skbs queued here.
+      [unix_writable] is [(refcount_read(&sk->sk_wmem_alloc) << 2) <=
+      READ_ONCE(sk->sk_sndbuf)] (net/unix/af_unix.c), so the answer put
+      the peer's [sk_wmem_alloc_get] below [s / 4]; this end's reads only
+      lower it, and only the peer's sends raise it, each of which queues
+      here and clears the field ([se_push_rx]).  [Fs.ReadWrite.stream_send]
+      reads it: a non-blocking send while it holds is not refused.
+      [Fs.Select.ppoll_record] writes it; [stream_fresh] makes it [None].
 
     WHAT A CLOSE DOES TO THE SURVIVOR IS NOT WRITTEN BY THE CLOSE: A
     CHOSEN BOUNDARY, NOT A GAP.  [unix_release_sock] ORs [SHUTDOWN_MASK]
@@ -2884,7 +2896,8 @@ Record StreamEnd := mkStreamEnd {
   se_rcvbuf   : Z;
   se_shut_rd  : bool;
   se_shut_wr  : bool;
-  se_reset    : ResetState
+  se_reset    : ResetState;
+  se_room_shown : option Z
 }.
 
 (** THE COUNTER BEHIND AN EVENTFD: what Linux keeps in the [struct
@@ -4855,7 +4868,16 @@ Record TimeState := mkTimeState {
        reason.  Neither of the other two fields bounds it in a way this
        model can state (the two clocks are read at different instants, and
        the model keeps no suspend accounting), so it is a field of its own.
-       It starts at 0. *)
+       It starts at 0. *);
+  timest_real : word
+    (* The last CLOCK_REALTIME reading, in NANOSECONDS, from a
+       [clock_gettime] of that clock or the low end of a [gettimeofday]
+       ([tv_sec * 10^9 + tv_usec * 1000]).  RECORDED, NOT ENFORCED: the
+       wall clock steps back whenever any process sets it
+       ([Kernel.Time.PosixTimers.realtime_ok_b]), so a reading below it is
+       admitted; the field is there so that a statement about a run can
+       compare each reading with the one before it.  It starts at 0,
+       below every reading. *)
 }.
 
 (** THREE WAYS THIS MODEL CARRIES A FACT IT CANNOT KNOW A PRIORI, and
@@ -4980,6 +5002,7 @@ Definition m_nofile (m : Model) : word := limst_nofile (m_lim m).
 Definition m_clock (m : Model) : word := timest_clock (m_time m).
 Definition m_raw (m : Model) : word := timest_raw (m_time m).
 Definition m_boot (m : Model) : word := timest_boot (m_time m).
+Definition m_real (m : Model) : word := timest_real (m_time m).
 Definition m_creds (m : Model) : Creds := procst_creds (m_proc m).
 
 (** The id the kernel itself answers with when it has no id to answer:
@@ -5028,7 +5051,7 @@ Definition mkModel (fds : list (word * FdEntry)) (vm : VmMaps)
                false (Z_to_bv 64 0) false None false false false false []
                false true (sigpipe_action_at_exec true) false)
             (mkLimState rlim default_nofile)
-            (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+            (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
 
 (** Field-update helpers.  Each one rebuilds only its own subsystem and
     carries the other five across, so a new field inside a subsystem touches
@@ -5611,16 +5634,21 @@ Qed.
 
 Definition with_clock (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState t (m_raw m) (m_boot m)).
+            (mkTimeState t (m_raw m) (m_boot m) (m_real m)).
 
 (** Record a CLOCK_MONOTONIC_RAW, or a CLOCK_BOOTTIME, reading: the twins
     of [with_clock]. *)
 Definition with_raw (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState (m_clock m) t (m_boot m)).
+            (mkTimeState (m_clock m) t (m_boot m) (m_real m)).
 Definition with_boot (t : word) (m : Model) : Model :=
   mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
-            (mkTimeState (m_clock m) (m_raw m) t).
+            (mkTimeState (m_clock m) (m_raw m) t (m_real m)).
+
+(** Record a CLOCK_REALTIME reading ([TimeState.timest_real]). *)
+Definition with_real (t : word) (m : Model) : Model :=
+  mkModelOf (m_fd m) (m_vm m) (m_io m) (m_fsys m) (m_proc m) (m_lim m)
+            (mkTimeState (m_clock m) (m_raw m) (m_boot m) t).
 
 (** Hand over the head of the accept queue: the fd table gains the
     accepted socket, the queue advances past the connection just taken,
@@ -6259,37 +6287,50 @@ Definition stream_id_live (fds : list (word * FdEntry)) (id : word) : bool :=
 (** A fresh end, as [unix_create1] leaves a socket and [unix_socketpair]
     then connects it: an empty receive queue, no shutdown bit, the two
     buffer sizes and the file's O_NONBLOCK as the caller decides them,
-    and nothing shown of an error ([RsUnknown]; no peer has closed). *)
+    nothing shown of an error ([RsUnknown]; no peer has closed), and
+    nothing shown of the peer's room. *)
 Definition stream_fresh (nonblock : bool) (sndbuf rcvbuf : Z) : StreamEnd :=
-  mkStreamEnd [] nonblock sndbuf rcvbuf false false RsUnknown.
+  mkStreamEnd [] nonblock sndbuf rcvbuf false false RsUnknown None.
 
 (** The bytes this end has queued for it to read, in [Z]. *)
 Definition se_rx_len (st : StreamEnd) : Z := Z.of_nat (length (se_rx st)).
 
 (** One-field updates.  Rocq has no record-update syntax, so each spells
-    the record whole; they are the only places that do. *)
+    the record whole; they are the only places that do.  [se_set_rx]
+    keeps [se_room_shown] because its one caller that grows the queue
+    goes through [se_push_rx] instead: what is left is a read, which only
+    lowers the peer's [sk_wmem_alloc]. *)
 Definition se_set_rx (st : StreamEnd) (q : list byte) : StreamEnd :=
   mkStreamEnd q (se_nonblock st) (se_sndbuf st) (se_rcvbuf st)
-              (se_shut_rd st) (se_shut_wr st) (se_reset st).
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) (se_room_shown st).
 Definition se_set_nonblock (st : StreamEnd) (b : bool) : StreamEnd :=
   mkStreamEnd (se_rx st) b (se_sndbuf st) (se_rcvbuf st)
-              (se_shut_rd st) (se_shut_wr st) (se_reset st).
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) (se_room_shown st).
 Definition se_set_sndbuf (st : StreamEnd) (v : Z) : StreamEnd :=
   mkStreamEnd (se_rx st) (se_nonblock st) v (se_rcvbuf st)
-              (se_shut_rd st) (se_shut_wr st) (se_reset st).
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) (se_room_shown st).
 Definition se_set_rcvbuf (st : StreamEnd) (v : Z) : StreamEnd :=
   mkStreamEnd (se_rx st) (se_nonblock st) (se_sndbuf st) v
-              (se_shut_rd st) (se_shut_wr st) (se_reset st).
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) (se_room_shown st).
 Definition se_set_reset (st : StreamEnd) (r : ResetState) : StreamEnd :=
   mkStreamEnd (se_rx st) (se_nonblock st) (se_sndbuf st) (se_rcvbuf st)
-              (se_shut_rd st) (se_shut_wr st) r.
+              (se_shut_rd st) (se_shut_wr st) r (se_room_shown st).
+Definition se_set_room_shown (st : StreamEnd) (r : option Z) : StreamEnd :=
+  mkStreamEnd (se_rx st) (se_nonblock st) (se_sndbuf st) (se_rcvbuf st)
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) r.
+
+(** The peer's send queues [bs] here: the queue grows, and what a ppoll
+    showed of the peer's room no longer holds. *)
+Definition se_push_rx (st : StreamEnd) (bs : list byte) : StreamEnd :=
+  mkStreamEnd (se_rx st ++ bs) (se_nonblock st) (se_sndbuf st) (se_rcvbuf st)
+              (se_shut_rd st) (se_shut_wr st) (se_reset st) None.
 
 (** OR shutdown bits into an end: [rd] for RCV_SHUTDOWN, [wr] for
     SEND_SHUTDOWN.  Bits are only ever added -- [unix_shutdown] writes
     [sk_shutdown | mode] -- so this cannot clear one. *)
 Definition se_add_shut (st : StreamEnd) (rd wr : bool) : StreamEnd :=
   mkStreamEnd (se_rx st) (se_nonblock st) (se_sndbuf st) (se_rcvbuf st)
-              (se_shut_rd st || rd) (se_shut_wr st || wr) (se_reset st).
+              (se_shut_rd st || rd) (se_shut_wr st || wr) (se_reset st) (se_room_shown st).
 
 (** HOW MANY BYTES A NON-BLOCKING SEND MAY MOVE, as a relation: [k] bytes
     of an [n]-byte send, onto a peer queue that already holds [q] bytes
@@ -6386,9 +6427,28 @@ Definition stream_wmem_bound (kb : KernelBuild) (q : Z) : Z :=
     bound is below [s] the first skb is surely admitted and a send that
     may not wait moves at least that skb; the model then admits no
     -EAGAIN.  An EMPTY queue has no skb left on it, so [sk_wmem_alloc] is
-    0 there and the first skb is always admitted. *)
-Definition stream_send_may_refuse (kb : KernelBuild) (q s : Z) : bool :=
-  ((0 <? q) && (s <=? stream_wmem_bound kb q))%Z.
+    0 there and the first skb is always admitted.
+
+    NOR WHERE A PPOLL HAS SHOWN THE WRITER WRITABLE since the last send
+    queued here ([StreamEnd.se_room_shown] is [Some s0]) at a [sk_sndbuf]
+    no larger than now.  [unix_writable] answered with
+    [(refcount_read(&sk->sk_wmem_alloc) << 2) <= sk_sndbuf], and the
+    refcount is one more than [sk_wmem_alloc_get(sk)], so then
+    [sk_wmem_alloc_get(sk) < s0 / 4 <= s0 <= s]: the same counters the
+    send's own test reads, which nothing has raised since, put the first
+    skb past [sock_alloc_send_pskb] (net/core/sock.c), and
+    [unix_stream_sendmsg]'s first skb is at least one byte
+    ([(sk_sndbuf >> 1) - 64] with [sk_sndbuf] at least [SOCK_MIN_SNDBUF],
+    net/unix/af_unix.c).  A stream send reads nothing of the peer's
+    receive queue. *)
+Definition stream_room_shown_b (shown : option Z) (s : Z) : bool :=
+  match shown with
+  | Some s0 => (s0 <=? s)%Z
+  | None => false
+  end.
+
+Definition stream_send_may_refuse (kb : KernelBuild) (q s : Z) (shown : option Z) : bool :=
+  ((0 <? q) && (s <=? stream_wmem_bound kb q) && negb (stream_room_shown_b shown s))%Z.
 
 (** A BLOCKING SEND THAT CANNOT WAIT: one skb carries all [n] bytes and
     the queue is empty, so the one [sock_alloc_send_pskb] is admitted and
@@ -7892,7 +7952,7 @@ Definition init_model (reserved : list (word * word)) (brk0 mbase sp : word)
        (in_abort_terminal inp) [] false (in_channel_reader inp)
        (sigpipe_action_at_exec (in_sigpipe_default inp)) (in_sigpipe_terminal inp))
     (mkLimState None (in_nofile inp))
-    (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
+    (mkTimeState (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0) (Z_to_bv 64 0)).
 
 (** THE CHAIN THIS REPLACED, kept only so that the claim above — that
     the flattening changes the term's shape and not its meaning — is a
@@ -11507,3 +11567,291 @@ Arguments m_raw : simpl never.
 Arguments with_raw : simpl never.
 Arguments m_boot : simpl never.
 Arguments with_boot : simpl never.
+
+Lemma m_real_with_fds : forall (v : list (word * FdEntry)) (m : Model),
+  m_real (with_fds v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_fds : model.
+
+Lemma m_real_with_vmmaps : forall (v : VmMaps) (m : Model),
+  m_real (with_vmmaps v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_vmmaps : model.
+
+Lemma m_real_with_stdin : forall (v : InputStream) (m : Model),
+  m_real (with_stdin v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_stdin : model.
+
+Lemma m_real_with_urandom : forall (v : InputStream) (m : Model),
+  m_real (with_urandom v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_urandom : model.
+
+Lemma m_real_with_fs : forall (v : Fs.Fs) (m : Model),
+  m_real (with_fs v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_fs : model.
+
+Lemma m_real_with_halted : forall (v : word) (m : Model),
+  m_real (with_halted v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_halted : model.
+
+Lemma m_real_with_tid : forall (v : word) (m : Model),
+  m_real (with_tid v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_tid : model.
+
+Lemma m_real_with_rlimit_core : forall (v : list byte) (m : Model),
+  m_real (with_rlimit_core v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_rlimit_core : model.
+
+Lemma m_real_with_clock : forall (v : word) (m : Model),
+  m_real (with_clock v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_clock : model.
+
+Lemma m_real_with_creds : forall (v : Creds) (m : Model),
+  m_real (with_creds v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_creds : model.
+
+Lemma m_real_with_net : forall (v : NetQueue) (m : Model),
+  m_real (with_net v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_net : model.
+
+Lemma m_real_with_pipes : forall (v : list (word * PipeBuf)) (m : Model),
+  m_real (with_pipes v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_pipes : model.
+
+Lemma m_real_with_sigmask : forall (v : word) (m : Model),
+  m_real (with_sigmask v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_sigmask : model.
+
+Lemma m_real_with_nofile : forall (v : word) (m : Model),
+  m_real (with_nofile v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_nofile : model.
+
+Lemma m_real_with_utsname : forall (v : list byte) (m : Model),
+  m_real (with_utsname v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_utsname : model.
+
+Lemma m_real_with_abort_terminal : forall (v : bool) (m : Model),
+  m_real (with_abort_terminal v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_abort_terminal : model.
+
+Lemma m_real_with_killed : forall (v : word) (m : Model),
+  m_real (with_killed v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_killed : model.
+
+Lemma m_real_with_boot : forall (v : word) (m : Model),
+  m_real (with_boot v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_boot : model.
+
+Lemma m_real_with_setsid_succeeded : forall (m : Model),
+  m_real (with_setsid_succeeded m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_setsid_succeeded : model.
+
+Lemma m_real_with_sigaltstack_installed : forall (m : Model),
+  m_real (with_sigaltstack_installed m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_sigaltstack_installed : model.
+
+Lemma m_real_with_sigabrt_pending : forall (m : Model),
+  m_real (with_sigabrt_pending m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_sigabrt_pending : model.
+
+Lemma m_real_with_statpin : forall (p : Fs.path) (bs : list byte) (m : Model),
+  m_real (with_statpin p bs m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_statpin : model.
+
+Lemma m_real_with_raw : forall (v : word) (m : Model),
+  m_real (with_raw v m) = m_real m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_raw : model.
+
+Lemma m_real_with_real : forall (v : word) (m : Model),
+  m_real (with_real v m) = v.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_real_with_real : model.
+
+Lemma m_kernel_with_real : forall (v : word) (m : Model),
+  m_kernel (with_real v m) = m_kernel m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_kernel_with_real : model.
+
+Lemma m_fds_with_real : forall (v : word) (m : Model),
+  m_fds (with_real v m) = m_fds m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_fds_with_real : model.
+
+Lemma m_vmmaps_with_real : forall (v : word) (m : Model),
+  m_vmmaps (with_real v m) = m_vmmaps m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_vmmaps_with_real : model.
+
+Lemma m_stdin_with_real : forall (v : word) (m : Model),
+  m_stdin (with_real v m) = m_stdin m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_stdin_with_real : model.
+
+Lemma m_urandom_with_real : forall (v : word) (m : Model),
+  m_urandom (with_real v m) = m_urandom m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_urandom_with_real : model.
+
+Lemma m_fs_with_real : forall (v : word) (m : Model),
+  m_fs (with_real v m) = m_fs m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_fs_with_real : model.
+
+Lemma m_halted_with_real : forall (v : word) (m : Model),
+  m_halted (with_real v m) = m_halted m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_halted_with_real : model.
+
+Lemma m_tid_with_real : forall (v : word) (m : Model),
+  m_tid (with_real v m) = m_tid m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_tid_with_real : model.
+
+Lemma m_rlimit_core_with_real : forall (v : word) (m : Model),
+  m_rlimit_core (with_real v m) = m_rlimit_core m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_rlimit_core_with_real : model.
+
+Lemma m_creds_with_real : forall (v : word) (m : Model),
+  m_creds (with_real v m) = m_creds m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_creds_with_real : model.
+
+Lemma m_net_with_real : forall (v : word) (m : Model),
+  m_net (with_real v m) = m_net m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_net_with_real : model.
+
+Lemma m_conn_ix_with_real : forall (v : word) (m : Model),
+  m_conn_ix (with_real v m) = m_conn_ix m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_conn_ix_with_real : model.
+
+Lemma m_setsid_succeeded_with_real : forall (v : word) (m : Model),
+  m_setsid_succeeded (with_real v m) = m_setsid_succeeded m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_setsid_succeeded_with_real : model.
+
+Lemma m_pipes_with_real : forall (v : word) (m : Model),
+  m_pipes (with_real v m) = m_pipes m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_pipes_with_real : model.
+
+Lemma m_sigmask_with_real : forall (v : word) (m : Model),
+  m_sigmask (with_real v m) = m_sigmask m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigmask_with_real : model.
+
+Lemma m_sigaltstack_installed_with_real : forall (v : word) (m : Model),
+  m_sigaltstack_installed (with_real v m) = m_sigaltstack_installed m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigaltstack_installed_with_real : model.
+
+Lemma m_nofile_with_real : forall (v : word) (m : Model),
+  m_nofile (with_real v m) = m_nofile m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_nofile_with_real : model.
+
+Lemma m_utsname_with_real : forall (v : word) (m : Model),
+  m_utsname (with_real v m) = m_utsname m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_utsname_with_real : model.
+
+Lemma m_statpins_with_real : forall (v : word) (m : Model),
+  m_statpins (with_real v m) = m_statpins m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_statpins_with_real : model.
+
+Lemma m_killed_with_real : forall (v : word) (m : Model),
+  m_killed (with_real v m) = m_killed m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_killed_with_real : model.
+
+Lemma m_sigabrt_pending_with_real : forall (v : word) (m : Model),
+  m_sigabrt_pending (with_real v m) = m_sigabrt_pending m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigabrt_pending_with_real : model.
+
+Lemma m_abort_terminal_with_real : forall (v : word) (m : Model),
+  m_abort_terminal (with_real v m) = m_abort_terminal m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_abort_terminal_with_real : model.
+
+Lemma m_clock_with_real : forall (v : word) (m : Model),
+  m_clock (with_real v m) = m_clock m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_clock_with_real : model.
+
+Lemma m_vm_lazy_with_real : forall (v : word) (m : Model),
+  m_vm_lazy (with_real v m) = m_vm_lazy m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_vm_lazy_with_real : model.
+
+Lemma m_vm_materialized_with_real : forall (v : word) (m : Model),
+  m_vm_materialized (with_real v m) = m_vm_materialized m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_vm_materialized_with_real : model.
+
+Lemma m_vdso_with_real : forall (v : word) (m : Model),
+  m_vdso (with_real v m) = m_vdso m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_vdso_with_real : model.
+
+Lemma m_channel_reader_with_real : forall (v : word) (m : Model),
+  m_channel_reader (with_real v m) = m_channel_reader m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_channel_reader_with_real : model.
+
+Lemma m_sigpipe_pending_with_real : forall (v : word) (m : Model),
+  m_sigpipe_pending (with_real v m) = m_sigpipe_pending m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigpipe_pending_with_real : model.
+
+Lemma m_sigpipe_terminal_with_real : forall (v : word) (m : Model),
+  m_sigpipe_terminal (with_real v m) = m_sigpipe_terminal m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigpipe_terminal_with_real : model.
+
+Lemma m_sigpipe_action_with_real : forall (v : word) (m : Model),
+  m_sigpipe_action (with_real v m) = m_sigpipe_action m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_sigpipe_action_with_real : model.
+
+Lemma m_has_children_with_real : forall (v : word) (m : Model),
+  m_has_children (with_real v m) = m_has_children m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_has_children_with_real : model.
+
+Lemma m_boot_with_real : forall (v : word) (m : Model),
+  m_boot (with_real v m) = m_boot m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_boot_with_real : model.
+
+Lemma m_raw_with_real : forall (v : word) (m : Model),
+  m_raw (with_real v m) = m_raw m.
+Proof. reflexivity. Qed.
+#[export] Hint Rewrite m_raw_with_real : model.
+
+Arguments m_real : simpl never.
+Arguments with_real : simpl never.

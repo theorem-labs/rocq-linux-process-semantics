@@ -188,7 +188,7 @@ Definition witness_stream_send (id : word) (side : bool) (st : StreamEnd)
         Ok (with_copyins (ledger (Z.to_nat k)) (mkEffect (Z_to_bv 64 k) [] []))
            (with_fds (fd_insert (m_fds m) pfd
                         (FdStream id (negb side)
-                           (se_set_rx pst (se_rx pst ++ firstn (Z.to_nat k) bs)))) m)
+                           (se_push_rx pst (firstn (Z.to_nat k) bs)))) m)
            [] in
       if nonblock then sent c
       else if stream_send_fits_one q s n then sent n
@@ -225,7 +225,7 @@ Proof.
       apply Z.eqb_neq in Hn0.
       assert (Hs2 : (0 <= s / 2)%Z) by (apply Z.div_pos; lia).
       unfold stream_send_ok, c. lia. }
-    destruct (stream_send_may_refuse (m_kernel m) q s); cbv beta iota; [apply alt_r|];
+    destruct (stream_send_may_refuse (m_kernel m) q s (se_room_shown pst)); cbv beta iota; [apply alt_r|];
       (eapply bind_step; [apply (choose_ok _ c); exact Hok|]); cbv beta;
       (eapply bind_step; [apply modify_ok|]);
       (apply record_copyins_ok_empty; [reflexivity|apply pure_ok]).

@@ -19,7 +19,7 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
 (** gettimeofday: the witness reports the epoch — [tv_sec = 0],
     [tv_usec = 0].  A wall-clock reading is constrained against nothing
     the model remembers, so one constant serves every input and every
-    model state, and the witness moves no state at all. *)
+    model state; the witness records it, as the spec does. *)
 Definition timeval_zero : list byte :=
   Z_to_le_bytes 8 0 ++ Z_to_le_bytes 8 0.
 
@@ -33,7 +33,8 @@ Definition gettimeofday_witness (tv tz : word) (i : SyscallInput)
            if negb (access_okb tv 8) then ret_outcome (errno_ret EFAULT) m
            else Unmodeled
        | Some _ =>
-           Ok (mkEffect (Z_to_bv 64 0) [(tv, timeval_zero)] []) m []
+           Ok (mkEffect (Z_to_bv 64 0) [(tv, timeval_zero)] [])
+              (with_real (Z_to_bv 64 (timeval_low_ns timeval_zero)) m) []
        end.
 
 Lemma gettimeofday_witness_ok : forall i tv tz m,
@@ -49,5 +50,6 @@ Proof.
       unfold err_ret, ret_only, ret_outcome. apply pure_ok. }
   eapply bind_step.
   { apply (choose_ok _ timeval_zero). vm_compute. reflexivity. }
+  eapply bind_step; [apply modify_ok|].
   apply pure_ok.
 Qed.

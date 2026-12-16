@@ -64,8 +64,9 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
     THERE IS NO GATE ON THE MODEL'S CLOCK EITHER.  A sleep whose
     deadline would leave [ktime_t] is one Linux serves at a saturated
     deadline rather than refusing, so
-    [Kernel.Time.Hrtimer.nanosleep_clock] clamps and this acceptor
-    reads [m] only to compute the new clock.  That is why the two
+    [Kernel.Time.Hrtimer.nanosleep_clock] and
+    [Kernel.Time.Hrtimer.clocks_after_timeout] clamp, and this acceptor
+    reads [m] only to compute the new clocks.  That is why the two
     declines that remain — a request and an [rmtp] that [access_ok]
     admits and that are not wholly mapped — are decided without it,
     and why they are the only ones. *)
@@ -85,7 +86,7 @@ Definition check_nanosleep (i : SyscallInput) (rqtp rmtp : word)
         (match eff with
          | mkEffectU r [] [] [] [] _ =>
              if bv_eqb r (Z_to_bv 64 0)
-             then CheckOk (with_clock (nanosleep_clock (m_clock m) req []) m) []
+             then CheckOk (clocks_after_timeout (timespec_ktime req) m) []
              else if bv_eqb r (errno_ret EINTR) then CheckOk m []
              else CheckReject
          | _ => CheckReject
@@ -99,7 +100,7 @@ Definition check_nanosleep (i : SyscallInput) (rqtp rmtp : word)
               (match eff with
                | mkEffectU r [] [] [] [] _ =>
                    if bv_eqb r (Z_to_bv 64 0)
-                   then CheckOk (with_clock (nanosleep_clock (m_clock m) req []) m) []
+                   then CheckOk (clocks_after_timeout (timespec_ktime req) m) []
                    else if bv_eqb r (errno_ret EFAULT) then CheckOk m []
                    else CheckReject
                | _ => CheckReject
@@ -110,13 +111,14 @@ Definition check_nanosleep (i : SyscallInput) (rqtp rmtp : word)
             (match eff with
              | mkEffectU r [] [] [] [] _ =>
                  if bv_eqb r (Z_to_bv 64 0)
-                 then CheckOk (with_clock (nanosleep_clock (m_clock m) req []) m) []
+                 then CheckOk (clocks_after_timeout (timespec_ktime req) m) []
                  else CheckReject
              | mkEffectU r [(a, rem)] [] [] [] _ =>
                  if bv_eqb r (errno_ret EINTR) && bv_eqb a rmtp
                     && nanosleep_rem_ok_b rem
                  then CheckOk
-                        (with_clock (nanosleep_clock (m_clock m) req rem) m) []
+                        (with_boot (nanosleep_clock (m_boot m) req rem)
+                           (with_clock (nanosleep_clock (m_clock m) req rem) m)) []
                  else CheckReject
              | _ => CheckReject
              end)
@@ -244,6 +246,7 @@ Proof.
       apply bv_eqb_eq in Hr. apply bv_eqb_eq in Ha. subst.
       apply alt_r.
       eapply bind_ok0; [apply (choose_ok _ rem); exact Hrem|].
+      eapply bind_ok0; [apply modify_ok|].
       eapply bind_ok0; [apply modify_ok|]. apply pure_ok.
 Qed.
 

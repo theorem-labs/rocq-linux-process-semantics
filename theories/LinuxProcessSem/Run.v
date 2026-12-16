@@ -2809,6 +2809,7 @@ Local Ltac keeps_lazy_in H :=
   cbv beta iota delta [bind pure input get_model choose unmodeled alt modify set_clock
     set_raw set_boot
     LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.monotone_read
+    LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.realtime_read
     LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall.err_ret
     LinuxProcessSemantics.LinuxProcessSem.Sys.Syscall.ret_only
     LinuxProcessSemantics.LinuxProcessSem.Sys.Kernel.Time.PosixTimers.clock_gettime_spec

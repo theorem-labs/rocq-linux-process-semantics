@@ -45,9 +45,24 @@ Definition monotone_read_witness (last : Model -> word)
               (save (Z_to_bv 64 (timespec_ns bs)) m) []
        end.
 
+(** [Kernel.Time.PosixTimers.realtime_read]'s witness: the epoch,
+    recorded.  [realtime_ok_b] relates a reading to nothing, so the
+    smallest normalized timespec is always admissible. *)
+Definition realtime_read_witness (tp : word) (i : SyscallInput) (m : Model)
+    : outcome SyscallEffect :=
+  match copy_bytes_map (in_wmem i) tp 16 with
+  | None =>
+      if negb (access_okb tp 16) then ret_outcome (errno_ret EFAULT) m
+      else Unmodeled                               (* unwritable destination *)
+  | Some _ =>
+      Ok (mkEffect (Z_to_bv 64 0) [(tp, clock_gettime_bytes 0)] [])
+         (with_real (Z_to_bv 64 (timespec_ns (clock_gettime_bytes 0))) m) []
+  end.
+
 Definition clock_gettime_witness (clkid tp : word) (i : SyscallInput)
     (m : Model) : outcome SyscallEffect :=
-  if clockid_percall_b clkid then
+  if Z.eqb (bv_unsigned clkid) CLOCK_REALTIME then realtime_read_witness tp i m
+  else if clockid_percall_b clkid then
     (* a per-call id reads 0 ns: [realtime_ok_b] relates a reading to
        nothing, so the smallest normalized timespec is always
        admissible and the witness needs no model state at all. *)
@@ -153,10 +168,31 @@ Proof.
   apply pure_ok.
 Qed.
 
+Lemma realtime_read_witness_ok : forall i tp m,
+  realtime_read tp i m (realtime_read_witness tp i m).
+Proof.
+  intros. unfold realtime_read, realtime_read_witness.
+  eapply bind_step; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hw0.
+  2:{ cbv iota. destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota;
+        [|apply unmodeled_intro].
+      unfold err_ret, ret_only, ret_outcome. apply pure_ok. }
+  destruct (clock_gettime_bytes_ns 0) as [Hns0 [Hnsec0 Hlen0]];
+    [unfold CLOCK_NS_ENVELOPE; lia|].
+  eapply bind_step.
+  { apply (choose_ok _ (clock_gettime_bytes 0)).
+    unfold realtime_ok_b. rewrite Hlen0, Hns0, Hnsec0. cbn [Nat.eqb].
+    reflexivity. }
+  eapply bind_step; [apply modify_ok|].
+  apply pure_ok.
+Qed.
+
 Lemma clock_gettime_witness_ok : forall i clkid tp m,
   clock_gettime_spec clkid tp i m (clock_gettime_witness clkid tp i m).
 Proof.
   intros. unfold clock_gettime_spec, clock_gettime_witness.
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_REALTIME) eqn:Hrl.
+  { apply realtime_read_witness_ok. }
   destruct (clockid_percall_b clkid) eqn:Hrt.
   { eapply bind_step; [apply input_ok|]. cbv beta.
     destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hw0.

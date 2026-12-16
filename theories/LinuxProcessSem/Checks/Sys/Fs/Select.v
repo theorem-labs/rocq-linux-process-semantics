@@ -517,7 +517,8 @@ Definition check_pselect6 (i : SyscallInput) (n32 inp outp exp tsp sig : word)
   | None => CheckUnmodeled
   | Some pa =>
       check_pselect_answer pa (pselect6_rd i m n32 inp outp exp)
-        (pselect6_reads i n32 inp outp exp tsp sig) (fun _ m0 => m0) eff m
+        (pselect6_reads i n32 inp outp exp tsp sig)
+        (pselect_waited (pselect_timeout (in_mem i) tsp) pa) eff m
   end.
 
 (** Reading the syscall input and the model off the head of a spec. *)
@@ -780,7 +781,8 @@ Definition check_ppoll (i : SyscallInput) (ufds nfds tsp sig sigsetsize : word)
   | None => CheckUnmodeled
   | Some pa =>
       check_pselect_answer pa (ppoll_rd i m ufds nfds)
-        (ppoll_reads i m ufds nfds tsp sig sigsetsize) (ppoll_rec pa) eff m
+        (ppoll_reads i m ufds nfds tsp sig sigsetsize)
+        (ppoll_rec (pselect_timeout (in_mem i) tsp) pa) eff m
   end.
 
 Lemma check_ppoll_sound_ok :

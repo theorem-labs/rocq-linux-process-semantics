@@ -16,9 +16,9 @@ Open Scope bv_scope.
 From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
   Prelude Uaccess.
 
-(** clock_gettime: CLOCK_MONOTONIC, CLOCK_PROCESS_CPUTIME_ID or one of
-    the per-call ids ([Kernel.Time.PosixTimers.clockid_percall_b] —
-    CLOCK_REALTIME and the raw, coarse and boottime ids), only a fully
+(** clock_gettime: CLOCK_MONOTONIC, CLOCK_PROCESS_CPUTIME_ID, CLOCK_REALTIME
+    or one of the per-call ids ([Kernel.Time.PosixTimers.clockid_percall_b]
+    — the two coarse ids), only a fully
     writable 16-byte destination, and only a reading
     [Kernel.Time.PosixTimers.timespec_ok_b] (respectively
     [Kernel.Time.PosixTimers.realtime_ok_b],
@@ -31,7 +31,7 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
     [State.copy_bytes_map], as [Kernel.Time.PosixTimers.clock_gettime_spec]
     asks it.
 
-    The three arms differ in three places, and each is the point.  Only
+    The arms differ in three places, and each is the point.  Only
     the monotonic arm tests an envelope on [m_clock], because it is the
     only one that reads it, and only it answers
     [CheckOk (with_clock ...) ...] rather than [CheckOk m] — an
@@ -39,7 +39,8 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Sys Require Export
     the model where it was.  Those two are then separated by the
     predicate alone.  [CLOCK_MONOTONIC_RAW] and [CLOCK_BOOTTIME] take the
     monotonic arm's shape against their own fields, through
-    [check_monotone_read]. *)
+    [check_monotone_read], and CLOCK_REALTIME the per-call shape with its
+    reading recorded, through [check_realtime_read]. *)
 
 (** [Kernel.Time.PosixTimers.monotone_read] as an acceptor: the
     monotonic arm of [check_clock_gettime] below, read against [last] and
@@ -153,9 +154,107 @@ Proof.
   - destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *;
       [inv_ok|reflexivity].
 Qed.
+
+(** [Kernel.Time.PosixTimers.realtime_read] as an acceptor. *)
+Definition check_realtime_read (i : SyscallInput) (tp : word)
+    (eff : SyscallEffect) (m : Model) : check_result :=
+  match copy_bytes_map (in_wmem i) tp 16 with
+  | None =>
+      if negb (access_okb tp 16)
+      then check_ret_only eff (errno_ret EFAULT) m []
+      else CheckUnmodeled
+  | Some _ =>
+      match eff with
+      | mkEffectU r [(a, bs)] [] [] [] [] =>
+          if bv_eqb r (Z_to_bv 64 0) && bv_eqb a tp && realtime_ok_b bs
+          then CheckOk (with_real (Z_to_bv 64 (timespec_ns bs)) m) []
+          else CheckReject
+      | _ => CheckReject
+      end
+  end.
+
+Lemma check_realtime_read_sound_ok : forall i tp eff m m' evs,
+  check_realtime_read i tp eff m = CheckOk m' evs ->
+  realtime_read tp i m (Ok eff m' evs).
+Proof.
+  intros i tp [ret ws zs us cs copyins] m m' evs H.
+  unfold check_realtime_read in H. unfold realtime_read.
+  eapply bind_ok0; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst; cbv iota.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in H |- *;
+        [|discriminate].
+      apply check_ret_only_ok_iff in H as (Heq & -> & ->).
+      inversion Heq; subst. apply pure_ok. }
+  destruct ws as [|[a bs] ws']; [discriminate|].
+  destruct ws' as [|? ?]; [|discriminate].
+  destruct zs as [|? ?]; [|discriminate].
+  destruct us as [|? ?]; [|discriminate].
+  destruct cs as [|? ?]; [|discriminate].
+  destruct copyins as [|? ?]; [|discriminate].
+  destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
+            && realtime_ok_b bs) eqn:Hok; [|discriminate].
+  inversion H; clear H; subst.
+  apply andb_true_iff in Hok as [Hok1 Hts].
+  apply andb_true_iff in Hok1 as [Hr Ha].
+  apply bv_eqb_eq in Hr. apply bv_eqb_eq in Ha. subst.
+  eapply bind_ok0; [apply (choose_ok _ bs); exact Hts|].
+  eapply bind_ok0; [apply modify_ok|].
+  apply pure_ok.
+Qed.
+
+Lemma check_realtime_read_sound_unmodeled : forall i tp eff m,
+  check_realtime_read i tp eff m = CheckUnmodeled ->
+  realtime_read tp i m Unmodeled.
+Proof.
+  intros i tp [ret ws zs us cs copyins] m H.
+  unfold check_realtime_read in H. unfold realtime_read.
+  eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst; cbv iota.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in H |- *;
+        [now apply check_ret_only_no_unmodeled in H|apply unmodeled_intro]. }
+  exfalso. cbv iota in H.
+  destruct ws as [|[a bs] ws']; [discriminate|].
+  destruct ws' as [|? ?]; [|discriminate].
+  destruct zs as [|? ?]; [|discriminate].
+  destruct us as [|? ?]; [|discriminate].
+  destruct cs as [|? ?]; [|discriminate].
+  destruct copyins as [|? ?]; [|discriminate].
+  destruct (bv_eqb ret (Z_to_bv 64 0) && bv_eqb a tp
+            && realtime_ok_b bs); discriminate.
+Qed.
+
+Lemma check_realtime_read_complete_ok : forall i tp eff m m' evs,
+  realtime_read tp i m (Ok eff m' evs) ->
+  check_realtime_read i tp eff m = CheckOk m' evs.
+Proof.
+  intros i tp eff m m' evs H.
+  unfold realtime_read in H. unfold check_realtime_read.
+  sys_unfold; inv_ok.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst;
+    cbv iota in *; inv_ok.
+  2:{ destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *; inv_ok.
+      now apply check_ret_only_ok_iff. }
+  cbv iota. bool_true. reflexivity.
+Qed.
+
+Lemma check_realtime_read_complete_unmodeled : forall i tp m eff,
+  realtime_read tp i m Unmodeled ->
+  check_realtime_read i tp eff m = CheckUnmodeled.
+Proof.
+  intros i tp m eff H.
+  unfold realtime_read in H. unfold check_realtime_read.
+  sys_unfold; inv_ok.
+  destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst;
+    cbv iota in *.
+  - inv_ok.
+  - destruct (negb (access_okb tp 16)) eqn:Ho; cbv iota in *;
+      [inv_ok|reflexivity].
+Qed.
+
 Definition check_clock_gettime (i : SyscallInput) (clkid tp : word)
     (eff : SyscallEffect) (m : Model) : check_result :=
-  if clockid_percall_b clkid then
+  if Z.eqb (bv_unsigned clkid) CLOCK_REALTIME then check_realtime_read i tp eff m
+  else if clockid_percall_b clkid then
     match copy_bytes_map (in_wmem i) tp 16 with
     | None =>
         if negb (access_okb tp 16)
@@ -215,6 +314,8 @@ Lemma check_clock_gettime_sound_ok : forall i clkid tp eff m m' evs,
 Proof.
   intros i clkid tp [ret ws zs us cs copyins] m m' evs H.
   unfold check_clock_gettime in H. unfold clock_gettime_spec.
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_REALTIME) eqn:Hrl; cbv iota in H |- *.
+  { exact (check_realtime_read_sound_ok _ _ _ _ _ _ H). }
   destruct (clockid_percall_b clkid) eqn:Hrt; cbv iota.
   { destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst0; cbv iota in H.
     2:{ destruct (negb (access_okb tp 16)) eqn:Ho; [|discriminate].
@@ -304,6 +405,8 @@ Lemma check_clock_gettime_sound_unmodeled : forall i clkid tp eff m,
 Proof.
   intros i clkid tp [ret ws zs us cs copyins] m H.
   unfold check_clock_gettime in H. unfold clock_gettime_spec.
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_REALTIME) eqn:Hrl; cbv iota in H |- *.
+  { exact (check_realtime_read_sound_unmodeled _ _ _ _ H). }
   destruct (clockid_percall_b clkid) eqn:Hrt; cbv iota.
   { eapply bind_unmodeled2; [apply input_ok|]. cbv beta.
     destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst0; cbv iota.
@@ -365,6 +468,8 @@ Lemma check_clock_gettime_complete_ok : forall i clkid tp eff m m' evs,
 Proof.
   intros i clkid tp eff m m' evs H.
   unfold clock_gettime_spec in H. unfold check_clock_gettime.
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_REALTIME) eqn:Hrl; cbv iota in *.
+  { exact (check_realtime_read_complete_ok _ _ _ _ _ _ H). }
   destruct (clockid_percall_b clkid) eqn:Hrt;
     cbv iota in *; sys_unfold; inv_ok.
   { destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst0;
@@ -402,6 +507,8 @@ Lemma check_clock_gettime_complete_unmodeled : forall i clkid tp m eff,
 Proof.
   intros i clkid tp m eff H.
   unfold clock_gettime_spec in H. unfold check_clock_gettime.
+  destruct (Z.eqb (bv_unsigned clkid) CLOCK_REALTIME) eqn:Hrl; cbv iota in *.
+  { exact (check_realtime_read_complete_unmodeled _ _ _ _ H). }
   destruct (clockid_percall_b clkid) eqn:Hrt;
     cbv iota in *; sys_unfold; inv_ok.
   { destruct (copy_bytes_map (in_wmem i) tp 16) eqn:Hdst0;

@@ -22,8 +22,8 @@ From LinuxProcessSemantics.LinuxProcessSem.Checks.Witness Require Export
     interrupted arm, whose remainder would have to be constructed, is
     never needed to show the spec is receptive.
 
-    It reads the model only to compute the new clock: there is no gate
-    on [m_clock] to re-play, [Kernel.Time.Hrtimer.nanosleep_clock]
+    It reads the model only to compute the new clocks: there is no gate
+    on them to re-play, [Kernel.Time.Hrtimer.clocks_after_timeout]
     clamping a saturating deadline rather than the spec declining it,
     and none on the request's seconds field either — a [tv_sec] at or
     above [Uapi.KTIME_SEC_MAX] is a sleep toward [Uapi.KTIME_MAX] and
@@ -50,7 +50,7 @@ Definition nanosleep_witness (rqtp rmtp : word) (i : SyscallInput)
       else
         let done :=
           Ok (with_copyins [(rqtp, 16%nat)] (mkEffect (Z_to_bv 64 0) [] []))
-             (with_clock (nanosleep_clock (m_clock m) req []) m) [] in
+             (clocks_after_timeout (timespec_ktime req) m) [] in
         if w_is0 rmtp then done
         else match copy_bytes_map (in_wmem i) rmtp 16 with
              | None =>
