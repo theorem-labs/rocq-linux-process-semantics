@@ -24,7 +24,8 @@ jobs:
   #   build    (the Rocq lanes and `opam install`) is false only when every
   #            changed path is *.md, LICENSE or one of the review workflow's
   #            own files below. Every other .github/ file stays an input:
-  #            the lanes run .github/check_assumptions.py.
+  #            the lanes run .github/check_assumptions.py and
+  #            .github/laws_check.py.
   #   review   (the review workflow's tests) is true when one of the review
   #            workflow's own files changed: .github/workflows/review.yml,
   #            .github/test_review.py, .github/test_screen.py,
@@ -233,6 +234,9 @@ jobs:
             endGroup
             startGroup "Kernel-check and audit assumptions of the example proofs"
               opam exec -- python3 .github/check_assumptions.py
+            endGroup
+            startGroup "Audit assumptions of the clock laws and their controls"
+              opam exec -- python3 .github/laws_check.py
             endGroup
             startGroup "Test elf-snapshot"
               python3 tools/test_elf_snapshot.py

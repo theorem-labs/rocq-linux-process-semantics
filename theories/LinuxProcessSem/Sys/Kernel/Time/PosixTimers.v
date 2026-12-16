@@ -107,10 +107,11 @@ Definition timespec_ok_b (bs : list byte) (prev : word) : bool :=
     monotonic clock reads advances the clock by at least 1 ns within
     that many instructions.  On riscv the clocksource is the [time] CSR
     ([riscv_clocksource], drivers/clocksource/timer-riscv.c, Linux
-    v6.18.46), which counts at the rate the device tree's
-    [timebase-frequency] gives.  A count of readings rather than of
-    instructions keeps the instruction step from touching the model
-    ([State.TimeState.timest_clock_age]). *)
+    v6.18.46), which counts at the firmware's timebase (DT
+    [timebase-frequency], or ACPI RHCT [time_base_freq]; [time_init] in
+    arch/riscv/kernel/time.c reads one or the other).  A count of
+    readings rather than of instructions keeps the instruction step
+    from touching the model ([State.TimeState.timest_clock_age]). *)
 Definition clock_spin_due_b (prev age : word) : bool :=
   (clock_age_cap <=? bv_unsigned age)%Z && (bv_unsigned prev <? KTIME_MAX)%Z.
 
