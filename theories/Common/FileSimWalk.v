@@ -271,6 +271,10 @@ Lemma open_model_urandom : forall m fd fe ofs,
   m_urandom (open_model m fd fe ofs) = m_urandom m.
 Proof. intros m fd fe [f|]; unfold open_model; [|destruct (entry_dev_kind fe)]; reflexivity. Qed.
 
+Lemma open_model_nofile : forall m fd fe ofs,
+  m_nofile (open_model m fd fe ofs) = m_nofile m.
+Proof. intros m fd fe [f|]; unfold open_model; [|destruct (entry_dev_kind fe)]; reflexivity. Qed.
+
 Lemma open_model_halted : forall m fd fe ofs,
   m_halted (open_model m fd fe ofs) = m_halted m.
 Proof. intros m fd fe [f|]; unfold open_model; [|destruct (entry_dev_kind fe)]; reflexivity. Qed.
@@ -279,9 +283,9 @@ Lemma open_model_lazy : forall m fd fe ofs,
   m_vm_lazy (open_model m fd fe ofs) = m_vm_lazy m.
 Proof. intros m fd fe [f|]; unfold open_model; [|destruct (entry_dev_kind fe)]; reflexivity. Qed.
 
-(** A pathname that reaches the walk: not empty, and its NUL within
-    PATH_MAX ([Open.openat_body_spec] answers the other two before any
-    lookup). *)
+(** A pathname that passes [getname]: not empty, and its NUL within
+    PATH_MAX.  The descriptor must also fit below RLIMIT_NOFILE for the
+    walk to start. *)
 Definition op_walked (p : Fs.path) : bool :=
   negb (path_eqb p []) && Nat.ltb (length p) path_max.
 
@@ -464,6 +468,54 @@ Proof.
         rewrite Heq, eff_ret_copyins_mk, alloc_fd_not_error_b in HT. exact HT.
 Qed.
 
+(** After [getname], a descriptor at or above the soft limit sends the
+    program down its error path before any lookup. *)
+Lemma tfo_open_emfile_rec : forall regs pc mem model p (U : (word * Fs.Fs) -> Prop),
+  bv_unsigned (getr regs 17) = 56%Z ->
+  modeled_open_flags (reg_get regs 12) = true ->
+  read_cstr (mrb segs mem) (reg_get regs 11) = CstrOk p ->
+  path_eqb p [] = false ->
+  bv_ltu (alloc_fd (m_fds model)) (m_nofile model) = false ->
+  m_halted model = None ->
+  m_vm_lazy model = [] ->
+  (forall r, addr_is_error_b r = true ->
+     to_fout segs (mkst (regupd regs 10 r) (v_addi pc 4) mem (seg_rom segs)) model U) ->
+  to_fout segs {| ms_regs := regs; ms_fregs := fp_regs; ms_pc_val := pc;
+                  ms_svc_pending := Some (getr regs 17);
+                  ms_resv := None; ms_fcsr := fp_csr; ms_mem := mem; ms_rom := seg_rom segs |}
+          model U.
+Proof.
+  intros regs pc mem model p U H17 Hfl Hpath Hpe Hlim Hh Hlazy Herr.
+  set (ms := {| ms_regs := regs; ms_fregs := fp_regs; ms_pc_val := pc;
+                ms_svc_pending := Some (getr regs 17);
+                ms_resv := None; ms_fcsr := fp_csr; ms_mem := mem; ms_rom := seg_rom segs |}).
+  assert (Hem : addr_is_error_b (errno_ret EMFILE) = true)
+    by (apply errno_ret_error_b; cbv [EMFILE]; lia).
+  apply (tfo_sys_signed ms model (getr regs 17) (ms_gpr ms 1) (open_copyins ms)
+           (fun eff => check_ret_only eff (errno_ret EMFILE) model [])
+           (fun _ => model) false U U U).
+  - reflexivity.
+  - exact Hh.
+  - exact Hlazy.
+  - apply (openat_emfile_check segs ms (getr regs 17) model p H17).
+    + unfold ms. rewrite record_gpr, arg_reg_2. exact Hfl.
+    + unfold ms. rewrite record_gpr, arg_reg_1.
+      rewrite (ms_read_byte_rec_mrb segs). exact Hpath.
+    + exact Hpe.
+    + exact Hlim.
+  - intro eff. apply check_ret_only_no_unmodeled.
+  - exists (errno_ret EMFILE). split; [exact Hem|].
+    apply check_ret_only_ok_iff. auto.
+  - intros eff m' evs Hc. apply check_ret_only_ok_iff in Hc as (-> & -> & ->).
+    split; [reflexivity|]. left. rewrite eff_ret_mk. auto.
+  - discriminate.
+  - exact Hh.
+  - exact Hlazy.
+  - intros r Hr. unfold ms. rewrite adv_eff_ret_copyins. exact (Herr r Hr).
+  - discriminate.
+  - intro o. tauto.
+Qed.
+
 (** THE OPEN OF A WALKED OPERAND, AS A SIGN-TESTING PROGRAM SEES IT.  The
     pathname reaches the walk (fetched, not empty, [AT_FDCWD]), is not
     "/proc/self/fd/N", and its walk ends where the model answers
@@ -482,7 +534,7 @@ Lemma tfo_open_signed_rec : forall regs pc mem model p (rd : bool)
   path_eqb p [] = false ->
   proc_self_fd p = None ->
   open_answered rd (m_fs model) (m_cwd model) p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall r, addr_is_error_b r = true ->
@@ -622,6 +674,7 @@ Proof.
         [reflexivity|].
       apply (proj2 (check_open_result_ok_iff _ _ _
                       (open_model model (alloc_fd (m_fds model)) fe ofs) [])).
+      apply unused_fd_available_iff in Hfree as [Hfree _].
       right; exists (alloc_fd (m_fds model)); repeat split; try reflexivity;
         exact Hfree.
     + unfold open_model. destruct ofs; [|destruct (entry_dev_kind fe)]; exact Hh.
@@ -670,9 +723,9 @@ Qed.
     pathname gives the string itself when its NUL is within PATH_MAX and
     [CstrTooLong] otherwise.  An empty pathname is -ENOENT and one that
     does not fit is -ENAMETOOLONG, both before any walk
-    ([Open.openat_body_spec]); a pathname that reaches the walk is
-    [tfo_open_signed_rec]'s.  Every errno takes [Uf], the one descriptor
-    [Us]. *)
+    ([Open.openat_body_spec]).  A fetched name needs a descriptor below
+    the soft limit before the walk ([tfo_open_signed_rec]).  Every errno
+    takes [Uf], the one descriptor [Us]. *)
 Lemma tfo_open_operand_rec : forall regs pc mem model p (rd : bool)
     (Uf Us U : (word * Fs.Fs) -> Prop),
   bv_unsigned (getr regs 17) = 56%Z ->
@@ -691,8 +744,9 @@ Lemma tfo_open_operand_rec : forall regs pc mem model p (rd : bool)
      to_fout segs (mkst (regupd regs 10 (alloc_fd (m_fds model))) (v_addi pc 4) mem
                         (seg_rom segs))
        (open_model model (alloc_fd (m_fds model)) fe ofs) Us) ->
-  (forall o, U o <-> Uf o \/ (op_walked p = true
-                             /\ open_ok rd (m_fs model) (m_cwd model) p = true /\ Us o)) ->
+  (forall o, U o <-> Uf o \/
+     ((op_walked p && bv_ltu (alloc_fd (m_fds model)) (m_nofile model))%bool = true
+      /\ open_ok rd (m_fs model) (m_cwd model) p = true /\ Us o)) ->
   to_fout segs {| ms_regs := regs; ms_fregs := fp_regs; ms_pc_val := pc;
                   ms_svc_pending := Some (getr regs 17);
                   ms_resv := None; ms_fcsr := fp_csr; ms_mem := mem; ms_rom := seg_rom segs |}
@@ -733,8 +787,17 @@ Proof.
     + (* the walk *)
       assert (Hw : op_walked p = true)
         by (unfold op_walked; rewrite Hpe, Hlt; reflexivity).
+      destruct (bv_ltu (alloc_fd (m_fds model)) (m_nofile model)) eqn:Hlim.
+      2:{ apply (tfo_equiv segs _ _ Uf U).
+          2:{ intro o. rewrite HU, Hw. split;
+                [ intros [Ho | (Hf & _)]; [exact Ho | discriminate Hf]
+                | intros Ho; left; exact Ho ]. }
+          exact (tfo_open_emfile_rec regs pc mem model p Uf
+                   H17 Hfl Hpath Hpe Hlim Hh Hlazy Herr). }
+      assert (Havail : unused_fd_available model = true)
+        by (apply unused_fd_available_iff; split; assumption).
       apply (tfo_open_signed_rec regs pc mem model p rd Uf Us U H17 H10 H12 Hpath
-               Hpe (Hpsf Hw) (Hans Hw) Hfree Hh Hlazy Herr Hok).
+               Hpe (Hpsf Hw) (Hans Hw) Havail Hh Hlazy Herr Hok).
       intro o. rewrite HU, Hw. split.
       * intros [Ho | (_ & Ho)]; [left; exact Ho | right; exact Ho].
       * intros [Ho | Ho]; [left; exact Ho | right; split; [reflexivity | exact Ho]].

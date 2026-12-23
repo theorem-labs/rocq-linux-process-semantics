@@ -1688,8 +1688,8 @@ Qed.
    does the opposite: the unlisted errno counts as a non-refusal, so the
    filter removes the forced refusal beside it.  OPENAT'S LIST LEAVES
    ERRNOS OUT, and its spec is built so that the one forced refusal it
-   decides, the -EMFILE of a table with no free descriptor, stands
-   beside none of them.  For [openat] under [forced_only_cfg]:
+   decides, the -EMFILE of a table with no free descriptor below the
+   soft limit, stands beside none of them.  For [openat] under [forced_only_cfg]:
 
      - REMOVED: each errno of [Fs.Open.openat_errnos] beside a
        descriptor, and the walk's -ENOMEM and -EACCES
@@ -1704,29 +1704,20 @@ Qed.
        [injected_table]), the walk's -ELOOP after it followed a link
        and its -ENAMETOOLONG after a component over [Fs.name_max], and
        [getname]'s -ENAMETOOLONG, -EFAULT and the empty name's -ENOENT.
-     - FORCED, AND NOT REMOVABLE: on a table with no free descriptor
-       ([File.lowest_fd_none]: 4097 descriptors, 0 to 4096, since
-       [State.alloc_fd] scans 4096 candidates and [File.lowest_fd]
-       tests the one past them), every name [getname] hands on answers
+     - FORCED, AND NOT REMOVABLE: when no descriptor below the soft
+       RLIMIT_NOFILE is free, every name [getname] hands on answers
        -EMFILE ahead of the dirfd and the walk, as [do_sys_openat2] does
-       ([get_unused_fd_flags], fs/open.c:1435, Linux v6.18.46), and the
+       ([get_unused_fd_flags], fs/open.c:1435, Linux v6.18.46).  The
        only answer beside it is [getname_flags]' -ENOMEM, which is
        listed too ([Fs.Open.openat_core_spec]).  With no non-refusal
-       beside it the filter keeps the -EMFILE, and keeps that -ENOMEM.
-       A launch whose soft RLIMIT_NOFILE is above 4096 can hold that
-       table ([valid_nofile] admits up to 2^31 - 64); the -EMFILE is the
-       answer under a soft limit of 4097 or less, and above that limit
-       the call declines ([File.unused_fd_none_spec]).
+       beside it the filter keeps both.  If descriptors 0 through 4096
+       are all held and the limit exceeds 4097, the scan cannot tell
+       whether a descriptor is available beyond it, so the call declines
+       ([File.unused_fd_none_spec]).
 
-   A -EMFILE Linux gives at a soft limit the table reaches while a slot
-   below the scan wall is free is still removable: the model hands out
-   that slot ([File.lowest_fd] does not read the limit), so the filter
-   removes the -EMFILE beside the descriptor, and a statement under
-   [forced_only_cfg] does not cover that run
-   (bugs/fd-allocation-ignores-rlimit-nofile.md).  What the design pays
-   for exactness against the spec is the third conjunct being an
-   existential over spec outcomes rather than a boolean; see the KNOWN
-   GAP below.
+   What the design pays for exactness against the spec is the third
+   conjunct being an existential over spec outcomes rather than a
+   boolean; see the KNOWN GAP below.
 
    ** The filtered run is a subset of [run]
 
@@ -1873,8 +1864,9 @@ Record InjectedArm := mkInjectedArm {
     also admitted; unlisted, it is kept, and a proof pays one case.
     Unlisted, it is also a non-refusal, beside which the filter removes
     every listed errno; the one of those Linux can be forced to give
-    there, the -EMFILE of a table with no free descriptor, comes before
-    the walk, where no -ETXTBSY stands ([Fs.Open.openat_core_spec]). *)
+    there, the -EMFILE of a table with no free descriptor below the
+    limit, comes before the walk, where no -ETXTBSY stands
+    ([Fs.Open.openat_core_spec]). *)
 Definition injected_table : list InjectedArm :=
   (* getcwd     *) mkInjectedArm  17%Z FamFs    getcwd_errnos ::
   (* eventfd2   *) mkInjectedArm  19%Z FamFd    eventfd2_errnos ::

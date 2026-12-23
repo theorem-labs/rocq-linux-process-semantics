@@ -24,10 +24,10 @@ Open Scope sys_scope.
 (** openat's injectable failures: environment conditions the model does
     not track — kernel memory (ENOMEM, listed first as the canonical
     witness), permissions (EACCES), fd-table exhaustion (EMFILE/ENFILE)
-    — beside every open that hands out a descriptor.  A table with no
-    slot at all is answered before the walk instead
-    ([openat_core_spec]).  ENOENT is NOT injectable: file existence IS
-    tracked, and a missing file returns a deterministic -ENOENT. *)
+    — beside every open that hands out a descriptor.  Exhaustion of
+    the process's soft limit forces -EMFILE before the walk
+    ([openat_core_spec]).  A walk that finds a missing file can return
+    -ENOENT, which is never injected. *)
 Definition openat_errnos : list Z := [ENOMEM; EACCES; EMFILE; ENFILE].
 
 (** The clobbering write-open combination the model covers. *)
@@ -1309,8 +1309,8 @@ Definition openat_resolved_spec (p : path) (flags : word) (m : Model)
     spec follows it: a flag word the model does not interpret yields
     [unmodeled] BEFORE any pathname is fetched, an over-long, unreadable
     or empty path answers a real errno even when the dirfd is one the
-    model declines, and so does a table with no free descriptor
-    ([openat_core_spec]).
+    model declines, and so does a table with no free descriptor below
+    the soft limit ([openat_core_spec]).
 
     [dirfd] arrives already truncated to 32 bits (see [Syscall.fd32]), as
     openat declares it [int]: AT_FDCWD is recognized in the low half
@@ -1332,14 +1332,10 @@ Definition openat_resolved_spec (p : path) (flags : word) (m : Model)
     may instead fail with an errno from [openat_errnos] (environment
     conditions the model does not decide), and a write open of a
     regular file the walk found may instead answer -ETXTBSY
-    ([open_write_existing]) while no descriptor of the model writes it.  The -EMFILE
-    among [openat_errnos] is the one that is not purely an environment condition:
-    the model holds the run's soft RLIMIT_NOFILE in [State.m_nofile],
-    and [File.lowest_fd] ignores it, so this spec can hand out an fd
-    Linux would have refused.  That is
-    bugs/fd-allocation-ignores-rlimit-nofile.md.  On success the kernel
-    returns the lowest free fd ([File.lowest_fd]), as Linux does.  Flag
-    arithmetic happens in [Z] on the unsigned flag word.
+    ([open_write_existing]) while no descriptor of the model writes it.
+    On success the kernel returns the lowest free fd ([File.lowest_fd]), which
+    [openat_core_spec] has checked against the soft RLIMIT_NOFILE.
+    Flag arithmetic happens in [Z] on the unsigned flag word.
 
     APPROXIMATION (deliberate, and shared by every arm that reports a
     PATH-RESOLUTION errno deterministically — every errno the walk's
@@ -1347,16 +1343,10 @@ Definition openat_resolved_spec (p : path) (flags : word) (m : Model)
     O_EXCL -EEXIST, the trailing separator's -EISDIR and -ENOTDIR, the
     -ENOTDIR O_DIRECTORY gives a non-directory, and
     [openat_procfd_spec]'s -ENOENT for a descriptor that is not open):
-    those arms admit no [openat_errnos] alternative, whereas Linux can
-    fail an openat with an errno raised BEFORE path resolution —
-    [do_sys_openat2] calls [get_unused_fd_flags] before [do_filp_open],
-    and [path_openat] calls [alloc_empty_file] before its walk
-    (fs/namei.c:4124-4126) — so where the table still has a slot below
-    [State.alloc_fd]'s scan wall but the soft RLIMIT_NOFILE is reached,
-    the real call answers -EMFILE, and at the system limit -ENFILE,
-    where the model insists on the resolution errno.  A table with no
-    free slot at all is not approximate: [openat_core_spec] answers it
-    before the walk.
+    those arms admit no [openat_errnos] alternative.  Linux can still
+    fail before path resolution, for example with -ENFILE at the system
+    limit, since [path_openat] calls [alloc_empty_file] before its walk
+    (fs/namei.c:4124-4126).
     What they DO admit beside their answer is the walk's own -EACCES and
     -ENOMEM ([Fs.Namei.walk_refusals], applied in [openat_core_spec];
     a "/proc/self/fd/N" pathname is walked by Linux like any other, so
@@ -1368,14 +1358,8 @@ Definition openat_resolved_spec (p : path) (flags : word) (m : Model)
     walk's, like the -ENAMETOOLONG and -EFAULT arms.  Every arm takes
     [getname_flags]' -ENOMEM, with the copy-in
     made when its allocation failed ([Fs.Namei.getname_refusals]).
-    (Those three fetch arms are NOT approximate in the fd-table way:
     [getname()] runs before [get_unused_fd_flags] (fs/open.c:1431-1435),
-    so they really do preempt fd exhaustion.)
-    THE LIST IS HAND-MAINTAINED.
-    This narrows the spec rather than widening it, so it admits nothing
-    unsound; the cost is that a source and a target which diverge only
-    under fd-table exhaustion are not distinguished by the proved
-    theorem. *)
+    so all three fetch errors take precedence over fd exhaustion. *)
 Definition openat_body_spec (i : SyscallInput) (m : Model)
     (dirfd pathp flags : word) : Sys SyscallEffect :=
   match read_cstr (in_mem i) pathp with
@@ -1390,32 +1374,16 @@ Definition openat_body_spec (i : SyscallInput) (m : Model)
         else openat_resolved_spec p flags m
   end.
 
-(** [getname()] HANDED ON A NAME: the fetch neither faulted nor ran
-    past PATH_MAX, and the name is not the empty one [getname_flags]
-    refuses with -ENOENT (fs/namei.c:167-171).  These are exactly the
-    fetches [openat_body_spec] carries past its own three answers. *)
-Definition openat_name_fetched (i : SyscallInput) (pathp : word) : bool :=
+(** [do_sys_openat2] reserves a descriptor after [getname] hands it a
+    nonempty name and before [do_filp_open] looks up the dirfd or walks
+    the path (fs/open.c:1431-1437, Linux v6.18.46).  This applies to
+    every modeled flag word and to "/proc/self/fd/N" too. *)
+Definition openat_no_fd (i : SyscallInput) (pathp : word) (m : Model) : bool :=
   match read_cstr (in_mem i) pathp with
-  | CstrOk p => negb (path_eqb p [])
+  | CstrOk p => negb (path_eqb p []) && negb (unused_fd_available m)
   | CstrTooLong | CstrFault => false
   end.
 
-(** THE DESCRIPTOR COMES BEFORE THE WALK.  [do_sys_openat2] takes it
-    with [get_unused_fd_flags] after [getname] and before
-    [do_filp_open] (fs/open.c:1431-1437, Linux v6.18.46, in the same
-    order at v6.16 and v6.17), so on a table
-    with no free descriptor ([File.lowest_fd_none], the test the success
-    path's [File.lowest_fd] empties on) every fetched name answers what
-    [get_unused_fd_flags] answers there ([File.unused_fd_none_spec]):
-    -EMFILE alone, ahead of the dirfd, the walk and every answer the walk
-    leads to, the walk's own refusals and -ETXTBSY included, or a
-    decline where the soft limit lets Linux hand out a descriptor past
-    the ones [State.alloc_fd] scans.  That covers every arm the flag word
-    selects, "/proc/self/fd/N" too.  [getname]'s own answers come before
-    it and stay where they are, in [openat_body_spec], and
-    [getname_flags]' -ENOMEM still stands beside the -EMFILE
-    ([openat_spec]), since [__getname] runs before the descriptor is
-    taken. *)
 Definition openat_core_spec (dirfd pathp flags : word) : Sys SyscallEffect :=
   i <- input ;;
   m <- get_model ;;
@@ -1424,9 +1392,8 @@ Definition openat_core_spec (dirfd pathp flags : word) : Sys SyscallEffect :=
      [unmodeled], and in particular NOT one of the pathname errnos below,
      which the kernel would never reach for a combination it rejects. *)
   if negb (modeled_open_flags flags) then unmodeled
-  (* then [getname()], and on a name it handed on, [get_unused_fd_flags()]
-     where the table has no free descriptor *)
-  else if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (* [getname] failures still go to [openat_body_spec] below. *)
+  else if openat_no_fd i pathp m
   then unused_fd_none_spec m
   else
     (* otherwise all three of [getname()]'s answers are real errnos; and
