@@ -397,7 +397,7 @@ Lemma tfl_open_signed_rec : forall regs pc mem model p (rd : bool)
   path_eqb p [] = false ->
   proc_self_fd p = None ->
   open_answered rd (m_fs model) (m_cwd model) p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall r, addr_is_error_b r = true ->
@@ -541,6 +541,7 @@ Proof.
         [reflexivity|].
       apply (proj2 (check_open_result_ok_iff _ _ _
                       (open_model model (alloc_fd (m_fds model)) fe ofs) [])).
+      apply unused_fd_available_iff in Hfree as [Hfree _].
       right; exists (alloc_fd (m_fds model)); repeat split; try reflexivity;
         exact Hfree.
     + unfold open_model. destruct ofs; [|destruct (entry_dev_kind fe)]; exact Hh.
@@ -605,8 +606,9 @@ Lemma tfl_open_operand_rec : forall regs pc mem model p (rd : bool)
      to_floop (mkst (regupd regs 10 (alloc_fd (m_fds model))) (v_addi pc 4) mem
                     (seg_rom segs))
        (open_model model (alloc_fd (m_fds model)) fe ofs) Us) ->
-  (forall o, U o <-> Uf o \/ (op_walked p = true
-                             /\ open_ok rd (m_fs model) (m_cwd model) p = true /\ Us o)) ->
+  (forall o, U o <-> Uf o \/
+     ((op_walked p && bv_ltu (alloc_fd (m_fds model)) (m_nofile model))%bool = true
+      /\ open_ok rd (m_fs model) (m_cwd model) p = true /\ Us o)) ->
   to_floop {| ms_regs := regs; ms_fregs := fp_regs; ms_pc_val := pc;
               ms_svc_pending := Some (getr regs 17);
               ms_resv := None; ms_fcsr := fp_csr; ms_mem := mem; ms_rom := seg_rom segs |}
@@ -648,9 +650,19 @@ Proof.
     + (* the walk *)
       assert (Hw : op_walked p = true)
         by (unfold op_walked; rewrite Hpe, Hlt; reflexivity).
+      destruct (bv_ltu (alloc_fd (m_fds model)) (m_nofile model)) eqn:Hlim.
+      2:{ apply to_floop_of_fout.
+          apply (tfo_equiv segs _ _ Uf U).
+          2:{ intro o. rewrite HU, Hw, Hlim. split;
+                [ intros [Ho | (Hf & _)]; [exact Ho | discriminate Hf]
+                | intros Ho; left; exact Ho ]. }
+          exact (tfo_open_emfile_rec segs regs pc mem model p Uf
+                   H17 Hfl Hpath Hpe Hlim Hh Hlazy Herr). }
+      assert (Havail : unused_fd_available model = true)
+        by (apply unused_fd_available_iff; split; assumption).
       apply (tfl_open_signed_rec regs pc mem model p rd Uf Us U H17 H10 H12 Hpath
-               Hpe (Hpsf Hw) (Hans Hw) Hfree Hh Hlazy Herr Hok).
-      intro o. rewrite HU, Hw. split.
+               Hpe (Hpsf Hw) (Hans Hw) Havail Hh Hlazy Herr Hok).
+      intro o. rewrite HU, Hw, Hlim. split.
       * intros [Ho | (_ & Ho)]; [left; exact Ho | right; exact Ho].
       * intros [Ho | Ho]; [left; exact Ho | right; split; [reflexivity | exact Ho]].
   - (* no NUL within PATH_MAX: -ENAMETOOLONG before the walk *)

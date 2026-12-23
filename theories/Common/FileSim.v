@@ -2481,17 +2481,17 @@ Qed.
     reached: the flag word is judged first ([build_open_flags] before
     [getname]), then the pathname is fetched and its copy-in range
     recorded, then the empty pathname is -ENOENT ([getname_flags]
-    returns it before any walk), then a table with no free descriptor
-    would be answered ([Open.openat_core_spec]; the table here has one),
-    then the dirfd gate.  Around all of it stand [getname_flags]' own
-    refusals ([check_getname_refusals]). *)
+    returns it before any walk), then [Open.openat_core_spec] checks
+    for a free descriptor below the soft limit, then the dirfd gate.
+    Around all of it stand [getname_flags]' own refusals
+    ([check_getname_refusals]). *)
 Lemma openat_reduces_to_resolved : forall segs ms x8 model p eff,
   bv_unsigned x8 = 56%Z ->
   modeled_open_flags (ms_gpr ms 2) = true ->
   ms_gpr ms 0 = AT_FDCWD ->
   read_cstr (ms_read_byte ms) (ms_gpr ms 1) = CstrOk p ->
   path_eqb p [] = false ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   check_syscall (sys_input segs ms x8) eff model
   = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
       (Prelude.check_copyins_after (open_copyins ms) eff
@@ -2502,9 +2502,9 @@ Proof.
   intros segs ms x8 model p eff Hno Hfl Hdirfd Hpath Hpe Hfree.
   rewrite (check_syscall_56 segs ms x8 eff model Hno). unfold check_openat.
   rewrite Hfl. cbn [negb]. cbv beta iota.
-  unfold openat_name_fetched, Open.check_openat_body.
+  unfold openat_no_fd, Open.check_openat_body.
   rewrite in_mem_si, Hpath. cbv beta iota zeta.
-  rewrite Hpe, (lowest_fd_none_free _ Hfree). cbn [negb andb]. cbv beta iota.
+  rewrite Hpe, Hfree. cbn [negb andb]. cbv beta iota.
   rewrite Hdirfd; norm_fd32; rewrite bv_eqb_refl. cbn [negb]. cbv beta iota.
   reflexivity.
 Qed.
@@ -2525,7 +2525,7 @@ Lemma openat_rd_check_ns : forall segs ms x8 model p k i,
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RFound k (Fs.EFile i), Fs.LastNorm, false) ->
   open_walk_plain (ms_gpr ms 2) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2562,7 +2562,7 @@ Lemma openat_rd_dir_check_ns : forall segs ms x8 model p k lk,
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RFound k Fs.EDir, lk, false) ->
   open_walk_plain (ms_gpr ms 2) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2584,7 +2584,7 @@ Proof.
 Qed.
 
 (** O_RDONLY of an absent last component: the deterministic -ENOENT, on
-    a table with a free descriptor (with none, -EMFILE comes first). *)
+    a table with a free descriptor below the soft limit. *)
 Lemma openat_rd_enoent_check_ns : forall segs ms x8 model p par nm,
   openat_arm_read_missing ->
   bv_unsigned x8 = 56%Z ->
@@ -2594,7 +2594,7 @@ Lemma openat_rd_enoent_check_ns : forall segs ms x8 model p par nm,
   open_shape (ms_gpr ms 2) = 0%Z ->
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RMissing par nm, Fs.LastNorm, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2621,7 +2621,7 @@ Lemma openat_wr_check_ns : forall segs ms x8 model p fs' i,
   open_shape (ms_gpr ms 2) = wr_create_flags ->
   resolve_create_target model (ms_gpr ms 2) p fs' i ->
   open_walk_plain (ms_gpr ms 2) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2649,7 +2649,7 @@ Qed.
 
 (** The write-create open of a pathname that resolves to a DIRECTORY:
     the checker reduces to the deterministic -EISDIR return and the
-    model is untouched, on a table with a free descriptor.
+    model is untouched, on a table with a free descriptor below the limit.
     [Open.openat_create_spec] carries the
     derivation ([do_open]'s [d_is_dir], fs/namei.c:3951-3952); this is
     the proof-side handle on it, the twin of [openat_wr_check_ns] for
@@ -2663,7 +2663,7 @@ Lemma openat_wr_isdir_check_ns : forall segs ms x8 model p k lk,
   open_shape (ms_gpr ms 2) = wr_create_flags ->
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RFound k Fs.EDir, lk, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2778,7 +2778,7 @@ Proof.
   intros segs ms x8 model p Hno Hfl Hpath Hpe eff.
   rewrite (check_syscall_56 segs ms x8 eff model Hno). unfold check_openat.
   rewrite Hfl. cbn [negb]. cbv beta iota.
-  unfold openat_name_fetched, Open.check_openat_body.
+  unfold openat_no_fd, Open.check_openat_body.
   rewrite in_mem_si, Hpath. cbv beta iota zeta.
   rewrite Hpe. cbn [negb andb]. cbv beta iota.
   reflexivity.
@@ -2869,7 +2869,7 @@ Lemma openat_rd_check : forall segs ms x8 model p i,
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RFound p (Fs.EFile i), Fs.LastNorm, false) ->
   open_walk_plain (ms_gpr ms 2) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2899,7 +2899,7 @@ Lemma openat_wr_check : forall segs ms x8 model p fs' i,
   fs_under (m_fs model) p = false ->
   resolve_create_target model (ms_gpr ms 2) p fs' i ->
   open_walk_plain (ms_gpr ms 2) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2930,7 +2930,7 @@ Lemma openat_wr_isdir_check : forall segs ms x8 model p,
   fs_under (m_fs model) p = true ->
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RFound p Fs.EDir, Fs.LastNorm, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   forall eff,
     check_syscall (sys_input segs ms x8) eff model
     = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
@@ -2969,7 +2969,7 @@ Proof.
   intros segs ms x8 model Hno Hfl Hpath eff.
   rewrite (check_syscall_56 segs ms x8 eff model Hno). unfold check_openat.
   rewrite Hfl. cbn [negb]. cbv beta iota.
-  unfold openat_name_fetched, Open.check_openat_body.
+  unfold openat_no_fd, Open.check_openat_body.
   rewrite in_mem_si, Hpath. cbv beta iota.
   reflexivity.
 Qed.
@@ -3281,7 +3281,7 @@ Lemma tfo_openat_enoent_ns : forall ms model x8 p par nm U,
   open_shape (ms_gpr ms 2) = 0%Z ->
   Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
     = (Fs.RMissing par nm, Fs.LastNorm, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (advance_past_svc
@@ -3356,7 +3356,7 @@ Lemma tfo_openat_enoent : forall ms model x8 p par nm U,
   (path_eqb p [] = false ->
      Fs.resolve (open_walk_mode (ms_gpr ms 2)) (m_fs model) (m_cwd model) p
        = (Fs.RMissing par nm, Fs.LastNorm, false)) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (advance_past_svc
@@ -4087,7 +4087,7 @@ Lemma tfo_open_enoent_ns_rec : forall regs pc mem model p par nm U,
   path_eqb p [] = false ->
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RMissing par nm, Fs.LastNorm, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (mkst (regupd regs 10 (errno_ret ENOENT)) (v_addi pc 4)
@@ -4182,7 +4182,7 @@ Lemma tfo_open_rd_ns_rec : forall regs pc mem model p k i
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RFound k (Fs.EFile i), Fs.LastNorm, false) ->
   open_walk_plain (Z_to_bv 64 0) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -4251,7 +4251,7 @@ Lemma tfo_open_rd_dir_ns_rec : forall regs pc mem model p k lk
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RFound k Fs.EDir, lk, false) ->
   open_walk_plain (Z_to_bv 64 0) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -4315,7 +4315,7 @@ Lemma tfo_open_wr_ns_rec : forall regs pc mem model p fs' i
   path_eqb p [] = false ->
   resolve_create_target model (Z_to_bv 64 577) p fs' i ->
   open_walk_plain (Z_to_bv 64 577) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -4373,7 +4373,7 @@ Proof.
 Qed.
 
 (** The -EISDIR node, beside the walk's own refusals (the second
-    continuation), on a table with a free descriptor.  The premise is
+    continuation), with a free descriptor below the limit.  The premise is
     now the ENTRY KIND, not the [fs_under] inference the old arm had to
     make, so an EMPTY directory answers here too. *)
 Lemma tfo_open_wr_isdir_ns_rec : forall regs pc mem model p k lk U,
@@ -4384,7 +4384,7 @@ Lemma tfo_open_wr_isdir_ns_rec : forall regs pc mem model p k lk U,
   path_eqb p [] = false ->
   Fs.resolve (Fs.WalkCreate true) (m_fs model) (m_cwd model) p
     = (Fs.RFound k Fs.EDir, lk, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (mkst (regupd regs 10 (errno_ret EISDIR)) (v_addi pc 4)
@@ -4439,7 +4439,7 @@ Lemma tfo_open_enoent_rec : forall regs pc mem model p par nm U,
   (path_eqb p [] = false ->
      Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
        = (Fs.RMissing par nm, Fs.LastNorm, false)) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (mkst (regupd regs 10 (errno_ret ENOENT)) (v_addi pc 4)
@@ -4500,7 +4500,7 @@ Lemma tfo_open_rd_rec : forall regs pc mem model p i
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RFound p (Fs.EFile i), Fs.LastNorm, false) ->
   open_walk_plain (Z_to_bv 64 0) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -4576,7 +4576,7 @@ Lemma tfo_open_wr_rec : forall regs pc mem model p fs' i
   fs_under (m_fs model) p = false ->
   resolve_create_target model (Z_to_bv 64 577) p fs' i ->
   open_walk_plain (Z_to_bv 64 577) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -4651,7 +4651,7 @@ Lemma tfo_open_wr_isdir_rec : forall regs pc mem model p U,
   fs_under (m_fs model) p = true ->
   Fs.resolve (Fs.WalkCreate true) (m_fs model) (m_cwd model) p
     = (Fs.RFound p Fs.EDir, Fs.LastNorm, false) ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   to_fout segs (mkst (regupd regs 10 (errno_ret EISDIR)) (v_addi pc 4)

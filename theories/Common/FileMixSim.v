@@ -442,7 +442,7 @@ Lemma tfm_open_rd_ns_rec : forall regs pc mem model p k i
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RFound k (Fs.EFile i), Fs.LastNorm, false) ->
   FileSim.open_walk_plain (Z_to_bv 64 0) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -512,7 +512,7 @@ Lemma tfm_open_wr_ns_rec : forall regs pc mem model p fs' i
   path_eqb p [] = false ->
   FileSim.resolve_create_target model (Z_to_bv 64 577) p fs' i ->
   FileSim.open_walk_plain (Z_to_bv 64 577) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -610,7 +610,7 @@ Lemma tfm_open_rd_rec : forall regs pc mem model p i
   Fs.resolve (Fs.WalkFull true false) (m_fs model) (m_cwd model) p
     = (Fs.RFound p (Fs.EFile i), Fs.LastNorm, false) ->
   FileSim.open_walk_plain (Z_to_bv 64 0) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
@@ -681,7 +681,7 @@ Lemma tfm_open_wr_rec : forall regs pc mem model p fs' i
   fs_under (m_fs model) p = false ->
   resolve_create_target model (Z_to_bv 64 577) p fs' i ->
   FileSim.open_walk_plain (Z_to_bv 64 577) model p ->
-  fd_lookup (m_fds model) (alloc_fd (m_fds model)) = None ->
+  unused_fd_available model = true ->
   m_halted model = None ->
   m_vm_lazy model = [] ->
   (forall e, In e openat_errnos ->
