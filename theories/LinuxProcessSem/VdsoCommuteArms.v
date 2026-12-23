@@ -203,7 +203,12 @@ Lemma vdso_at_if_openat_no_fd : forall pathp P Q,
   vdso_at (fun i m => if openat_no_fd i pathp m then P i m else Q i m).
 Proof.
   intros pathp P Q HP HQ v i m o H. cbv beta in H |- *.
-  change (openat_no_fd i pathp (with_vdso v m)) with (openat_no_fd i pathp m).
+  assert (Heq : openat_no_fd i pathp (with_vdso v m) = openat_no_fd i pathp m).
+  { unfold openat_no_fd, unused_fd_available.
+    change (m_nofile (with_vdso v m)) with (m_nofile m).
+    change (m_fds (with_vdso v m)) with (m_fds m).
+    reflexivity. }
+  rewrite Heq.
   destruct (openat_no_fd i pathp m); [exact (HP v i m o H) | exact (HQ v i m o H)].
 Qed.
 
