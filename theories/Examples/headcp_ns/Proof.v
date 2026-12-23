@@ -72,9 +72,9 @@ Open Scope bv_scope.
 
     An operand that is empty or does not fit in PATH_MAX is answered
     before any walk, so it is not constrained, and
-    [operands_inside_model_iff]
-    proves the hypothesis EQUIVALENT to the model answering the open of
-    each operand.  Its text is pinned by tools/gen_checker.py, and the
+    [operands_inside_model_iff] proves the hypothesis equivalent to the
+    model answering each operand's pathname walk if the open reaches
+    it.  Its text is pinned by tools/gen_checker.py, and the
     generated Checker.v prints it. *)
 Definition operands_inside_model (inp : ProcInput) : Prop :=
   (3 <= length (in_argv inp))%nat ->
@@ -194,7 +194,9 @@ Proof.
       destruct Hi as [[-> ->] | [-> ->]].
       - exact (Hinside Hge3 1%nat _ (or_introl (conj eq_refl eq_refl)) Hne Hlen).
       - exact (Hinside Hge3 2%nat _ (or_intror (conj eq_refl eq_refl)) Hne Hlen). }
-    eapply fout_omni_strong_equiv.
+    eapply fout_omni_strong_equiv with
+      (U := hc_outcomes (in_fs inp) (in_cwd inp) (in_urandom inp) (in_nofile inp)
+              (nth 1 (in_argv inp) []) (nth 2 (in_argv inp) [])).
     + apply (source_ge3 vS inp Hva Hvl sp_source brk_source mb_source rnd_source
                Hr_lo Hr_hi Hlau_source Hge3).
       all: first [ reflexivity | exact Hur
