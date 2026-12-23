@@ -7,7 +7,7 @@
     no trace events, so the only observables are the exit code and the
     final file system.  This file fixes:
 
-    - the outcome set [cp_outcomes fs0 cwd ur src dst] over the syscall
+    - the outcome set [cp_outcomes fs0 cwd ur nofile src dst] over the syscall
       resolutions (open-in fails -> code 3, image unchanged; open-out
       fails -> code 4, image unchanged; with both descriptors, the copy:
       code 5 for a folder source, code 0 with the destination's inode
@@ -16,8 +16,8 @@
       source of [2^63 - 1024] bytes or more, cut there; code 6 for
       /dev/urandom into a regular file, cut at the same offset), stated
       over what each operand's open hands out ([FileSimWalk.open_arm])
-      and the declared random stream [ur], and used identically by the
-      source and target derivations;
+      under the soft limit [nofile] and the declared random stream [ur],
+      and used identically by the source and target derivations;
     - image probes ([*_init_pc_val], buffer writability);
     - the descriptor table at entry and what the destination's open
       hands the copy ([cp_dst_ok]);
@@ -259,16 +259,18 @@ Qed.
 (** The exact set of (exit code, final image) outcomes.  Code 3 with the
     image unchanged is always one (an open answered before the walk, an
     errno at the walk's end, or a refusal beside a descriptor); with a
-    source descriptor so is code 4; with both, the copy's. *)
-Definition cp_outcomes (fs0 : Fs) (cwd : path) (ur : InputStream) (src dst : path)
-    : (word * Fs) -> Prop :=
+    source descriptor so is code 4; with both, the copy's.
+    The source needs descriptor 3 and the destination needs 4.  Each
+    must be strictly below the launch's soft RLIMIT_NOFILE. *)
+Definition cp_outcomes (fs0 : Fs) (cwd : path) (ur : InputStream) (nofile : word)
+    (src dst : path) : (word * Fs) -> Prop :=
   fun o =>
     o = (Z_to_bv 64 3, fs0)
-    \/ (op_walked src = true /\
+    \/ ((op_walked src && bv_ltu (Z_to_bv 64 3) nofile)%bool = true /\
         match open_arm true fs0 cwd src with
         | inl (fe_s, _) =>
             o = (Z_to_bv 64 4, fs0)
-            \/ (op_walked dst = true /\
+            \/ ((op_walked dst && bv_ltu (Z_to_bv 64 4) nofile)%bool = true /\
                 match open_arm false fs0 cwd dst with
                 | inl (fe_d, ofs) => cp_copy (cp_fs1 fs0 ofs) ur fe_s fe_d o
                 | inr _ => False

@@ -10,9 +10,9 @@
     [openat(argv[2], O_WRONLY|O_CREAT|O_TRUNC)]; copy through a 1024-byte
     buffer; close both.  File I/O emits no trace events, so the only
     observables are the exit code and the final image.  The shared
-    outcome set is [cp_outcomes fs0 cwd ur src dst] (see cp_ns_defs),
-    stated over the walk of each operand from the working folder and the
-    declared random stream.
+    outcome set [cp_outcomes fs0 cwd ur nofile src dst] (see cp_ns_defs)
+    uses the soft descriptor limit, each operand's walk from the working
+    folder and the declared random stream.
 
     Case split (only on the INPUT):
     - [argc < 3]  -> exit 2, no file I/O  (CatSim: [cat_omni_strong_equiv_te]);

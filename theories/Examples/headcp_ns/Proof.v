@@ -10,9 +10,10 @@
     argv[1] into argv[2] with a single read and a single write.  Both
     issue every syscall through a raw ecall, so error returns are
     errno-free.  File I/O emits no trace events, so the only observables
-    are the exit code and the final image.  The shared outcome set is
-    [hc_outcomes fs0 cwd ur src dst] (see headcp_ns_defs), stated over
-    the walk of each operand from the working folder.
+    are the exit code and the final image.  The shared outcome set
+    [hc_outcomes fs0 cwd ur nofile src dst] (see headcp_ns_defs) uses the
+    soft descriptor limit, each operand's walk from the working folder
+    and the declared random stream.
 
     Case split (only on the INPUT):
     - [argc < 3]  -> exit 2, no file I/O  (CatSim: [cat_omni_strong_equiv_te]);
