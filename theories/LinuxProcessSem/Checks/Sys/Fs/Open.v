@@ -661,8 +661,10 @@ Proof.
     destruct (fd_lookup (m_fds m) (alloc_fd (m_fds m))); [reflexivity | exact Hlim]. }
   unfold check_openat, openat_no_fd. rewrite Hfl, Hpath, Hpe, Hnone.
   cbn [negb andb]. unfold check_unused_fd_none.
+  (* Keep the bounded scan out of the arithmetic proof. *)
+  revert Hlim. generalize (alloc_fd (m_fds m)). intros fd Hlim.
   unfold bv_ltu in Hlim. apply Z.ltb_ge in Hlim.
-  assert (Hle : (bv_unsigned (m_nofile m) <=? bv_unsigned (alloc_fd (m_fds m)) + 1)%Z = true)
+  assert (Hle : (bv_unsigned (m_nofile m) <=? bv_unsigned fd + 1)%Z = true)
     by (apply Z.leb_le; lia).
   now rewrite Hle.
 Qed.
