@@ -789,7 +789,7 @@ Proof.
         by (unfold op_walked; rewrite Hpe, Hlt; reflexivity).
       destruct (bv_ltu (alloc_fd (m_fds model)) (m_nofile model)) eqn:Hlim.
       2:{ apply (tfo_equiv segs _ _ Uf U).
-          2:{ intro o. rewrite HU, Hw, Hlim. split;
+          2:{ intro o. rewrite HU, Hw. split;
                 [ intros [Ho | (Hf & _)]; [exact Ho | discriminate Hf]
                 | intros Ho; left; exact Ho ]. }
           exact (tfo_open_emfile_rec regs pc mem model p Uf
@@ -798,7 +798,7 @@ Proof.
         by (apply unused_fd_available_iff; split; assumption).
       apply (tfo_open_signed_rec regs pc mem model p rd Uf Us U H17 H10 H12 Hpath
                Hpe (Hpsf Hw) (Hans Hw) Havail Hh Hlazy Herr Hok).
-      intro o. rewrite HU, Hw, Hlim. split.
+      intro o. rewrite HU, Hw. split.
       * intros [Ho | (_ & Ho)]; [left; exact Ho | right; exact Ho].
       * intros [Ho | Ho]; [left; exact Ho | right; split; [reflexivity | exact Ho]].
   - (* no NUL within PATH_MAX: -ENAMETOOLONG before the walk *)
