@@ -2784,6 +2784,37 @@ Proof.
   reflexivity.
 Qed.
 
+(** [getname] hands on a name, but there is no descriptor below the
+    soft limit.  No premise about the dirfd, the walk or the file is
+    needed, since [get_unused_fd_flags] comes first. *)
+Lemma openat_emfile_check : forall segs ms x8 model p,
+  bv_unsigned x8 = 56%Z ->
+  modeled_open_flags (ms_gpr ms 2) = true ->
+  read_cstr (ms_read_byte ms) (ms_gpr ms 1) = CstrOk p ->
+  path_eqb p [] = false ->
+  bv_ltu (alloc_fd (m_fds model)) (m_nofile model) = false ->
+  forall eff,
+    check_syscall (sys_input segs ms x8) eff model
+    = check_getname_refusals (sys_input segs ms x8) [] (ms_gpr ms 1) eff model
+        (Prelude.check_copyins_after (open_copyins ms) eff
+           (check_ret_only (clear_copyins eff) (errno_ret EMFILE) model [])).
+Proof.
+  intros segs ms x8 model p Hno Hfl Hpath Hpe Hlim eff.
+  assert (Hnone : unused_fd_available model = false).
+  { unfold unused_fd_available.
+    destruct (fd_lookup (m_fds model) (alloc_fd (m_fds model))); [reflexivity | exact Hlim]. }
+  rewrite (check_syscall_56 segs ms x8 eff model Hno).
+  unfold check_openat, openat_no_fd, open_copyins.
+  rewrite Hfl, in_mem_si, Hpath, Hpe, Hnone.
+  cbn [negb andb]. unfold check_unused_fd_none.
+  (* Keep the bounded scan out of the arithmetic proof. *)
+  revert Hlim. generalize (alloc_fd (m_fds model)). intros fd Hlim.
+  unfold bv_ltu in Hlim. apply Z.ltb_ge in Hlim.
+  assert (Hle : (bv_unsigned (m_nofile model) <=? bv_unsigned fd + 1)%Z = true)
+    by (apply Z.leb_le; lia).
+  now rewrite Hle.
+Qed.
+
 (* ========================================================================= *)
 (* THE PRE-NAMESPACE OPEN FAMILY, kept because its consumers are proved     *)
 (* ========================================================================= *)

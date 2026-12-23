@@ -643,32 +643,6 @@ Definition check_openat (i : SyscallInput) (dirfd pathp flags : word)
             check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
               (check_openat_body i dirfd pathp flags (clear_copyins eff) m))).
 
-(** At the soft limit, only [getname] can fail before -EMFILE.
-    No premise about the dirfd, the walk or the file is needed. *)
-Lemma check_openat_nofile : forall i dirfd pathp flags eff m p,
-  modeled_open_flags flags = true ->
-  read_cstr (in_mem i) pathp = CstrOk p ->
-  path_eqb p [] = false ->
-  bv_ltu (alloc_fd (m_fds m)) (m_nofile m) = false ->
-  check_openat i dirfd pathp flags eff m =
-    check_getname_refusals i [] pathp eff m
-      (check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-         (check_ret_only (clear_copyins eff) (errno_ret EMFILE) m [])).
-Proof.
-  intros i dirfd pathp flags eff m p Hfl Hpath Hpe Hlim.
-  assert (Hnone : unused_fd_available m = false).
-  { unfold unused_fd_available.
-    destruct (fd_lookup (m_fds m) (alloc_fd (m_fds m))); [reflexivity | exact Hlim]. }
-  unfold check_openat, openat_no_fd. rewrite Hfl, Hpath, Hpe, Hnone.
-  cbn [negb andb]. unfold check_unused_fd_none.
-  (* Keep the bounded scan out of the arithmetic proof. *)
-  revert Hlim. generalize (alloc_fd (m_fds m)). intros fd Hlim.
-  unfold bv_ltu in Hlim. apply Z.ltb_ge in Hlim.
-  assert (Hle : (bv_unsigned (m_nofile m) <=? bv_unsigned fd + 1)%Z = true)
-    by (apply Z.leb_le; lia).
-  now rewrite Hle.
-Qed.
-
 Local Definition openat_nul_mem (a : word) : option byte :=
   if bv_eqb a 0x2000 then Some 102
   else if bv_eqb a 0x2001 then Some 0

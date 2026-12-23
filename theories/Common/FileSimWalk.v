@@ -497,11 +497,9 @@ Proof.
   - reflexivity.
   - exact Hh.
   - exact Hlazy.
-  - intro eff. rewrite (check_syscall_56 segs ms _ eff model H17).
-    rewrite (check_openat_nofile _ _ _ _ _ _ p).
-    + unfold open_copyins. rewrite in_mem_si. reflexivity.
+  - apply (openat_emfile_check segs ms (getr regs 17) model p H17).
     + unfold ms. rewrite record_gpr, arg_reg_2. exact Hfl.
-    + rewrite in_mem_si. unfold ms. rewrite record_gpr, arg_reg_1.
+    + unfold ms. rewrite record_gpr, arg_reg_1.
       rewrite (ms_read_byte_rec_mrb segs). exact Hpath.
     + exact Hpe.
     + exact Hlim.
