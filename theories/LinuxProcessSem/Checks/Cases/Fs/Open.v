@@ -20,7 +20,7 @@
 From Stdlib Require Import ZArith List Bool Lia String PrimString.
 From LinuxProcessSemantics.LinuxProcessSem Require Import
   BvBase Fs State Monad Specs Run StackLayout MemImageType RiscvSemantics.
-From LinuxProcessSemantics.LinuxProcessSem.Checks Require Import ExecutableSpecs.
+From LinuxProcessSemantics.LinuxProcessSem.Checks Require Import Progress ExecutableSpecs.
 From LinuxProcessSemantics.EquivalenceDefinition Require Import Equivalence.
 From LinuxProcessSemantics.Riscv Require Import Decode DecodeC.
 Import ListNotations.
@@ -4428,6 +4428,31 @@ Proof. split_conj; check_eq. Qed.
    [path_init] and the walk runs in [path_openat], both inside
    [do_filp_open].  [getname]'s own answers come first, and its -ENOMEM
    stands beside the -EMFILE. *)
+
+(** Descriptors 0, 1 and 2 can stay open when the soft limit drops to 2.
+    The next free descriptor, 3, is out of range at both 2 and 3.
+    At 4 the walk can report the missing "A" or open "f".  Closing 0
+    also makes room at limit 2, even though two descriptors remain open. *)
+Example openat_checks_nofile_before_lookup :
+  let input p := mkInput 56 [AT_FDCWD; 8192; 0; 0; 0; 0]
+                   (open_path_mem p) (fun _ => None) in
+  let effect r := with_copyins [(8192, 2%nat)] (mkEffect r [] []) in
+  let call p r := check_syscall (input p) (effect r) in
+  let m2 := with_nofile 2 ns_open_f in
+  let m3 := with_nofile 3 ns_open_f in
+  let m4 := with_nofile 4 ns_open_f in
+  let hole := with_fds (fd_remove (m_fds m2) 0) m2 in
+  call [65]%Z (errno_ret EMFILE) m2 = CheckOk m2 []
+  /\ call [65]%Z (errno_ret ENOENT) m2 = CheckReject
+  /\ syscall_spec_witness (input [65]%Z) m2 = Ok (effect (errno_ret EMFILE)) m2 []
+  /\ call [102]%Z 3 m3 = CheckReject
+  /\ call [102]%Z (errno_ret EMFILE) m3 = CheckOk m3 []
+  /\ call [65]%Z (errno_ret ENOENT) m4 = CheckOk m4 []
+  /\ call [102]%Z 3 m4 =
+       CheckOk (with_fds (fd_insert (m_fds m4) 3 (FdFile 1 0)) m4) []
+  /\ call [102]%Z 0 hole =
+       CheckOk (with_fds (fd_insert (m_fds hole) 0 (FdFile 1 0)) hole) [].
+Proof. vm_compute; split_conj; check_eq. Qed.
 
 (** Every descriptor 0 to 4096 held, each on the stdin channel: the
     table [File.lowest_fd] has no slot in ([File.lowest_fd_none]), under
