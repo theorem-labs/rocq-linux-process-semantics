@@ -283,7 +283,7 @@ Local Definition openat_core_witness (dirfd pathp flags : word)
     (i : SyscallInput) (m : Model)
     : outcome SyscallEffect :=
   if negb (modeled_open_flags flags) then Unmodeled  (* unmodeled flag combination *)
-  else if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  else if openat_no_fd i pathp m
   then unused_fd_none_witness m                      (* no free descriptor *)
   else match read_cstr (in_mem i) pathp with
        | CstrTooLong => ret_outcome (errno_ret ENAMETOOLONG) m  (* over-long path *)
@@ -325,7 +325,7 @@ Proof.
   eapply bind_step; [apply get_model_ok|]. cbv beta iota zeta.
   destruct (negb (modeled_open_flags flags)) eqn:Hfl; cbv iota;
     [apply unmodeled_intro|].
-  destruct (openat_name_fetched i pathp && lowest_fd_none (m_fds m)); cbv iota.
+  destruct (openat_no_fd i pathp m); cbv iota.
   { unfold unused_fd_none_spec, unused_fd_none_witness.
     destruct (bv_unsigned (m_nofile m) <=? bv_unsigned (alloc_fd (m_fds m)) + 1)%Z;
       cbv iota; [apply pure_ok | apply unmodeled_intro]. }

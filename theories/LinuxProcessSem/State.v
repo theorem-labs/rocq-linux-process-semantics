@@ -6125,8 +6125,8 @@ Definition fd_remove (fds : list (word * FdEntry)) (fd : word)
     (never confusable with an error-encoded return); if all of 0..4095
     are taken the returned candidate may be occupied, and then
     [File.lowest_fd]'s freeness conjunct empties its choice set
-    ([File.lowest_fd_none]), which [Open.openat_core_spec] tests before
-    it allocates. *)
+    and [File.unused_fd_available] also rejects it.  [Open.openat_core_spec]
+    checks both availability and the soft limit before the walk. *)
 Fixpoint alloc_fd_aux (fds : list (word * FdEntry)) (cand : word) (fuel : nat)
     : word :=
   match fuel with
@@ -7567,8 +7567,8 @@ Record ProcInput := mkProcInput_full {
   in_nofile : word
     (* the SOFT RLIMIT_NOFILE the process is launched with, an
        [unsigned long] — see [LimState]'s [limst_nofile], which
-       [init_model] copies this into, and [Sys.Fs.File.dup3_spec], its
-       one reader.  [Run.valid_nofile] bounds it *);
+       [init_model] copies this into.  [openat], [dup3] and [ppoll]
+       read it.  [Run.valid_nofile] bounds it *);
   in_sigmask : word
     (* the signals BLOCKED at the moment the process starts, as riscv64's
        one-word [sigset_t].  An input for the same reason [in_uid] is:

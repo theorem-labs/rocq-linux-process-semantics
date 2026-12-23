@@ -197,21 +197,16 @@ Proof. intros b P Q HP HQ v i m o. destruct (b i); [apply HP|apply HQ]. Qed.
 Lemma vdso_at_const : forall c, vdso_commutes c -> vdso_at (fun _ _ => c).
 Proof. intros c Hc v i m o H. exact (Hc v i m o H). Qed.
 
-(** The same for a test on the input and the descriptor table, which
-    [State.with_vdso] carries across: [Fs.Open.openat_core_spec]'s test
-    for a table with no free slot. *)
-Lemma vdso_at_if_fds : forall (b : SyscallInput -> list (word * FdEntry) -> bool) P Q,
+(** [State.with_vdso] preserves both the descriptor table and its limit. *)
+Lemma vdso_at_if_openat_no_fd : forall pathp P Q,
   vdso_at P -> vdso_at Q ->
-  vdso_at (fun i m => if b i (m_fds m) then P i m else Q i m).
+  vdso_at (fun i m => if openat_no_fd i pathp m then P i m else Q i m).
 Proof.
-  intros b P Q HP HQ v i m o H. cbv beta in H |- *.
-  change (m_fds (with_vdso v m)) with (m_fds m).
-  destruct (b i (m_fds m)); [exact (HP v i m o H) | exact (HQ v i m o H)].
+  intros pathp P Q HP HQ v i m o H. cbv beta in H |- *.
+  change (openat_no_fd i pathp (with_vdso v m)) with (openat_no_fd i pathp m).
+  destruct (openat_no_fd i pathp m); [exact (HP v i m o H) | exact (HQ v i m o H)].
 Qed.
 
-(** What [get_unused_fd_flags] answers on a table with no free slot
-    ([Fs.File.unused_fd_none_spec]) reads the soft limit and the table,
-    both of which [State.with_vdso] carries across. *)
 Lemma vdso_at_unused_fd_none : vdso_at (fun _ m => unused_fd_none_spec m).
 Proof.
   intros v i m o H. cbv beta in H |- *. unfold unused_fd_none_spec in *.
@@ -263,7 +258,7 @@ Proof.
   assert (Hc : vdso_commutes (openat_core_spec dirfd pathp flags)).
   { unfold openat_core_spec. apply vdso_commutes_of_at.
     apply vdso_at_if; [apply vdso_at_const; solve [vdso_walk] |].
-    apply (vdso_at_if_fds (fun i fds => openat_name_fetched i pathp && lowest_fd_none fds)).
+    apply vdso_at_if_openat_no_fd.
     - apply vdso_at_unused_fd_none.
     - apply vdso_at_walk_refusals. apply vdso_at_of_commutes. vdso_walk. }
   unfold openat_spec. apply vc_bind; [vdso_walk | intros x; cbv beta].

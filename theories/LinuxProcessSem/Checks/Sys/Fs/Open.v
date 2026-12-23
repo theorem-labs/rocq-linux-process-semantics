@@ -596,22 +596,24 @@ Local Definition check_openat_body (i : SyscallInput) (dirfd pathp flags : word)
         else check_openat_resolved p flags eff m
   end.
 
-(** Mirrors [File.unused_fd_none_spec]: on a table [File.lowest_fd] has
-    no slot in, the bare -EMFILE under a soft limit at most one past
-    [alloc_fd], and a decline above it.  It sits here rather than in the
-    [Fs.File] mirror because that mirror imports this one. *)
+(** Mirrors [File.unused_fd_none_spec] when [unused_fd_available] is
+    false.  Only a limit beyond the exhausted scan can cause a decline. *)
 Definition check_unused_fd_none (eff : SyscallEffect) (m : Model)
     : check_result :=
   if (bv_unsigned (m_nofile m) <=? bv_unsigned (alloc_fd (m_fds m)) + 1)%Z
   then check_ret_only eff (errno_ret EMFILE) m []
   else CheckUnmodeled.
 
-(** A table with a free slot is not one [check_openat] answers before
-    the walk: the hypothesis every open that hands out a descriptor
-    already carries turns the test off. *)
-Lemma lowest_fd_none_free : forall fds,
-  fd_lookup fds (alloc_fd fds) = None -> lowest_fd_none fds = false.
-Proof. intros fds H. unfold lowest_fd_none. rewrite H. reflexivity. Qed.
+Lemma unused_fd_available_iff : forall m,
+  unused_fd_available m = true <->
+  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None /\
+  bv_ltu (alloc_fd (m_fds m)) (m_nofile m) = true.
+Proof.
+  intros m. unfold unused_fd_available.
+  destruct (fd_lookup (m_fds m) (alloc_fd (m_fds m))).
+  - split; [discriminate | intros [H _]; discriminate].
+  - split; [intro H; split; [reflexivity | exact H] | intros [_ H]; exact H].
+Qed.
 
 (** The pathname copy-in is the prefix through the first NUL, the first
     faulting byte, or [PATH_MAX] — [State.cstr_access_len_aux].  That is
@@ -625,7 +627,7 @@ Proof. intros fds H. unfold lowest_fd_none. rewrite H. reflexivity. Qed.
     bugs/openat-getname-word-at-a-time.md.  The open body performs no
     later copy-in, so clear the prefix while checking the result and
     require the complete claimed list to equal that one range.  Inside
-    it, ahead of the walk, the answer of a table with no free slot
+    it, ahead of the walk, the answer when no descriptor is available
     ([Open.openat_core_spec]); around it, [getname_flags]' own refusals
     ([check_getname_refusals]), which fail before the copy is done. *)
 Definition check_openat (i : SyscallInput) (dirfd pathp flags : word)
@@ -635,11 +637,35 @@ Definition check_openat (i : SyscallInput) (dirfd pathp flags : word)
      else
        let reads := [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] in
        check_copyins_after reads eff
-         (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+         (if openat_no_fd i pathp m
           then check_unused_fd_none (clear_copyins eff) m
           else
             check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
               (check_openat_body i dirfd pathp flags (clear_copyins eff) m))).
+
+(** At the soft limit, only [getname] can fail before -EMFILE.
+    No premise about the dirfd, the walk or the file is needed. *)
+Lemma check_openat_nofile : forall i dirfd pathp flags eff m p,
+  modeled_open_flags flags = true ->
+  read_cstr (in_mem i) pathp = CstrOk p ->
+  path_eqb p [] = false ->
+  bv_ltu (alloc_fd (m_fds m)) (m_nofile m) = false ->
+  check_openat i dirfd pathp flags eff m =
+    check_getname_refusals i [] pathp eff m
+      (check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
+         (check_ret_only (clear_copyins eff) (errno_ret EMFILE) m [])).
+Proof.
+  intros i dirfd pathp flags eff m p Hfl Hpath Hpe Hlim.
+  assert (Hnone : unused_fd_available m = false).
+  { unfold unused_fd_available.
+    destruct (fd_lookup (m_fds m) (alloc_fd (m_fds m))); [reflexivity | exact Hlim]. }
+  unfold check_openat, openat_no_fd. rewrite Hfl, Hpath, Hpe, Hnone.
+  cbn [negb andb]. unfold check_unused_fd_none.
+  unfold bv_ltu in Hlim. apply Z.ltb_ge in Hlim.
+  assert (Hle : (bv_unsigned (m_nofile m) <=? bv_unsigned (alloc_fd (m_fds m)) + 1)%Z = true)
+    by (apply Z.leb_le; lia).
+  now rewrite Hle.
+Qed.
 
 Local Definition openat_nul_mem (a : word) : option byte :=
   if bv_eqb a 0x2000 then Some 102
@@ -1778,7 +1804,7 @@ Qed.
 Local Lemma openat_core_ok_inv : forall i dirfd pathp flags eff m m' evs,
   openat_core_spec dirfd pathp flags i m (Ok eff m' evs) ->
   negb (modeled_open_flags flags) = false /\
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then unused_fd_none_spec m
    else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
     i m (Ok eff m' evs).
@@ -1798,7 +1824,7 @@ Local Lemma openat_core_unmodeled_inv : forall i dirfd pathp flags m,
   openat_core_spec dirfd pathp flags i m Unmodeled ->
   negb (modeled_open_flags flags) = true \/
   (negb (modeled_open_flags flags) = false /\
-   (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+   (if openat_no_fd i pathp m
     then unused_fd_none_spec m
     else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
      i m Unmodeled).
@@ -1895,7 +1921,7 @@ Proof.
   - intros. eapply check_openat_body_complete_unmodeled. eassumption.
 Qed.
 
-(** The answer of a table with no free slot ([File.unused_fd_none_spec])
+(** The answer when no descriptor is available ([File.unused_fd_none_spec])
     against its checker, in the four directions. *)
 Local Lemma check_unused_fd_none_sound_ok : forall i eff m m' evs,
   check_unused_fd_none eff m = CheckOk m' evs ->
@@ -1944,69 +1970,69 @@ Qed.
 (** The core past the flag word: the no-slot answer ahead of the walk,
     or the body with [check_walk_refusals] around it. *)
 Local Lemma check_openat_gated_sound_ok : forall i dirfd pathp flags m eff m' evs,
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then check_unused_fd_none eff m
    else check_walk_refusals (open_walk_mode flags) i pathp eff m
           (check_openat_body i dirfd pathp flags eff m)) = CheckOk m' evs ->
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then unused_fd_none_spec m
    else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
     i m (Ok eff m' evs).
 Proof.
   intros i dirfd pathp flags m eff m' evs H.
-  destruct (openat_name_fetched i pathp && lowest_fd_none (m_fds m));
+  destruct (openat_no_fd i pathp m);
     cbv beta iota in H |- *.
   - now apply check_unused_fd_none_sound_ok.
   - now apply check_openat_walked_sound_ok.
 Qed.
 
 Local Lemma check_openat_gated_sound_unmodeled : forall i dirfd pathp flags m eff,
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then check_unused_fd_none eff m
    else check_walk_refusals (open_walk_mode flags) i pathp eff m
           (check_openat_body i dirfd pathp flags eff m)) = CheckUnmodeled ->
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then unused_fd_none_spec m
    else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
     i m Unmodeled.
 Proof.
   intros i dirfd pathp flags m eff H.
-  destruct (openat_name_fetched i pathp && lowest_fd_none (m_fds m));
+  destruct (openat_no_fd i pathp m);
     cbv beta iota in H |- *.
   - eapply check_unused_fd_none_sound_unmodeled. exact H.
   - eapply check_openat_walked_sound_unmodeled. exact H.
 Qed.
 
 Local Lemma check_openat_gated_complete_ok : forall i dirfd pathp flags m eff m' evs,
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then unused_fd_none_spec m
    else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
     i m (Ok eff m' evs) ->
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then check_unused_fd_none eff m
    else check_walk_refusals (open_walk_mode flags) i pathp eff m
           (check_openat_body i dirfd pathp flags eff m)) = CheckOk m' evs
   /\ eff_copyins eff = [].
 Proof.
   intros i dirfd pathp flags m eff m' evs H.
-  destruct (openat_name_fetched i pathp && lowest_fd_none (m_fds m));
+  destruct (openat_no_fd i pathp m);
     cbv beta iota in H |- *.
   - eapply check_unused_fd_none_complete_ok. exact H.
   - eapply check_openat_walked_complete_ok. exact H.
 Qed.
 
 Local Lemma check_openat_gated_complete_unmodeled : forall i dirfd pathp flags m eff,
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then unused_fd_none_spec m
    else walk_refusals (open_walk_mode flags) pathp (openat_body_spec i m dirfd pathp flags))
     i m Unmodeled ->
-  (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+  (if openat_no_fd i pathp m
    then check_unused_fd_none eff m
    else check_walk_refusals (open_walk_mode flags) i pathp eff m
           (check_openat_body i dirfd pathp flags eff m)) = CheckUnmodeled.
 Proof.
   intros i dirfd pathp flags m eff H.
-  destruct (openat_name_fetched i pathp && lowest_fd_none (m_fds m));
+  destruct (openat_no_fd i pathp m);
     cbv beta iota in H |- *.
   - eapply check_unused_fd_none_complete_unmodeled. exact H.
   - eapply check_openat_walked_complete_unmodeled. exact H.
@@ -2021,7 +2047,7 @@ Local Lemma check_openat_fetched_sound_ok : forall i dirfd pathp flags m eff m' 
   (if negb (modeled_open_flags flags) then CheckUnmodeled
    else
      check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-       (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+       (if openat_no_fd i pathp m
         then check_unused_fd_none (clear_copyins eff) m
         else
           check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
@@ -2046,7 +2072,7 @@ Local Lemma check_openat_fetched_sound_unmodeled : forall i dirfd pathp flags m 
   (if negb (modeled_open_flags flags) then CheckUnmodeled
    else
      check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-       (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+       (if openat_no_fd i pathp m
         then check_unused_fd_none (clear_copyins eff) m
         else
           check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
@@ -2071,7 +2097,7 @@ Local Lemma check_openat_fetched_complete_ok : forall i dirfd pathp flags m eff 
   (if negb (modeled_open_flags flags) then CheckUnmodeled
    else
      check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-       (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+       (if openat_no_fd i pathp m
         then check_unused_fd_none (clear_copyins eff) m
         else
           check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
@@ -2099,7 +2125,7 @@ Local Lemma check_openat_fetched_complete_unmodeled : forall i dirfd pathp flags
   (if negb (modeled_open_flags flags) then CheckUnmodeled
    else
      check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-       (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+       (if openat_no_fd i pathp m
         then check_unused_fd_none (clear_copyins eff) m
         else
           check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m
@@ -2127,7 +2153,7 @@ Local Lemma check_openat_eq : forall i dirfd pathp flags eff m,
       (if negb (modeled_open_flags flags) then CheckUnmodeled
        else
          check_copyins_after [(pathp, cstr_access_len_aux (in_mem i) pathp path_max)] eff
-           (if openat_name_fetched i pathp && lowest_fd_none (m_fds m)
+           (if openat_no_fd i pathp m
             then check_unused_fd_none (clear_copyins eff) m
             else
               check_walk_refusals (open_walk_mode flags) i pathp (clear_copyins eff) m

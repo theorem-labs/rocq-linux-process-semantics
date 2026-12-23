@@ -25,7 +25,7 @@ Open Scope sys_scope.
     (e.g. after close(1), the next open returns fd 1) — computed by
     [State.alloc_fd].  The choice set is a singleton (no nondeterminism);
     the freeness conjunct empties it only where [alloc_fd]'s scan bound
-    is exhausted, every descriptor 0 to 4096 held ([lowest_fd_none]),
+    is exhausted, every descriptor 0 to 4096 held,
     which a run whose soft RLIMIT_NOFILE is above 4096 can reach
     ([Run.valid_nofile]).  A spec that calls [lowest_fd] there is left
     with its errno alternative alone; [Open.openat_core_spec] answers
@@ -35,31 +35,23 @@ Open Scope sys_scope.
 Definition lowest_fd (fds : list (word * FdEntry)) : Sys word :=
   choose (fun fd => fd_lookup fds fd = None /\ fd = alloc_fd fds).
 
-(** [lowest_fd] HAS NO SLOT: [State.alloc_fd]'s scan answers a descriptor
-    the table holds.  The scan tests the candidates 0 to 4095 and
-    answers 4096 when it finds none free, so this is every descriptor 0
-    to 4096 held, and it is the freeness conjunct of [lowest_fd] as a
-    test, for a spec that answers before it allocates. *)
-Definition lowest_fd_none (fds : list (word * FdEntry)) : bool :=
-  match fd_lookup fds (alloc_fd fds) with
-  | Some _ => true
-  | None => false
+(** [get_unused_fd_flags] passes the soft RLIMIT_NOFILE to [alloc_fd]
+    as an exclusive upper bound (fs/file.c:591-593,615-623, Linux
+    v6.18.46).  Compare the lowest free number with that bound.  A
+    process can still hold higher descriptors after lowering its limit.
+    [State.alloc_fd] stops at 4096, so check that slot is free too. *)
+Definition unused_fd_available (m : Model) : bool :=
+  let fd := alloc_fd (m_fds m) in
+  match fd_lookup (m_fds m) fd with
+  | Some _ => false
+  | None => bv_ltu fd (m_nofile m)
   end.
 
-(** WHAT [get_unused_fd_flags] ANSWERS WHERE [lowest_fd] HAS NO SLOT.
-    [get_unused_fd_flags] hands [alloc_fd] the soft RLIMIT_NOFILE as
-    [end] (fs/file.c:620-623, Linux v6.18.46), and [alloc_fd] takes the
-    lowest free descriptor and answers -EMFILE when it is at or above
-    [end], before [expand_files] can allocate anything (:591-593; the
-    same test in the same place at v6.16 and v6.17).  With
-    every descriptor 0 to [alloc_fd] held ([lowest_fd_none]), the lowest
-    free one is above [alloc_fd], so under a soft limit of at most
-    [alloc_fd] + 1, the limit [State.m_nofile] holds, -EMFILE is the
-    only answer.  Under a higher limit Linux may hand out that lowest
-    free descriptor, one past the candidates [State.alloc_fd] scans,
-    which no spec here can return, so the call declines rather than
-    refuse a descriptor a kernel gives
-    (bugs/fd-allocation-ignores-rlimit-nofile.md). *)
+(** Called only when [unused_fd_available] is false.  If the candidate
+    is free, it has reached the limit and Linux returns -EMFILE.  If
+    it is occupied, the first possible free number is one past it.
+    At a limit above that number Linux may return a descriptor beyond
+    the scan, so the model declines the call. *)
 Definition unused_fd_none_spec (m : Model) : Sys SyscallEffect :=
   if (bv_unsigned (m_nofile m) <=? bv_unsigned (alloc_fd (m_fds m)) + 1)%Z
   then err_ret EMFILE
@@ -333,11 +325,9 @@ Definition dup3_flags_ok (flags : word) : bool :=
     errno, and declines.  Closing it needs [sysctl_nr_open] as a second
     run input and the table's [max_fds] as state; nothing else.
 
-    ONE THING THIS FILE DOES NOT FIX.  The model's own fd allocator
-    ([lowest_fd], and every spec that calls it) hands out numbers
-    without consulting the limit, so a modeled run can reach a state
-    Linux would have refused with -EMFILE.  That is a divergence rather
-    than a decline.
+    [lowest_fd] itself only checks the table.  [Open.openat_core_spec]
+    checks the limit first with [unused_fd_available].  [dup_spec] can
+    still hand out a number at or above the limit.
 
     A FREE [newfd] BELOW [Uapi.NR_OPEN_DEFAULT] IS ANSWERED, and
     deterministically.  That constant is a floor on the live table's

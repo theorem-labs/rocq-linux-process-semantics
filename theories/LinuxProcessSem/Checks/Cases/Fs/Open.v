@@ -3415,7 +3415,7 @@ Qed.
 Lemma r1_open_unfold : forall mem wmem pathp fl a3 a4 a5 m d f eff,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   open_shape fl = 0%Z ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5) eff m
   = check_getname_refusals (r1_open_in mem wmem pathp fl a3 a4 a5) [] pathp eff m
       (check_copyins_after (r1_reads mem pathp) eff
@@ -3429,8 +3429,8 @@ Proof.
             pathp fl eff m).
   unfold check_openat. rewrite (modeled_open_flags_rd fl Hfl). cbn [negb].
   cbv beta iota zeta.
-  unfold openat_name_fetched, Open.check_openat_body. cbn [r1_open_in in_mem]. rewrite Hpath.
-  rewrite (lowest_fd_none_free _ Hfree).
+  unfold openat_no_fd, Open.check_openat_body. cbn [r1_open_in in_mem]. rewrite Hpath.
+  rewrite Hfree.
   replace (path_eqb (r1_path d f) []) with false by reflexivity.
   replace (bv_eqb (fd32 AT_FDCWD) AT_FDCWD32) with true by (vm_compute; reflexivity).
   cbn [negb]. cbv beta iota. reflexivity.
@@ -3450,13 +3450,13 @@ Proof.
 Qed.
 
 (** OVER N, with flag word 0 and with O_LARGEFILE, on a table with a
-    free descriptor: -ENOENT with the model unchanged, and a descriptor
-    is refused. *)
+    free descriptor below the limit, -ENOENT with the model unchanged,
+    and a descriptor is refused. *)
 Lemma r1_open_absent_enoent : forall mem wmem pathp fl a3 a4 a5 m d f,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   fl = Z_to_bv 64 0 \/ fl = Z_to_bv 64 O_LARGEFILE ->
   r1_name_ok d -> r1_name_ok f -> r1_image_n (m_fs m) d f ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5)
     (with_copyins (r1_reads mem pathp) (mkEffect (errno_ret ENOENT) [] [])) m
   = CheckOk m []
@@ -3507,7 +3507,7 @@ Lemma r1_open_found_descriptor : forall mem wmem pathp fl a3 a4 a5 m d f i c,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   fl = Z_to_bv 64 0 \/ fl = Z_to_bv 64 O_LARGEFILE ->
   r1_name_ok d -> r1_name_ok f -> r1_image_s (m_fs m) d f i c ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5)
     (with_copyins (r1_reads mem pathp) (mkEffect (alloc_fd (m_fds m)) [] [])) m
   = CheckOk (with_fds (fd_insert (m_fds m) (alloc_fd (m_fds m))
@@ -3526,6 +3526,7 @@ Proof.
                            (mkEffect (alloc_fd (m_fds m)) [] [])))
     with (mkEffect (alloc_fd (m_fds m)) [] []).
   cbv beta iota.
+  apply unused_fd_available_iff in Hfree as [Hfree _].
   rewrite (errno_ret_in_alloc_fd openat_errnos (m_fds m) eq_refl), Hfree, bv_eqb_refl.
   apply check_copyins_after_ok_iff. split; reflexivity.
 Qed.
@@ -3884,13 +3885,13 @@ Proof.
 Qed.
 
 (** OVER N, under every word of shape 0 whose walk is [r1_md], on a
-    table with a free descriptor: -ENOENT with the process unchanged,
-    and every descriptor refused. *)
+    table with a free descriptor below the limit, -ENOENT with the
+    process unchanged, and every descriptor refused. *)
 Lemma r1_open_absent_enoent_rd : forall mem wmem pathp fl a3 a4 a5 m d f,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   open_shape fl = 0%Z -> open_walk_mode fl = r1_md ->
   r1_name_ok d -> r1_name_ok f -> r1_image_n (m_fs m) d f ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5)
     (with_copyins (r1_reads mem pathp) (mkEffect (errno_ret ENOENT) [] [])) m
   = CheckOk m []
@@ -3940,7 +3941,7 @@ Lemma r1_open_found_descriptor_rd : forall mem wmem pathp fl a3 a4 a5 m d f i c,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   open_shape fl = 0%Z -> open_walk_mode fl = r1_md ->
   r1_name_ok d -> r1_name_ok f -> r1_image_s (m_fs m) d f i c ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5)
     (with_copyins (r1_reads mem pathp) (mkEffect (alloc_fd (m_fds m)) [] [])) m
   = CheckOk (with_fds (fd_insert (m_fds m) (alloc_fd (m_fds m))
@@ -3958,6 +3959,7 @@ Proof.
                            (mkEffect (alloc_fd (m_fds m)) [] [])))
     with (mkEffect (alloc_fd (m_fds m)) [] []).
   cbv beta iota.
+  apply unused_fd_available_iff in Hfree as [Hfree _].
   rewrite (errno_ret_in_alloc_fd openat_errnos (m_fds m) eq_refl), Hfree, bv_eqb_refl.
   apply check_copyins_after_ok_iff. split; reflexivity.
 Qed.
@@ -4015,7 +4017,7 @@ Lemma r1_open_found_dir_rd : forall mem wmem pathp fl a3 a4 a5 m d f,
   read_cstr mem pathp = CstrOk (r1_path d f) ->
   open_shape fl = 0%Z -> open_walk_mode fl = r1_md ->
   r1_name_ok d -> r1_name_ok f -> r1_image_d (m_fs m) d f ->
-  fd_lookup (m_fds m) (alloc_fd (m_fds m)) = None ->
+  unused_fd_available m = true ->
   check_syscall (r1_open_in mem wmem pathp fl a3 a4 a5)
     (with_copyins (r1_reads mem pathp) (mkEffect (alloc_fd (m_fds m)) [] [])) m
   = CheckOk (with_fds (fd_insert (m_fds m) (alloc_fd (m_fds m))
@@ -4033,6 +4035,7 @@ Proof.
                            (mkEffect (alloc_fd (m_fds m)) [] [])))
     with (mkEffect (alloc_fd (m_fds m)) [] []).
   cbv beta iota.
+  apply unused_fd_available_iff in Hfree as [Hfree _].
   rewrite (errno_ret_in_alloc_fd openat_errnos (m_fds m) eq_refl), Hfree, bv_eqb_refl.
   apply check_copyins_after_ok_iff. split; reflexivity.
 Qed.
@@ -4455,7 +4458,7 @@ Example openat_checks_nofile_before_lookup :
 Proof. vm_compute; split_conj; check_eq. Qed.
 
 (** Every descriptor 0 to 4096 held, each on the stdin channel: the
-    table [File.lowest_fd] has no slot in ([File.lowest_fd_none]), under
+    table [File.lowest_fd] has no slot in, under
     a soft RLIMIT_NOFILE of [n].  At [n] = 4097 the run launched with
     that limit and opened 4094 descriptors, and the lowest free one, 4097,
     is at the limit. *)
@@ -4485,7 +4488,7 @@ Example openat_with_no_free_descriptor_answers_emfile_first :
   let mf := full_table 4097 ns_open_f in
   let ml := full_table 4097 ln_open_m0 in
   let procfd3 := [47; 112; 114; 111; 99; 47; 115; 101; 108; 102; 47; 102; 100; 47; 51]%Z in
-  lowest_fd_none (m_fds mf) = true
+  fd_lookup (m_fds mf) (alloc_fd (m_fds mf)) = Some (FdChannel 0)
   /\ call 0%Z [103]%Z (errno_ret EMFILE) mf = CheckOk mf []
   /\ call 0%Z [103]%Z (errno_ret ENOENT) mf = CheckReject
   /\ call 0%Z [108]%Z (errno_ret EMFILE) ml = CheckOk ml []
