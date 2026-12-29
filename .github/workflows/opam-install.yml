@@ -25,11 +25,14 @@ concurrency:
 permissions:
   contents: read # the checkout
 
+cache-mode: read
+
 jobs:
   opam:
     name: opam install
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    cache-mode: write
     # The job builds from nothing on purpose: it restores no dune cache and
     # saves none. `disabled` makes sure that no dune that `opam pin add` runs
     # keeps a cache in the job either, whatever that dune's default is.

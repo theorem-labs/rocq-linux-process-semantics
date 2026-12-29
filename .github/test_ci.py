@@ -2422,7 +2422,8 @@ def check_c3(report, workflows):
     cache_steps = [
         (str(st.get("uses") or "").split("@")[0], (st.get("with") or {}).get("path"))
         for st in osteps
-        if str(st.get("uses") or "").startswith("actions/cache")
+        # an action of this repository can save a cache too, as rocq-lane does
+        if str(st.get("uses") or "").startswith(("actions/cache", "./"))
     ]
     wanted_steps = [
         ("actions/cache/restore", "~/.opam/download-cache"),
@@ -2439,8 +2440,8 @@ def check_c3(report, workflows):
     )
     report(
         dune_cache_env == "disabled" and cache_steps == wanted_steps,
-        f"C3     opam-install.yml DUNE_CACHE={dune_cache_env!r} (wanted 'disabled'), actions/cache steps={cache_steps}"
-        " (wanted opam's downloads alone, restored and saved: what the job builds is in no cache)",
+        f"C3     opam-install.yml DUNE_CACHE={dune_cache_env!r} (wanted 'disabled'), steps that can cache={cache_steps}"
+        " (wanted opam's downloads alone, restored and saved)",
     )
 
 
