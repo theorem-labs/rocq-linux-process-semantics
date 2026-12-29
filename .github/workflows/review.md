@@ -272,26 +272,28 @@ safe-outputs:
   threat-detection:
     runs-on: ubuntu-24.04
   # The review and its comments post on the head that the run resolved. With no commit-id, a run with no workflow_run
-  # event posts them on the head at the time of the post, which can be a commit that the review did not read.
+  # event posts them on the head at the time of the post, which can be a commit that the review did not read. Each
+  # output goes to the item that the run resolved, whatever number the model names: the text of an item can ask it to
+  # write on another one.
   needs: [withdraw]
   submit-pull-request-review:
     allowed-events: [COMMENT]
-    target: "*"
+    target: ${{ needs.withdraw.outputs.number }}
     commit-id: ${{ needs.withdraw.outputs.head }}
   create-pull-request-review-comment:
     max: 100
-    target: "*"
+    target: ${{ needs.withdraw.outputs.number }}
     commit-id: ${{ needs.withdraw.outputs.head }}
   add-comment:
-    target: "*"
+    target: ${{ needs.withdraw.outputs.number }}
     max: 1
   add-labels:
     allowed: [waits-on-author, waits-on-theorem]
     create-if-missing: true
-    target: "*"
+    target: ${{ needs.withdraw.outputs.number }}
   remove-labels:
     allowed: [waits-on-author, waits-on-theorem, review-held]
-    target: "*"
+    target: ${{ needs.withdraw.outputs.number }}
   scripts:
     review-verdict:
       description: Give the verdict of the review of the pull request, once for each review.
