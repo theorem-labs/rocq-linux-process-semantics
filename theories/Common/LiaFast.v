@@ -69,11 +69,10 @@ From Stdlib Require Import PreOmega.
 From Ltac2 Require Ltac2.
 From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase.
 
-(** Stdlib's own [lia] and [nia] under names that an importer's
-    [Ltac lia ::= ...] does not reach, so that [flia1], [flia2], [clia] and
-    [cnia] do not call themselves under it.  The other variants call the [lia]
-    in force.  No tactic of the micromega plugin is named here, since their
-    names differ between versions of Stdlib. *)
+(** Stdlib's own [lia] and [nia], under names that a rebinding of [lia] or
+    [nia] does not reach.  A tactic that a file may rebind them to must call
+    these, or it calls itself.  No tactic of the micromega plugin is named
+    here, since their names differ between versions of Stdlib. *)
 Module LibLia.
   Include Stdlib.micromega.Lia.
 End LibLia.
@@ -297,13 +296,44 @@ Module LiaFastSelfTest.
   Goal forall (x : Z), 5 <= x -> x mod 8 = 0 -> x / 8 >= 1.
   Proof. intros. flia1. Qed.
 
-  (* as in a file that opts in: a variant that called the rebound [lia] would call itself without end *)
-  Module OptedIn.
+  (* each tactic that a file may rebind [lia] or [nia] to, under that rebinding: one goal for each of its calls *)
+  Module RebindFlia2.
     Local Ltac Stdlib.micromega.Lia.lia ::= flia2.
-
     Goal forall x y : Z, x < y -> x + 1 <= y.
     Proof. intros. timeout 60 lia. Qed.
-  End OptedIn.
+    Goal forall x : Z, 5 <= x -> x mod 8 = 0 -> 8 <= x.
+    Proof. intros. timeout 60 lia. Qed.
+  End RebindFlia2.
+
+  Module RebindFlia1.
+    Local Ltac Stdlib.micromega.Lia.lia ::= flia1.
+    Goal forall x y : Z, x < y -> x + 1 <= y.
+    Proof. intros. timeout 60 lia. Qed.
+    Goal forall x : Z, x mod 8 = 0 -> (x mod 8) * 2 <= 3.
+    Proof. intros. timeout 60 lia. Qed.
+    Goal forall x : Z, 5 <= x -> x mod 8 = 0 -> x / 8 >= 1.
+    Proof. intros. timeout 60 lia. Qed.
+  End RebindFlia1.
+
+  Module RebindClia.
+    Local Ltac Stdlib.micromega.Lia.lia ::= clia.
+    Goal forall x : Z, x = 3 -> 1 <= x.
+    Proof. intros. timeout 60 lia. Qed.
+    Goal forall x : Z, x = 3 -> 1 <= 8.
+    Proof. intros. timeout 60 lia. Qed.
+    Goal forall x : Z, x < x -> 8 <= 1.
+    Proof. intros. timeout 60 lia. Qed.
+  End RebindClia.
+
+  Module RebindCnia.
+    Local Ltac Stdlib.micromega.Lia.nia ::= cnia.
+    Goal forall x y : Z, 0 <= x -> x < y -> x * x < y * y.
+    Proof. intros. timeout 60 nia. Qed.
+    Goal forall x : Z, x = 3 -> 2 * 2 <= 5.
+    Proof. intros. timeout 60 nia. Qed.
+    Goal forall x : Z, x < x -> 8 <= 1.
+    Proof. intros. timeout 60 nia. Qed.
+  End RebindCnia.
 
   Goal (2 ^ 17 + 20 <= 2 ^ 64)%Z /\ (5 < 41)%nat.
   Proof. zlit. Qed.
