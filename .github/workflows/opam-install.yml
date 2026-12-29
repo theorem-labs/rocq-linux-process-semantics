@@ -25,11 +25,14 @@ concurrency:
 permissions:
   contents: read # the checkout
 
+cache-mode: read
+
 jobs:
   opam:
     name: opam install
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    cache-mode: write
     # The job builds from nothing on purpose: it restores no dune cache and
     # saves none. `disabled` makes sure that no dune that `opam pin add` runs
     # keeps a cache in the job either, whatever that dune's default is.
@@ -51,6 +54,17 @@ jobs:
             default: https://github.com/ocaml/opam-repository.git
             rocq-released: https://rocq-prover.org/opam/released
 
+      # The archives that opam downloads, each under its checksum, which opam
+      # checks again as it takes one from here. Flocq's source has one server
+      # alone: a day on which it is down fails no run while its archive is in
+      # the entry. The entry holds sources, never anything built.
+      - name: Restore opam's downloads
+        id: downloads
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.opam/download-cache
+          key: opam-downloads-
+
       # Rocq is built from source on setup-ocaml's OCaml 5.3, which no lane
       # covers, so this job keeps its install, with every core. No cache keeps
       # the result: the repository's 10 GB of Actions cache holds the dune
@@ -58,6 +72,19 @@ jobs:
       # evicted before the next run an hour later.
       - name: Install the dependencies
         run: opam install --yes -j "$(nproc)" --deps-only .
+
+      # The key names the set of archives, so a day with no new release saves
+      # nothing, and a new set makes an entry of its own.
+      - name: Name the set of opam's downloads
+        id: set
+        run: echo "key=opam-downloads-$(cd ~/.opam/download-cache && find . -type f | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Save opam's downloads
+        if: steps.set.outputs.key != steps.downloads.outputs.cache-matched-key
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.opam/download-cache
+          key: ${{ steps.set.outputs.key }}
 
       - name: Pin and install all packages
         run: opam pin add --yes .

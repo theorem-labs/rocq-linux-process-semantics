@@ -36,7 +36,7 @@ Caching and scheduling rows (C0 to C4):
   fork), workflow_dispatch (person), and schedule. Checks that ci.yml `build` saves `-main-`
   on a push to main and only then, and `-pr-` on a pull request from this repo and only
   then; rocq-dev.yml saves only on schedule; nothing saves on a fork's pull request; and no
-  unknown job saves a cache.
+  unknown job saves a cache (opam-install.yml's saves opam's downloads: C3).
 - C2 (R1 keys): runs the composite action's `keys` step in a two-commit scratch git repo
   with a stand-in `docker` for each pair of ci.yml `build`'s matrix and each save/event
   combination; checks that only the `keys` step holds literal `dune-` keys, that every key
@@ -55,7 +55,7 @@ Caching and scheduling rows (C0 to C4):
   lane or opam install job; rocq-dev.yml and opam-install.yml trigger only on one schedule;
   no workflow depends on either; and opam-install.yml matches the contract (OCaml 5.3, opam
   pin add, `Use the installed packages` verbatim from 42659b1, `DUNE_CACHE: disabled`, no
-  cache).
+  cache but that of opam's downloads).
 - C4 (prune): checks that the prune jobs of ci.yml and rocq-dev.yml each hold
   `actions: write`, check out no pull-request file, and, run against a stand-in `gh` and
   `.github/cache-prune.sh`, pass the exact lane-and-kind prefixes (without the digest or
@@ -1968,8 +1968,9 @@ def check_c1(report, workflows, action, repo_dir, trees):
             except Exception as exc:
                 report(False, f"C1     {fname}:{jid} on {ev_label:26} error: {exc}")
 
-    # Any other job in any workflow that saves a cache is unexpected and must fail naming the job.
-    unknown = [(fn, jid) for fn, jid in savers if (fn, jid) not in expected]
+    # Any other job in any workflow that saves a cache is unexpected and must fail naming the job, but
+    # opam-install.yml's, whose one saved path C3 checks.
+    unknown = [(fn, jid) for fn, jid in savers if (fn, jid) not in expected and fn != "opam-install.yml"]
     for fn, jid in unknown:
         report(False, f"C1     unexpected job with cache save step: {fn}:{jid}")
     if not unknown:
@@ -2433,9 +2434,14 @@ def check_c3(report, workflows):
     use_run_ok = use_step is not None and str(use_step.get("run") or "") == OPAM_USE_INSTALLED_RUN
     dune_cache_env = (ojob.get("env") or {}).get("DUNE_CACHE")
     cache_steps = [
-        str(st.get("uses") or "")
+        (str(st.get("uses") or "").split("@")[0], (st.get("with") or {}).get("path"))
         for st in osteps
-        if str(st.get("uses") or "").startswith("actions/cache")
+        # an action of this repository can save a cache too, as rocq-lane does
+        if str(st.get("uses") or "").startswith(("actions/cache", "./"))
+    ]
+    wanted_steps = [
+        ("actions/cache/restore", "~/.opam/download-cache"),
+        ("actions/cache/save", "~/.opam/download-cache"),
     ]
     report(
         ocaml_ver == "5.3" and isinstance(ocaml_ver, str),
@@ -2447,8 +2453,9 @@ def check_c3(report, workflows):
         "C3     opam-install.yml `Use the installed packages` matches ci.yml@42659b1 verbatim",
     )
     report(
-        dune_cache_env == "disabled" and not cache_steps,
-        f"C3     opam-install.yml DUNE_CACHE={dune_cache_env!r} (wanted 'disabled'), actions/cache steps={cache_steps}",
+        dune_cache_env == "disabled" and cache_steps == wanted_steps,
+        f"C3     opam-install.yml DUNE_CACHE={dune_cache_env!r} (wanted 'disabled'), steps that can cache={cache_steps}"
+        " (wanted opam's downloads alone, restored and saved)",
     )
 
 
