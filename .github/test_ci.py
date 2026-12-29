@@ -3219,13 +3219,16 @@ def check_w1(report, review):
     lock_outputs = (ljobs.get("pre_activation") or {}).get("outputs") or {}
     value("those outputs of pre_activation in the lock file", {k: lock_outputs.get(k) for k in RESOLVE_OUTPUTS},
           want_outputs)
+    # withdraw labels an issue or a pull request, and GitHub refuses a label write on a pull request without
+    # pull-requests: write, so it holds both rights.
     # draft needs activation as well: gh-aw v1.4.8 puts a job that needs pre_activation and not activation before
     # activation (getCustomJobsDependingOnPreActivation), which for a job that needs the agent is a cycle. It calls no
     # API, so it holds no permission. verdict reads the pull request, and the comparison of two commits, which GitHub
     # gives with contents: read.
     want_jobs = {
         "withdraw": {"needs": ["activation", "pre_activation"], "runs-on": RUNNER, "environment": "post",
-                     "timeout-minutes": 10, "permissions": {"checks": "read", "issues": "write"}},
+                     "timeout-minutes": 10,
+                     "permissions": {"checks": "read", "issues": "write", "pull-requests": "write"}},
         "verdict": {"needs": ["agent", "detection", "withdraw"], "runs-on": RUNNER, "environment": "post",
                     "timeout-minutes": 10, "permissions": {"contents": "read", "pull-requests": "read"}},
         "draft": {"needs": ["activation", "agent", "detection", "pre_activation"], "runs-on": RUNNER,
