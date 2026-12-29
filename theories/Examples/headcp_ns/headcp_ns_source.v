@@ -1098,7 +1098,7 @@ Lemma source_ge3 : forall m0,
   (op_walked src = true -> open_answered true fs0 (in_cwd inp) src) ->
   (op_walked dst = true -> open_answered false fs0 (in_cwd inp) dst) ->
   to_fout rsegs (init_machine_state rsegs 0x11100 source_phdrs rsp rmb rrnd inp) m0
-    (hc_outcomes fs0 (in_cwd inp) (in_urandom inp) src dst).
+    (hc_outcomes fs0 (in_cwd inp) (in_urandom inp) (m_nofile m0) src dst).
 Proof.
   intros m0 Hfds Hfs Hcwd Hur Hh Hlazy Hinf Hans1 Hans2.
   pose proof rsp_lo_num as Hlo. pose proof rsp_hi_num as Hhi.
@@ -1110,7 +1110,7 @@ Proof.
            (fun o => match open_arm true fs0 (in_cwd inp) src with
                      | inl (fe_s, _) =>
                          o = (Z_to_bv 64 4, fs0)
-                         \/ (op_walked dst = true /\
+                         \/ ((op_walked dst && bv_ltu (Z_to_bv 64 4) (m_nofile m0))%bool = true /\
                              match open_arm false fs0 (in_cwd inp) dst with
                              | inl (fe_d, ofs) =>
                                  hc_copy (hc_fs1 fs0 ofs) (in_urandom inp) fe_s fe_d o
@@ -1143,7 +1143,7 @@ Proof.
     destruct (open_arm_rd_cases _ _ _ _ _ Harm1) as [-> Hkind].
     apply (tfo_equiv rsegs _ _
              (fun o => o = (Z_to_bv 64 4, fs0)
-                       \/ (op_walked dst = true /\
+                       \/ ((op_walked dst && bv_ltu (Z_to_bv 64 4) (m_nofile m0))%bool = true /\
                            match open_arm false fs0 (in_cwd inp) dst with
                            | inl (fe_d, ofs) =>
                                hc_copy (hc_fs1 fs0 ofs) (in_urandom inp) fe_s fe_d o
@@ -1400,7 +1400,8 @@ Proof.
            ++ exact Hm2h.
            ++ exact Hm2l.
     + (* the outcome set at the second open *)
-      intro o. rewrite Hm1fs, Hm1cwd. unfold open_ok.
+      intro o. rewrite Hm1fs, Hm1cwd, Hm1fds, (hc_fd2 fe_s).
+      unfold m1. rewrite open_model_nofile. unfold open_ok.
       destruct (open_arm false fs0 (in_cwd inp) dst) as [[fe_d ofs]|e]; cbv beta iota.
       * split.
         -- intros [Ho | (Hw & Ho)];
@@ -1410,7 +1411,7 @@ Proof.
         -- intros [Ho | (_ & Ho)]; [ left; exact Ho | contradiction ].
         -- intros [Ho | (_ & Hf & _)]; [ left; exact Ho | discriminate Hf ].
   - (* the outcome set at the first open *)
-    intro o. unfold hc_outcomes, open_ok. rewrite Hfs, Hcwd.
+    intro o. unfold hc_outcomes, open_ok. rewrite Hfs, Hcwd, Hfds, hc_fd1.
     destruct (open_arm true fs0 (in_cwd inp) src) as [[fe ofs]|e]; cbv beta iota.
     + split.
       * intros [Ho | (Hw & Ho)];
