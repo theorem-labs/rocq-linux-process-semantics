@@ -335,9 +335,12 @@ jobs:
       group: review-state-${{ needs.pre_activation.outputs.head || needs.pre_activation.outputs.number }}
       cancel-in-progress: false
       queue: max
+    # The item is an issue or a pull request. GitHub refuses a label write on a pull request without
+    # pull-requests: write (HTTP 403), whatever the right on issues.
     permissions:
       checks: read
       issues: write
+      pull-requests: write
     outputs:
       number: ${{ needs.pre_activation.outputs.number }}
       head: ${{ needs.pre_activation.outputs.head }}
