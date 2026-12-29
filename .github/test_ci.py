@@ -111,15 +111,13 @@ github.token to a stub; the POST of the comment answers an id unless a row gives
   step gave a comment_id, and never without one.
 - I11: an invalid run id, run attempt or comment id fails the receipt step with no frame.
 
-review-start.yml, which starts the review of a fork's pull request (S1 to S4), its job run by the job runner:
+review-start.yml, which lets the review of a fork's pull request start (S1 to S3), its job run by the job runner:
 - S1: it starts on workflow_run of CI, completed, alone, with no branches and no branches-ignore: with a `branches`
-  filter GitHub starts no run for a fork's head. Its permissions are none at the top, and actions: write and
-  pull-requests: read on its one job, start; it names no `secrets.` and has no `uses:`.
-- S2: a completed CI run of a fork's open pull request 7 dispatches review.lock.yml once, on main with number 7 and the
-  head of the CI run, among open pull requests that share its commit or its branch name.
+  filter GitHub starts no run for a fork's head. It has no permission, at the top or on its one job, start; it names no
+  `secrets.` and no token, and has no `uses:`. Its title is the id of the CI run alone, which R22 reads.
+- S2: a completed CI run of a fork's pull request ends the job with success, with no call: it dispatches nothing, since
+  gh-aw's daily limit of AI Credits does not hold a run on workflow_dispatch.
 - S3: a CI run of a branch of this repository and a CI run on push skip the job, with no call.
-- S4: a CI run of an older head of the fork dispatches nothing and the job succeeds; a failed read fails the job, with
-  no dispatch.
 
 review.md and review.lock.yml (W1 to W7), read with yq; each row fails while a file that it reads does not exist:
 - W1: one line for each value of review.md's frontmatter (name, run-name, on with the comment on its branches, roles
@@ -198,8 +196,10 @@ answers (F1 to F10), each row reading its outputs:
   alone, in two forms, one for each marker: act false in both.
 - R21: workflow_dispatch for an outside pull request into another base stops before activation or any later write;
   the same pull request into main activates.
-- R22: workflow_dispatch for an outside pull request with the input head, as review-start.yml gives it: its head now
-  acts, and an older head stops before activation or any later write.
+- R22: workflow_run of a successful run of review-start.yml acts on the CI run whose id is its title, as R1 does on that
+  run itself: a fork's open pull request with that head gets its review, and an older head, or a CI run on push, gives
+  act false. A skipped run of review-start.yml gives act false with no call. A title that is not a whole number, or a
+  failed read of the run, fails the step with no output.
 
 The plain jobs of review.lock.yml (X1 to X7, V1 to V23, D1 to D9, L1 to L5, N1 to N19), each run with the job runner
 after pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X,
@@ -3000,33 +3000,18 @@ def check_i11(report, wf):
                    f" stdout {step['stdout']!r}")
 
 
-START_SHA = "1" * 40
-
-
-def start_pull(number, repository=FORK, branch="patch-1", sha=START_SHA):
-    """An open pull request into main, with the fields that review-start.yml reads."""
-    return {"number": number, "head": {"sha": sha, "ref": branch, "repo": {"full_name": repository}}}
-
-
-def run_review_start(wf, repository=FORK, event="pull_request", sha=START_SHA, api=None):
-    """Run review-start.yml, WF, on the completion of a CI run of EVENT whose head is SHA on patch-1 of REPOSITORY.
-    Pull request 7 has the fork's head START_SHA; 8 has that commit on another branch, 9 the branch name in another
-    fork, and 10 comes from a deleted fork. API replaces the stand-in gh's answers."""
+def run_review_start(wf, repository=FORK, event="pull_request"):
+    """Run review-start.yml, WF, on the completion of a CI run of EVENT whose head is on patch-1 of REPOSITORY."""
     ctx = {"github.event_name": "workflow_run", "github.ref": MAIN_REF, "github.ref_name": "main",
            "github.repository": REPO, "github.token": WORKFLOW_TOKEN, "github.event.workflow_run.event": event,
-           "github.event.workflow_run.head_sha": sha, "github.event.workflow_run.head_branch": "patch-1",
            "github.event.workflow_run.head_repository.full_name": repository}
-    gone = dict(start_pull(10), head={"sha": START_SHA, "ref": "patch-1", "repo": None})
-    pulls = [start_pull(8, branch="patch-2"), start_pull(7), start_pull(9, repository="bob/fork"), gone]
-    answers = {f"repos/{REPO}/pulls?state=open&base=main&per_page=100": pulls}
-    answers.update(api or {})
-    run = run_jobs(wf, ctx, api=answers)
+    run = run_jobs(wf, ctx, api={})
     return {j: r["result"] for j, r in run["jobs"].items()}, run["calls"]
 
 
 def check_s1(report, wf):
     """S1: review-start.yml starts on workflow_run of CI, completed, alone, with no branch filter, which would drop each
-    fork's run; none of its permissions but the job's two; no secret and no action."""
+    fork's run; no permission, no secret, no token and no action; and its title is the id of the CI run."""
     if wf is None:
         report(False, f"S1     {REVIEW_START} does not exist")
         return
@@ -3035,32 +3020,31 @@ def check_s1(report, wf):
     on, jobs = normalize_on(wf), wf.get("jobs") or {}
     granted = {jid: job.get("permissions") for jid, job in jobs.items()}
     uses = [st["uses"] for job in jobs.values() for st in job.get("steps") or [] if "uses" in st]
+    named = [name for name in ("secrets.", "github.token") if name in text]
+    title = interpolate(str(wf.get("run-name")), {"github.event.workflow_run.id": 4242})
     report(
         on == {"workflow_run": {"workflows": ["CI"], "types": ["completed"]}} and wf.get("permissions") == {}
-        and granted == {"start": {"actions": "write", "pull-requests": "read"}} and "secrets." not in text and not uses,
+        and granted == {"start": None} and not named and not uses and title == "4242",
         f"S1     {REVIEW_START}: on {on} (wanted workflow_run of CI, completed, with no branches or branches-ignore),"
-        f" permissions {wf.get('permissions')!r} at the top (wanted {{}}) and {granted} (wanted actions: write and"
-        f" pull-requests: read on start alone), names secrets. {'secrets.' in text}, actions {uses} (wanted none)",
+        f" permissions {wf.get('permissions')!r} at the top (wanted {{}}) and {granted} (wanted none on start alone),"
+        f" names {named} (wanted neither), actions {uses} (wanted none), title for CI run 4242 {title!r}",
     )
 
 
 def check_s2(report, wf):
-    """S2: a completed CI run of a fork's open pull request 7 dispatches review.lock.yml once, on main with number 7 and
-    the head of the CI run."""
+    """S2: a completed CI run of a fork's pull request ends the job with success, with no call."""
     if wf is None:
         report(False, f"S2     {REVIEW_START} does not exist")
         return
     jobs, calls = run_review_start(wf)
-    got = [(c["method"], c["endpoint"], json.loads(c["input"] or "null"), c["token"]) for c in writes(calls)]
-    want = [("POST", f"repos/{REPO}/actions/workflows/{REVIEW_LOCK}/dispatches",
-             {"ref": "main", "inputs": {"number": "7", "head": START_SHA}}, WORKFLOW_TOKEN)]
-    report(jobs == {"start": "success"} and got == want,
-           f"S2     a CI run of the head of a fork's pull request 7: jobs {jobs}, writes {got} (wanted {want})")
+    report(jobs == {"start": "success"} and not calls,
+           f"S2     a CI run of a fork's pull request: jobs {jobs} (wanted start success), calls {len(calls)}"
+           " (wanted 0)")
 
 
 def check_s3(report, wf):
-    """S3: a CI run of a branch of this repository, which review.lock.yml starts on itself, and a CI run on push skip
-    the job, with no call."""
+    """S3: a CI run of a branch of this repository, for which review.lock.yml starts by its trigger on CI, and a CI run
+    on push skip the job, with no call."""
     if wf is None:
         report(False, f"S3     {REVIEW_START} does not exist")
         return
@@ -3069,19 +3053,6 @@ def check_s3(report, wf):
         jobs, calls = run_review_start(wf, **case)
         report(jobs == {"start": "skipped"} and not calls,
                f"S3     a CI run of {what}: jobs {jobs} (wanted start skipped), calls {len(calls)} (wanted 0)")
-
-
-def check_s4(report, wf):
-    """S4: a CI run of an older head dispatches nothing and succeeds; a failed read fails the job, with no dispatch."""
-    if wf is None:
-        report(False, f"S4     {REVIEW_START} does not exist")
-        return
-    endpoint = f"repos/{REPO}/pulls?state=open&base=main&per_page=100"
-    for what, case, want in (("an older head", {"sha": "2" * 40}, "success"),
-                             ("a head whose read of the pull requests fails", {"api": {endpoint: GH_FAIL}}, "failure")):
-        jobs, calls = run_review_start(wf, **case)
-        report(jobs == {"start": want} and not writes(calls),
-               f"S4     a CI run of {what}: jobs {jobs} (wanted start {want}), writes {writes(calls)} (wanted none)")
 
 
 def flatten(prefix, value):
@@ -3192,11 +3163,19 @@ def check_w1(report, review):
            and all(re.search(r"\b7\b", names[e]) for e in ("issues", "issue_comment")),
            f"W1     run-name for run 4242 of CI and item 7: {names} (wanted 'Review of run 4242' on workflow_run,"
            " 'Pull request 7' on workflow_dispatch, and the number 7 on issues and issue_comment)")
+    started = dict(review_context("workflow_run"), **flatten("github.event.workflow_run", start_run(4242)))
+    value("run-name for a run of review-start.yml that stands for run 4242 of CI",
+          interpolate(str(front.get("run-name") or ""), started), "Review of run 4242")
+    group = str((front.get("concurrency") or {}).get("group"))
+    skipped = dict(started, **{"github.event.workflow_run.conclusion": "skipped"})
+    value("concurrency.group for the same run, for a skipped run of review-start.yml and for run 4242 itself",
+          [interpolate(group, ctx) for ctx in (started, skipped, review_context("workflow_run"))],
+          ["review-forks", "review-" + "d" * 40, "review-" + "c" * 40])
     keyed = interpolate(str(front.get("run-name") or ""),
                         dict(review_context("workflow_dispatch"), **{"inputs.request_id": REQUEST_ID}))
     value(f"run-name for item 7 by hand with the request_id {REQUEST_ID}", keyed, f"Pull request 7 · {REQUEST_ID}")
     value("on.workflow_run", on.get("workflow_run"),
-          {"workflows": ["CI"], "types": ["completed"], "branches": ["a?**"]})
+          {"workflows": ["CI", "Review start"], "types": ["completed"], "branches": ["a?**"]})
     comment = branches_comment(review["front_text"])
     report(BRANCHES_SAYS in comment and BRANCHES_DECISION in comment,
            f"W1     the comment on on.workflow_run.branches says that {BRANCHES_SAYS}: {BRANCHES_SAYS in comment},"
@@ -3205,10 +3184,9 @@ def check_w1(report, review):
     value("on.issue_comment", on.get("issue_comment"), {"types": ["created"]})
     dispatch = on.get("workflow_dispatch")
     inputs = (dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else {}
-    value("the inputs of on.workflow_dispatch", sorted(inputs), ["head", "number", "request_id"])
-    for name in ("head", "request_id"):
-        value(f"on.workflow_dispatch.inputs.{name} (type, required, default)",
-              [(inputs.get(name) or {}).get(k) for k in ("type", "required", "default")], ["string", False, ""])
+    value("the inputs of on.workflow_dispatch", sorted(inputs), ["number", "request_id"])
+    value("on.workflow_dispatch.inputs.request_id (type, required, default)",
+          [(inputs.get("request_id") or {}).get(k) for k in ("type", "required", "default")], ["string", False, ""])
     value("on.roles", on.get("roles"), "all")
     value("the skip-roles keys", [k for k in keys_of(front) if k == "skip-roles"], [])
     value("on.permissions", on.get("permissions"), {"pull-requests": "read", "issues": "read"})
@@ -3252,8 +3230,9 @@ def check_w1(report, review):
            f" {sorted(needs['withdraw'])} (wanted no job that runs after activation)")
     value("if", front.get("if"), "needs.pre_activation.outputs.act == 'true'")
     value("concurrency", front.get("concurrency"), {
-        "group": "review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.head"
-                 " || inputs.number }}",
+        "group": "review-${{ github.event.workflow_run.event == 'workflow_run'"
+                 " && github.event.workflow_run.conclusion == 'success' && 'forks' || github.event.workflow_run.head_sha"
+                 " || github.event.issue.number || inputs.number }}",
         "cancel-in-progress": False, "queue": "max"})
     value("user-rate-limit", front.get("user-rate-limit"),
           {"max-runs-per-window": 10, "window": 180, "events": ["issues", "issue_comment"]})
@@ -3710,10 +3689,17 @@ def run_event(run):
     return {"action": "completed", "workflow_run": run}
 
 
-def dispatch_event(number, ref=MAIN_REF, **inputs):
-    """The payload of a workflow_dispatch event with the input NUMBER, and INPUTS, on REF: GitHub's documented shape
-    ("Events that trigger workflows"), which adds only inputs and ref (F10)."""
-    return {"inputs": {"number": str(number), **inputs}, "ref": ref}
+def start_run(title, conclusion="success"):
+    """The run object of a run of review-start.yml with the title TITLE: a run on workflow_run, of main's head."""
+    return {"id": 5151, "event": "workflow_run", "conclusion": conclusion, "display_title": str(title),
+            "head_sha": "d" * 40, "head_branch": "main", "path": f".github/workflows/{REVIEW_START}",
+            "repository": {"id": REPO_ID, "full_name": REPO, "fork": False}, "head_repository": {"full_name": REPO}}
+
+
+def dispatch_event(number, ref=MAIN_REF):
+    """The payload of a workflow_dispatch event with the input NUMBER on REF: GitHub's documented shape ("Events that
+    trigger workflows"), which adds only inputs and ref (F10)."""
+    return {"inputs": {"number": str(number)}, "ref": ref}
 
 
 def opened_event(issue):
@@ -4211,17 +4197,29 @@ def check_r21(report, review):
 
 
 def check_r22(report, review):
-    """R22: a dispatch with the input head, which review-start.yml gives, acts while the pull request has that head, and
-    stops before activation once the head has moved."""
+    """R22: workflow_run of a successful run of review-start.yml acts on the CI run whose id is its title; a skipped run
+    of it acts on nothing; and a title that is no id, or a failed read, fails the step."""
     if review_missing(report, "R22", review, ("lock",)):
         return
-    for what, head, want in (("its head now", FORK_HEAD, resolved("review", "pull", 59, FORK_HEAD)),
-                             ("an older head", "2" * 40, STOPPED)):
-        got = run_resolve(review, "workflow_dispatch", dispatch_event(59, head=head), resolve_api(items=[PULL_59]))
-        ran, run = walk_review(review, got["ctx"], got["outputs"], jobs=["activation"] if want != STOPPED else None)
-        ok = "activation" in ran if want != STOPPED else ran == ["pre_activation"] and not run["calls"]
-        report_resolve(report, "R22", f"workflow_dispatch for outside pull request 59 with {what}", got, want, ok,
-                       f"; then jobs {ran}")
+    ci, pulls = F6_FORK_RUN["id"], F3_OPEN_PULLS + [FORK_PULL]
+    read = f"repos/{REPO}/actions/runs/{ci}"
+    acts = resolved("review", "pull", 59, FORK_HEAD)
+    for what, run, want in (("its head now", F6_FORK_RUN, acts),
+                            ("an older head", dict(F6_FORK_RUN, head_sha="2" * 40), STOPPED),
+                            ("the event push", dict(F6_FORK_RUN, event="push"), STOPPED)):
+        api = dict(resolve_api(pulls=pulls), **{read: run})
+        got = run_resolve(review, "workflow_run", run_event(start_run(ci)), api)
+        ran, _ = walk_review(review, got["ctx"], got["outputs"], jobs=["activation"])
+        report_resolve(report, "R22", f"a run of {REVIEW_START} for a CI run of a fork with {what}", got, want,
+                       ("activation" in ran) == (want == acts), f"; then jobs {ran}")
+    got = run_resolve(review, "workflow_run", run_event(start_run(ci, "skipped")), {})
+    report_resolve(report, "R22", f"a skipped run of {REVIEW_START}", got, STOPPED, not got["calls"],
+                   f", calls {len(got['calls'])} (wanted 0)")
+    for what, title, api in (("a title that is no id", f"{ci}/../1", {}),
+                             ("a failed read of the run", ci, {read: GH_FAIL})):
+        got = run_resolve(review, "workflow_run", run_event(start_run(title)), dict(resolve_api(pulls=pulls), **api))
+        report(got["exit"] not in (0, None) and not got["outputs"],
+               f"R22    a run of {REVIEW_START} with {what}: exit {got['exit']} (wanted a failure), {show(got['outputs'])}")
 
 
 # X, V, D, L and N: the plain jobs withdraw, verdict and draft of review.lock.yml, run by the job runner after
@@ -5537,7 +5535,6 @@ def main():
             ("S1", lambda: check_s1(report, workflows.get(REVIEW_START))),
             ("S2", lambda: check_s2(report, workflows.get(REVIEW_START))),
             ("S3", lambda: check_s3(report, workflows.get(REVIEW_START))),
-            ("S4", lambda: check_s4(report, workflows.get(REVIEW_START))),
             ("W1", lambda: check_w1(report, review)),
             ("W2", lambda: check_w2(report, review)),
             ("W3", lambda: check_w3(report, review)),
