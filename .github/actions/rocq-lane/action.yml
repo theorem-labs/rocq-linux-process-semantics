@@ -258,10 +258,11 @@ runs:
                 opam pin add -n -k git -y "$package.dev" \
                   "git+https://github.com/rocq-iris/stdpp#eff4b496d1348770770ff262b8a9dff3f89592b7"
               done
-              # Stdlib's master needs the plugin's master, and the two change
-              # together. The plugin's opam file in rocq-extra-dev excludes dune
-              # 3.24, which the check of the next group refuses; the one in its
-              # own repository does not.
+              # Without this pin the plugin comes from its master too, as its
+              # opam file in rocq-extra-dev says. But that file excludes dune
+              # 3.24, which the check of the next group refuses, and the file in
+              # its own repository does not. The pin can go once rocq-extra-dev
+              # allows dune 3.24.
               opam pin add -n -k git -y rocq-micromega-plugin.dev \
                 "git+https://github.com/rocq-prover/micromega-plugin#master"
             fi
