@@ -1,14 +1,15 @@
-# Starts review.lock.yml for a pull request from a fork when its CI run completes.
+# Lets review.lock.yml start for a pull request from a fork when its CI run completes.
 #
-# review.lock.yml's own workflow_run trigger does not start for a fork. GitHub drops each run whose head is in a fork
-# when the trigger has a `branches` filter, whatever the patterns match, and gh-aw's strict compile refuses a
-# workflow_run trigger with no filter. So this trigger has no filter, and must get none. review.lock.yml still starts
-# itself for a branch of this repository, and this job skips those, so one CI run starts one review.
+# review.lock.yml's own trigger on CI does not start for a fork. GitHub drops each run whose head is in a fork when a
+# workflow_run trigger has a `branches` filter, whatever the patterns match, and gh-aw's strict compile refuses a
+# workflow_run trigger with no filter. So this trigger has no filter, and must get none. A run of this workflow is a
+# run of main, which the filter of review.lock.yml passes: review.lock.yml starts when it completes, and acts when it
+# succeeded, on the run of CI whose id is its title.
 #
-# The job checks out nothing and runs no code of the pull request. The values of the event reach the script only
-# through env. review.lock.yml decides whether the pull request gets a review: its step "Resolve the item" reads the
-# author's access and the base branch again.
+# It must not dispatch review.lock.yml: gh-aw does not check its daily limit of AI Credits before a run on
+# workflow_dispatch, and that limit is what bounds these reviews, of which each push of a contributor starts one.
 name: Review start
+run-name: ${{ github.event.workflow_run.id }}
 
 on:
   workflow_run:
@@ -21,34 +22,12 @@ cache-mode: none
 
 jobs:
   start:
-    name: Start the review of a fork's pull request
+    name: Let the review of a fork's pull request start
     if: >-
       github.event.workflow_run.event == 'pull_request'
       && github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: write # the dispatch of review.lock.yml
-      pull-requests: read # the open pull requests
     steps:
-      - name: Start the review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-        run: |
-          set -euo pipefail
-          # GitHub lists no pull request on a fork's run, so the pull request is the open one into main whose head
-          # commit, head repository and head branch are those of the run. A run of an older head finds none.
-          pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" --jq '.[]')
-          numbers=$(jq -r --arg sha "$HEAD_SHA" --arg repository "$HEAD_REPOSITORY" --arg branch "$HEAD_BRANCH" \
-            'select(.head.sha == $sha and .head.repo.full_name == $repository and .head.ref == $branch) | .number' \
-            <<< "$pulls")
-          if ! [[ $numbers =~ ^[1-9][0-9]*$ ]]; then
-            echo "No review starts: not exactly one open pull request into main has the head of the run."
-            exit 0
-          fi
-          jq -n --arg number "$numbers" --arg head "$HEAD_SHA" '{ref: "main", inputs: {number: $number, head: $head}}' \
-            | gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/review.lock.yml/dispatches" --input -
-          echo "Started the review of pull request $numbers."
+      - name: Succeed
+        run: echo "review.lock.yml starts when this run completes."
