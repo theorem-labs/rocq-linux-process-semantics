@@ -210,10 +210,11 @@ on:
         printf '%s\n' act=true "task=$task" "kind=$kind" "number=$number" "head=$head" >> "$GITHUB_OUTPUT"
 if: needs.pre_activation.outputs.act == 'true'
 concurrency:
-  # The title of a run of review-start.yml is the id of the run that it stands for; its own head is main's.
+  # The reviews of forks' pull requests, which start on a successful run of review-start.yml, queue in one group: gh-aw's
+  # daily limit adds up the completed runs alone, so the check before each of them holds all those before it.
   group: >-
-    review-${{ github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.display_title
-    || github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}
+    review-${{ github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    && 'forks' || github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}
   cancel-in-progress: false
   queue: max
 user-rate-limit:

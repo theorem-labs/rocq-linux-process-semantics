@@ -3167,9 +3167,10 @@ def check_w1(report, review):
     value("run-name for a run of review-start.yml that stands for run 4242 of CI",
           interpolate(str(front.get("run-name") or ""), started), "Review of run 4242")
     group = str((front.get("concurrency") or {}).get("group"))
-    value("concurrency.group for the same run, and for run 4242 itself",
-          [interpolate(group, started), interpolate(group, review_context("workflow_run"))],
-          ["review-4242", "review-" + "c" * 40])
+    skipped = dict(started, **{"github.event.workflow_run.conclusion": "skipped"})
+    value("concurrency.group for the same run, for a skipped run of review-start.yml and for run 4242 itself",
+          [interpolate(group, ctx) for ctx in (started, skipped, review_context("workflow_run"))],
+          ["review-forks", "review-" + "d" * 40, "review-" + "c" * 40])
     keyed = interpolate(str(front.get("run-name") or ""),
                         dict(review_context("workflow_dispatch"), **{"inputs.request_id": REQUEST_ID}))
     value(f"run-name for item 7 by hand with the request_id {REQUEST_ID}", keyed, f"Pull request 7 · {REQUEST_ID}")
@@ -3230,7 +3231,7 @@ def check_w1(report, review):
     value("if", front.get("if"), "needs.pre_activation.outputs.act == 'true'")
     value("concurrency", front.get("concurrency"), {
         "group": "review-${{ github.event.workflow_run.event == 'workflow_run'"
-                 " && github.event.workflow_run.display_title || github.event.workflow_run.head_sha"
+                 " && github.event.workflow_run.conclusion == 'success' && 'forks' || github.event.workflow_run.head_sha"
                  " || github.event.issue.number || inputs.number }}",
         "cancel-in-progress": False, "queue": "max"})
     value("user-rate-limit", front.get("user-rate-limit"),
