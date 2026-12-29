@@ -3287,18 +3287,19 @@ def check_w1(report, review):
     value("safe-outputs.report-issues", safe.get("report-issues"), False)
     value("safe-outputs.report-incomplete", safe.get("report-incomplete"), {"create-issue": False})
     value("safe-outputs.threat-detection", safe.get("threat-detection"), {"runs-on": RUNNER})
-    # Both post on the head that the run resolved, not on the head at the time of the post.
+    # The review and its comments post on the head that the run resolved, not on the head at the time of the post, and
+    # each output goes to the item that the run resolved, not to one that the model names.
     value("safe-outputs.needs", safe.get("needs"), ["withdraw"])
-    reviewed = "${{ needs.withdraw.outputs.head }}"
+    reviewed, item = "${{ needs.withdraw.outputs.head }}", "${{ needs.withdraw.outputs.number }}"
     value("safe-outputs.submit-pull-request-review", safe.get("submit-pull-request-review"),
-          {"allowed-events": ["COMMENT"], "target": "*", "commit-id": reviewed})
+          {"allowed-events": ["COMMENT"], "target": item, "commit-id": reviewed})
     value("safe-outputs.create-pull-request-review-comment", safe.get("create-pull-request-review-comment"),
-          {"max": 100, "target": "*", "commit-id": reviewed})
-    value("safe-outputs.add-comment", safe.get("add-comment"), {"target": "*", "max": 1})
+          {"max": 100, "target": item, "commit-id": reviewed})
+    value("safe-outputs.add-comment", safe.get("add-comment"), {"target": item, "max": 1})
     value("safe-outputs.add-labels", safe.get("add-labels"),
-          {"allowed": ["waits-on-author", "waits-on-theorem"], "create-if-missing": True, "target": "*"})
+          {"allowed": ["waits-on-author", "waits-on-theorem"], "create-if-missing": True, "target": item})
     value("safe-outputs.remove-labels", safe.get("remove-labels"),
-          {"allowed": ["waits-on-author", "waits-on-theorem", "review-held"], "target": "*"})
+          {"allowed": ["waits-on-author", "waits-on-theorem", "review-held"], "target": item})
     scripts = {name: {"inputs": {i: (d or {}).get("type") for i, d in ((s or {}).get("inputs") or {}).items()},
                       "script": str((s or {}).get("script") or "").strip()}
                for name, s in (safe.get("scripts") or {}).items()}
