@@ -32,6 +32,11 @@ on:
         description: The number of the pull request or issue
         required: true
         type: string
+      head:
+        description: The head commit that the pull request must still have; leave it empty for any head
+        type: string
+        required: false
+        default: ""
       request_id:
         description: The id `legion gh` gives a dispatch, which this run's title carries; leave it empty
         type: string
@@ -51,6 +56,7 @@ on:
         RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
         RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         DISPATCH_NUMBER: ${{ inputs.number }}
+        DISPATCH_HEAD: ${{ inputs.head }}
         ISSUE_NUMBER: ${{ github.event.issue.number }}
         COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
       run: |
@@ -181,6 +187,11 @@ on:
           if [ "$base_ref" != main ]; then
             stop "pull request $number is into $base_ref, not main"
           fi
+          # review-start.yml gives the head of the CI run. A pull request whose head has moved since then gets its review
+          # after the CI run of its new head.
+          if [ -n "$DISPATCH_HEAD" ] && [ "$DISPATCH_HEAD" != "$head" ]; then
+            stop "the head of pull request $number is $head, not $DISPATCH_HEAD"
+          fi
           # An export pull request, which the publisher App opens from a branch release/* of this repository, gets no
           # review; a pull request from a fork's branch of that name does.
           if [ "$repository" = "$repo" ] && [[ $branch == release/* ]]; then
@@ -190,7 +201,7 @@ on:
         printf '%s\n' act=true "task=$task" "kind=$kind" "number=$number" "head=$head" >> "$GITHUB_OUTPUT"
 if: needs.pre_activation.outputs.act == 'true'
 concurrency:
-  group: review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}
+  group: review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.head || inputs.number }}
   cancel-in-progress: false
   queue: max
 user-rate-limit:
@@ -260,12 +271,17 @@ safe-outputs:
     create-issue: false
   threat-detection:
     runs-on: ubuntu-24.04
+  # The review and its comments post on the head that the run resolved. With no commit-id, a run with no workflow_run
+  # event posts them on the head at the time of the post, which can be a commit that the review did not read.
+  needs: [withdraw]
   submit-pull-request-review:
     allowed-events: [COMMENT]
     target: "*"
+    commit-id: ${{ needs.withdraw.outputs.head }}
   create-pull-request-review-comment:
     max: 100
     target: "*"
+    commit-id: ${{ needs.withdraw.outputs.head }}
   add-comment:
     target: "*"
     max: 1

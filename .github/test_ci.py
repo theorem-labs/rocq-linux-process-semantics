@@ -111,6 +111,16 @@ github.token to a stub; the POST of the comment answers an id unless a row gives
   step gave a comment_id, and never without one.
 - I11: an invalid run id, run attempt or comment id fails the receipt step with no frame.
 
+review-start.yml, which starts the review of a fork's pull request (S1 to S4), its job run by the job runner:
+- S1: it starts on workflow_run of CI, completed, alone, with no branches and no branches-ignore: with a `branches`
+  filter GitHub starts no run for a fork's head. Its permissions are none at the top, and actions: write and
+  pull-requests: read on its one job, start; it names no `secrets.` and has no `uses:`.
+- S2: a completed CI run of a fork's open pull request 7 dispatches review.lock.yml once, on main with number 7 and the
+  head of the CI run, among open pull requests that share its commit or its branch name.
+- S3: a CI run of a branch of this repository and a CI run on push skip the job, with no call.
+- S4: a CI run of an older head of the fork dispatches nothing and the job succeeds; a failed read fails the job, with
+  no dispatch.
+
 review.md and review.lock.yml (W1 to W7), read with yq; each row fails while a file that it reads does not exist:
 - W1: one line for each value of review.md's frontmatter (name, run-name, on with the comment on its branches, roles
   and no skip-roles, on.permissions, on.steps, jobs.pre-activation.outputs, the plain jobs withdraw, verdict and draft
@@ -143,7 +153,7 @@ review.md and review.lock.yml (W1 to W7), read with yq; each row fails while a f
   with --permission-mode dontAsk and allows exactly the Bash commands cat, date, echo, grep, head, ls, printf, pwd,
   safeoutputs, sort, tail, uniq, wc and yq.
 
-The step that resolves the item (R1 to R21), the step with the id resolve of pre_activation in review.lock.yml, run by
+The step that resolves the item (R1 to R22), the step with the id resolve of pre_activation in review.lock.yml, run by
 the job runner as pre_activation with that step alone, on an event as GitHub gives it (the github context, and
 GITHUB_REF, GITHUB_REPOSITORY and GITHUB_EVENT_NAME from it), with the stand-in gh answering from fixtures of GitHub's
 answers (F1 to F10), each row reading its outputs:
@@ -188,6 +198,8 @@ answers (F1 to F10), each row reading its outputs:
   alone, in two forms, one for each marker: act false in both.
 - R21: workflow_dispatch for an outside pull request into another base stops before activation or any later write;
   the same pull request into main activates.
+- R22: workflow_dispatch for an outside pull request with the input head, as review-start.yml gives it: its head now
+  acts, and an older head stops before activation or any later write.
 
 The plain jobs of review.lock.yml (X1 to X7, V1 to V23, D1 to D9, L1 to L5, N1 to N19), each run with the job runner
 after pre_activation ends with the outputs of the resolve step, with gh-aw's jobs that they need stood in for. In the X,
@@ -310,6 +322,8 @@ SCHEDULED_WORKFLOWS = ("rocq-dev.yml", "opam-install.yml")
 REVIEW_WORKFLOWS = ("review.lock.yml", "issue-reply.yml")
 # I1 to I11: the workflow that posts an approved reply.
 ISSUE_REPLY = "issue-reply.yml"
+# S1 to S4: the workflow that starts the review of a fork's pull request.
+REVIEW_START = "review-start.yml"
 # W1 to W7: the review workflow, the lock file that gh-aw v1.4.8 compiles from it, and the events it starts on.
 REVIEW_MD = os.path.join(WORKFLOWS_DIR, "review.md")
 REVIEW_LOCK = "review.lock.yml"
@@ -341,7 +355,7 @@ BRANCHES_SAYS = "`a?**` matches every branch name, as `**` does"
 BRANCHES_DECISION = "dispatch://OSSV-1268/comment/a6fe6e24-0a99-4658-b5de-c6604ba4ffa5"
 # The keys of safe-outputs: no environment, no jobs and no other safe output.
 SAFE_OUTPUT_KEYS = ("github-token", "timeout-minutes", "report-failure-as-issue", "report-issues", "report-incomplete",
-                    "threat-detection", "submit-pull-request-review", "create-pull-request-review-comment",
+                    "threat-detection", "needs", "submit-pull-request-review", "create-pull-request-review-comment",
                     "add-comment", "add-labels", "remove-labels", "scripts")
 # The runner of each job that review.md pins by its OS version: the plain jobs, the agent (runs-on) and detection
 # (safe-outputs.threat-detection.runs-on). gh-aw's other jobs run on ubuntu-slim.
@@ -2979,6 +2993,90 @@ def check_i11(report, wf):
                    f" stdout {step['stdout']!r}")
 
 
+START_SHA = "1" * 40
+
+
+def start_pull(number, repository=FORK, branch="patch-1", sha=START_SHA):
+    """An open pull request into main, with the fields that review-start.yml reads."""
+    return {"number": number, "head": {"sha": sha, "ref": branch, "repo": {"full_name": repository}}}
+
+
+def run_review_start(wf, repository=FORK, event="pull_request", sha=START_SHA, api=None):
+    """Run review-start.yml, WF, on the completion of a CI run of EVENT whose head is SHA on patch-1 of REPOSITORY.
+    Pull request 7 has the fork's head START_SHA; 8 has that commit on another branch, 9 the branch name in another
+    fork, and 10 comes from a deleted fork. API replaces the stand-in gh's answers."""
+    ctx = {"github.event_name": "workflow_run", "github.ref": MAIN_REF, "github.ref_name": "main",
+           "github.repository": REPO, "github.token": WORKFLOW_TOKEN, "github.event.workflow_run.event": event,
+           "github.event.workflow_run.head_sha": sha, "github.event.workflow_run.head_branch": "patch-1",
+           "github.event.workflow_run.head_repository.full_name": repository}
+    gone = dict(start_pull(10), head={"sha": START_SHA, "ref": "patch-1", "repo": None})
+    pulls = [start_pull(8, branch="patch-2"), start_pull(7), start_pull(9, repository="bob/fork"), gone]
+    answers = {f"repos/{REPO}/pulls?state=open&base=main&per_page=100": pulls}
+    answers.update(api or {})
+    run = run_jobs(wf, ctx, api=answers)
+    return {j: r["result"] for j, r in run["jobs"].items()}, run["calls"]
+
+
+def check_s1(report, wf):
+    """S1: review-start.yml starts on workflow_run of CI, completed, alone, with no branch filter, which would drop each
+    fork's run; none of its permissions but the job's two; no secret and no action."""
+    if wf is None:
+        report(False, f"S1     {REVIEW_START} does not exist")
+        return
+    with open(os.path.join(WORKFLOWS_DIR, REVIEW_START), encoding="utf-8") as f:
+        text = f.read()
+    on, jobs = normalize_on(wf), wf.get("jobs") or {}
+    granted = {jid: job.get("permissions") for jid, job in jobs.items()}
+    uses = [st["uses"] for job in jobs.values() for st in job.get("steps") or [] if "uses" in st]
+    report(
+        on == {"workflow_run": {"workflows": ["CI"], "types": ["completed"]}} and wf.get("permissions") == {}
+        and granted == {"start": {"actions": "write", "pull-requests": "read"}} and "secrets." not in text and not uses,
+        f"S1     {REVIEW_START}: on {on} (wanted workflow_run of CI, completed, with no branches or branches-ignore),"
+        f" permissions {wf.get('permissions')!r} at the top (wanted {{}}) and {granted} (wanted actions: write and"
+        f" pull-requests: read on start alone), names secrets. {'secrets.' in text}, actions {uses} (wanted none)",
+    )
+
+
+def check_s2(report, wf):
+    """S2: a completed CI run of a fork's open pull request 7 dispatches review.lock.yml once, on main with number 7 and
+    the head of the CI run."""
+    if wf is None:
+        report(False, f"S2     {REVIEW_START} does not exist")
+        return
+    jobs, calls = run_review_start(wf)
+    got = [(c["method"], c["endpoint"], json.loads(c["input"] or "null"), c["token"]) for c in writes(calls)]
+    want = [("POST", f"repos/{REPO}/actions/workflows/{REVIEW_LOCK}/dispatches",
+             {"ref": "main", "inputs": {"number": "7", "head": START_SHA}}, WORKFLOW_TOKEN)]
+    report(jobs == {"start": "success"} and got == want,
+           f"S2     a CI run of the head of a fork's pull request 7: jobs {jobs}, writes {got} (wanted {want})")
+
+
+def check_s3(report, wf):
+    """S3: a CI run of a branch of this repository, which review.lock.yml starts on itself, and a CI run on push skip
+    the job, with no call."""
+    if wf is None:
+        report(False, f"S3     {REVIEW_START} does not exist")
+        return
+    for what, case in (("a pull request of this repository", {"repository": REPO}),
+                       ("a push", {"repository": REPO, "event": "push"}), ("a push of a fork", {"event": "push"})):
+        jobs, calls = run_review_start(wf, **case)
+        report(jobs == {"start": "skipped"} and not calls,
+               f"S3     a CI run of {what}: jobs {jobs} (wanted start skipped), calls {len(calls)} (wanted 0)")
+
+
+def check_s4(report, wf):
+    """S4: a CI run of an older head dispatches nothing and succeeds; a failed read fails the job, with no dispatch."""
+    if wf is None:
+        report(False, f"S4     {REVIEW_START} does not exist")
+        return
+    endpoint = f"repos/{REPO}/pulls?state=open&base=main&per_page=100"
+    for what, case, want in (("an older head", {"sha": "2" * 40}, "success"),
+                             ("a head whose read of the pull requests fails", {"api": {endpoint: GH_FAIL}}, "failure")):
+        jobs, calls = run_review_start(wf, **case)
+        report(jobs == {"start": want} and not writes(calls),
+               f"S4     a CI run of {what}: jobs {jobs} (wanted start {want}), writes {writes(calls)} (wanted none)")
+
+
 def flatten(prefix, value):
     """{PREFIX: VALUE} and, for a dict VALUE, PREFIX.<key> of each of its values the same way: the names that evaluate
     looks contexts up by."""
@@ -3100,9 +3198,10 @@ def check_w1(report, review):
     value("on.issue_comment", on.get("issue_comment"), {"types": ["created"]})
     dispatch = on.get("workflow_dispatch")
     inputs = (dispatch.get("inputs") or {}) if isinstance(dispatch, dict) else {}
-    value("the inputs of on.workflow_dispatch", sorted(inputs), ["number", "request_id"])
-    value("on.workflow_dispatch.inputs.request_id (type, required, default)",
-          [(inputs.get("request_id") or {}).get(k) for k in ("type", "required", "default")], ["string", False, ""])
+    value("the inputs of on.workflow_dispatch", sorted(inputs), ["head", "number", "request_id"])
+    for name in ("head", "request_id"):
+        value(f"on.workflow_dispatch.inputs.{name} (type, required, default)",
+              [(inputs.get(name) or {}).get(k) for k in ("type", "required", "default")], ["string", False, ""])
     value("on.roles", on.get("roles"), "all")
     value("the skip-roles keys", [k for k in keys_of(front) if k == "skip-roles"], [])
     value("on.permissions", on.get("permissions"), {"pull-requests": "read", "issues": "read"})
@@ -3143,7 +3242,8 @@ def check_w1(report, review):
            f" {sorted(needs['withdraw'])} (wanted no job that runs after activation)")
     value("if", front.get("if"), "needs.pre_activation.outputs.act == 'true'")
     value("concurrency", front.get("concurrency"), {
-        "group": "review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.number }}",
+        "group": "review-${{ github.event.workflow_run.head_sha || github.event.issue.number || inputs.head"
+                 " || inputs.number }}",
         "cancel-in-progress": False, "queue": "max"})
     value("user-rate-limit", front.get("user-rate-limit"),
           {"max-runs-per-window": 10, "window": 180, "events": ["issues", "issue_comment"]})
@@ -3177,10 +3277,13 @@ def check_w1(report, review):
     value("safe-outputs.report-issues", safe.get("report-issues"), False)
     value("safe-outputs.report-incomplete", safe.get("report-incomplete"), {"create-issue": False})
     value("safe-outputs.threat-detection", safe.get("threat-detection"), {"runs-on": RUNNER})
+    # Both post on the head that the run resolved, not on the head at the time of the post.
+    value("safe-outputs.needs", safe.get("needs"), ["withdraw"])
+    reviewed = "${{ needs.withdraw.outputs.head }}"
     value("safe-outputs.submit-pull-request-review", safe.get("submit-pull-request-review"),
-          {"allowed-events": ["COMMENT"], "target": "*"})
+          {"allowed-events": ["COMMENT"], "target": "*", "commit-id": reviewed})
     value("safe-outputs.create-pull-request-review-comment", safe.get("create-pull-request-review-comment"),
-          {"max": 100, "target": "*"})
+          {"max": 100, "target": "*", "commit-id": reviewed})
     value("safe-outputs.add-comment", safe.get("add-comment"), {"target": "*", "max": 1})
     value("safe-outputs.add-labels", safe.get("add-labels"),
           {"allowed": ["waits-on-author", "waits-on-theorem"], "create-if-missing": True, "target": "*"})
@@ -3423,7 +3526,7 @@ def check_w7(report, review, reply):
               f" permission modes {modes}")
 
 
-# R1 to R21: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
+# R1 to R22: the step "Resolve the item" of pre_activation in review.lock.yml, to which the rows give WORKFLOW_TOKEN as
 # github.token; R16 reads that each gh call carries it. The lists that the step reads: the open pull requests, as the
 # step names them, and the runs of issue-reply.yml, without the query of the step's read, by which the stand-in gh
 # filters them.
@@ -3596,10 +3699,10 @@ def run_event(run):
     return {"action": "completed", "workflow_run": run}
 
 
-def dispatch_event(number, ref=MAIN_REF):
-    """The payload of a workflow_dispatch event with the input NUMBER on REF: GitHub's documented shape ("Events that
-    trigger workflows"), which adds only inputs and ref (F10)."""
-    return {"inputs": {"number": str(number)}, "ref": ref}
+def dispatch_event(number, ref=MAIN_REF, **inputs):
+    """The payload of a workflow_dispatch event with the input NUMBER, and INPUTS, on REF: GitHub's documented shape
+    ("Events that trigger workflows"), which adds only inputs and ref (F10)."""
+    return {"inputs": {"number": str(number), **inputs}, "ref": ref}
 
 
 def opened_event(issue):
@@ -4094,6 +4197,20 @@ def check_r21(report, review):
             else "activation" in ran
         report_resolve(report, "R21", f"workflow_dispatch for outside pull request 59 into {base}", got, want, ok,
                        f"; then jobs {ran}, writes {len(writes(run['calls']))}, artifacts {len(run['artifacts'])}")
+
+
+def check_r22(report, review):
+    """R22: a dispatch with the input head, which review-start.yml gives, acts while the pull request has that head, and
+    stops before activation once the head has moved."""
+    if review_missing(report, "R22", review, ("lock",)):
+        return
+    for what, head, want in (("its head now", FORK_HEAD, resolved("review", "pull", 59, FORK_HEAD)),
+                             ("an older head", "2" * 40, STOPPED)):
+        got = run_resolve(review, "workflow_dispatch", dispatch_event(59, head=head), resolve_api(items=[PULL_59]))
+        ran, run = walk_review(review, got["ctx"], got["outputs"], jobs=["activation"] if want != STOPPED else None)
+        ok = "activation" in ran if want != STOPPED else ran == ["pre_activation"] and not run["calls"]
+        report_resolve(report, "R22", f"workflow_dispatch for outside pull request 59 with {what}", got, want, ok,
+                       f"; then jobs {ran}")
 
 
 # X, V, D, L and N: the plain jobs withdraw, verdict and draft of review.lock.yml, run by the job runner after
@@ -5380,7 +5497,7 @@ def main():
     # The ceiling of ci.yml's lanes, which GitHub cancels when they reach it (G3 `build cancelled` above).
     check_build_ceiling(report, ci)
 
-    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I11, W1 to W7, R1 to R21, X1 to X7, V1 to V23, D1 to D9, L1 to L5 and
+    # Rows T1, T2, T3, C0, C1, C2, C3, C4, I1 to I11, S1 to S4, W1 to W7, R1 to R22, X1 to X7, V1 to V23, D1 to D9, L1 to L5 and
     # N1 to N19, the job rows through the job runner (H0).
     review = load_review(workflows)
     action = load_action()
@@ -5406,6 +5523,10 @@ def main():
             ("I9", lambda: check_i9(report, workflows.get(ISSUE_REPLY))),
             ("I10", lambda: check_i10(report, workflows.get(ISSUE_REPLY))),
             ("I11", lambda: check_i11(report, workflows.get(ISSUE_REPLY))),
+            ("S1", lambda: check_s1(report, workflows.get(REVIEW_START))),
+            ("S2", lambda: check_s2(report, workflows.get(REVIEW_START))),
+            ("S3", lambda: check_s3(report, workflows.get(REVIEW_START))),
+            ("S4", lambda: check_s4(report, workflows.get(REVIEW_START))),
             ("W1", lambda: check_w1(report, review)),
             ("W2", lambda: check_w2(report, review)),
             ("W3", lambda: check_w3(report, review)),
@@ -5434,6 +5555,7 @@ def main():
             ("R19", lambda: check_r19(report, review)),
             ("R20", lambda: check_r20(report, review)),
             ("R21", lambda: check_r21(report, review)),
+            ("R22", lambda: check_r22(report, review)),
             ("X1", lambda: check_x1(report, review)),
             ("X2", lambda: check_x2(report, review)),
             ("X3", lambda: check_x3(report, review)),
