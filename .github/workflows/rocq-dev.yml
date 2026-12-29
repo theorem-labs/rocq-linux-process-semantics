@@ -12,11 +12,6 @@
 # only the image moved builds cold once, and saves under the new digest; the
 # next day on the same image and tree reuses it. Those entries serve no pull
 # request: no lane of ci.yml names `rocqdev`.
-#
-# A failed run reaches its owner through the `completed` event of this
-# workflow, to which OSS Verify's controller subscribes. The topic names this
-# file, so a new name for the file needs a new subscription:
-#   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.rocq-dev_yml.completed
 name: Rocq dev
 
 on:

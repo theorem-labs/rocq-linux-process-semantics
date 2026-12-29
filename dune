@@ -1,14 +1,22 @@
-; Warning flags for every Rocq theory in this repository.
+; Flags for every Rocq theory in this repository.
 ; Under (using rocq 0.13) the field must be spelled (rocq ...): dune ignores
 ; an (env ... (coq (flags ...))) stanza without a diagnostic.
 ;
 ; notation-for-abbreviation is an error, not a warning: Rocq 9.2 deprecates
 ; `Notation ident := term`.  Use `Abbreviation` instead.
+;
+; Stdlib after 9.2.0 loads the theory micromega_plugin of another opam package,
+; and dune does not know the dependencies of an installed theory.  With an
+; older Stdlib the directory is absent, and Rocq warns that it cannot open it.
+; As a member of (theories ...) an absent theory would be an error.
 (env
  (_
   (rocq
    (flags
     :standard
+    -Q
+    %{rocq:rocqlib}/user-contrib/micromega_plugin
+    micromega_plugin
     -w
     -notation-incompatible-prefix
     -w

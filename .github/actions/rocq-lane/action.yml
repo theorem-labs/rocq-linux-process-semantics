@@ -250,6 +250,21 @@ runs:
           endGroup
           startGroup "Install dependencies"
             opam pin add -n -k version -y dune-configurator "${{ inputs.dune }}"
+            if [ "${{ inputs.rocq }}" = dev ]; then
+              # stdpp 1.13.0, its newest release, does not parse with Rocq's
+              # master since rocq-prover/rocq#22711, and this commit does. A
+              # release that does replaces both pins.
+              for package in rocq-stdpp rocq-stdpp-bitvector; do
+                opam pin add -n -k git -y "$package.dev" \
+                  "git+https://github.com/rocq-iris/stdpp#eff4b496d1348770770ff262b8a9dff3f89592b7"
+              done
+              # Stdlib's master needs the plugin's master, and the two change
+              # together. The plugin's opam file in rocq-extra-dev excludes dune
+              # 3.24, which the check of the next group refuses; the one in its
+              # own repository does not.
+              opam pin add -n -k git -y rocq-micromega-plugin.dev \
+                "git+https://github.com/rocq-prover/micromega-plugin#master"
+            fi
             opam install -y -j "$(nproc)" --deps-only --ignore-constraints-on=dune .
           endGroup
           startGroup "Check the dependencies against dune ${{ inputs.dune }}"
