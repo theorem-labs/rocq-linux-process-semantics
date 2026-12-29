@@ -69,6 +69,13 @@ From Stdlib Require Import PreOmega.
 From Ltac2 Require Ltac2.
 From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase.
 
+(** Stdlib's own [lia] and [nia] under names that no [Ltac lia ::= ...] of an
+    importer reaches, so that no variant below calls itself.  They name no
+    tactic of the micromega plugin: Stdlib after 9.2.0 gives those other names. *)
+Module LibLia.
+  Include Stdlib.micromega.Lia.
+End LibLia.
+
 (* ------------------------------------------------------------------------- *)
 (** ** Division facts on demand                                                *)
 (* ------------------------------------------------------------------------- *)
@@ -162,14 +169,14 @@ Ltac flia_clear_mod0 := repeat match goal with H : (_ mod _ = 0)%Z |- _ => clear
 (** the two-stage variant: try WITHOUT the [_ mod _ = 0] facts, then with them —
     but only when the GOAL itself mentions mod/div (every other
     first-attempt failure is a genuinely false goal used as a test inside
-    [first [lia | ..]], and those must fail FAST). Refers to zify/xlia directly
-    so that a [Local Ltac lia ::= flia1] rebinding does not loop. *)
+    [first [lia | ..]], and those must fail FAST). Calls [LibLia.lia], so that a
+    [Local Ltac lia ::= flia1] rebinding does not loop. *)
 Ltac flia1 :=
   flia_prune1;
-  first [ solve [flia_clear_mod0; Zify.zify; xlia zchecker]
+  first [ solve [flia_clear_mod0; LibLia.lia]
         | lazymatch goal with
-          | |- context [Z.modulo _ _] => Zify.zify; xlia zchecker
-          | |- context [Z.div _ _] => Zify.zify; xlia zchecker
+          | |- context [Z.modulo _ _] => LibLia.lia
+          | |- context [Z.div _ _] => LibLia.lia
           end ].
 
 (** linear attempt: only for goals without div/mod; drops every hypothesis
@@ -183,11 +190,11 @@ Ltac flia_lin :=
                 | H : context [Z.modulo _ _] |- _ => clear H
                 | H : context [Z.div _ _] |- _ => clear H
                 end;
-         Zify.zify; xlia zchecker
+         LibLia.lia
   end.
 
 (** FULL [lia] in the single-pass-pruned context. *)
-Ltac flia_full1 := flia_prune1; Zify.zify; xlia zchecker.
+Ltac flia_full1 := flia_prune1; LibLia.lia.
 
 (** [flia2]: linear attempt, then full — so, unlike [flia1], a goal that needs a
     [_ mod _ = 0] hypothesis without mentioning mod itself still goes through. *)
@@ -206,14 +213,14 @@ Ltac lia_clear_all := repeat match goal with H : _ |- _ => clear H end.
     from contradictory hypotheses) the plain call runs unchanged; an open goal
     takes the plain path directly — exactly the same goals are proved. *)
 Ltac clia :=
-  tryif lia_closed_has_var then (Zify.zify; xlia zchecker)
-  else first [ solve [lia_clear_all; Zify.zify; xlia zchecker]
-             | Zify.zify; xlia zchecker ].
+  tryif lia_closed_has_var then LibLia.lia
+  else first [ solve [lia_clear_all; LibLia.lia]
+             | LibLia.lia ].
 
 Ltac cnia :=
-  tryif lia_closed_has_var then (Zify.zify; xnia zchecker)
-  else first [ solve [lia_clear_all; Zify.zify; xnia zchecker]
-             | Zify.zify; xnia zchecker ].
+  tryif lia_closed_has_var then LibLia.nia
+  else first [ solve [lia_clear_all; LibLia.nia]
+             | LibLia.nia ].
 
 (** closed arithmetic literals: decided by computation, no zify *)
 Ltac is_zlit t :=
