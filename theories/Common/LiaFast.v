@@ -170,8 +170,8 @@ Ltac flia_clear_mod0 := repeat match goal with H : (_ mod _ = 0)%Z |- _ => clear
 (** the two-stage variant: try WITHOUT the [_ mod _ = 0] facts, then with them —
     but only when the GOAL itself mentions mod/div (every other
     first-attempt failure is a genuinely false goal used as a test inside
-    [first [lia | ..]], and those must fail FAST). Calls [LibLia.lia], so that a
-    [Local Ltac lia ::= flia1] rebinding does not loop. *)
+    [first [lia | ..]], and those must fail FAST). Calls the [lia] of [LibLia],
+    so that a [Local Ltac lia ::= flia1] rebinding does not loop. *)
 Ltac flia1 :=
   flia_prune1;
   first [ solve [flia_clear_mod0; LibLia.lia]
