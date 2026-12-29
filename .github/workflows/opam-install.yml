@@ -11,11 +11,6 @@
 # change's jobs cannot do within the 45-minute bar. A scheduled run is held to
 # no bar. A change that breaks the packaging or the OCaml 5.3 build shows here
 # on the next day.
-#
-# A failed run reaches its owner through the `completed` event of this
-# workflow, to which OSS Verify's controller subscribes. The topic names this
-# file, so a new name for the file needs a new subscription:
-#   notifications.github.theorem-labs.rocq-linux-process-semantics.workflow.opam-install_yml.completed
 name: opam install
 
 on:

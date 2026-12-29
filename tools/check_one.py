@@ -339,7 +339,7 @@ def needs_absent_theory(path: str, model: str) -> str | None:
 
 
 def env_flags(dune: str) -> list[str]:
-    """The tokens of the (flags ...) field of a dune file's (env ...)."""
+    """The -w tokens of the (flags ...) field of a dune file's (env ...)."""
     try:
         with open(dune, encoding="utf-8") as handle:
             text = handle.read()
@@ -358,7 +358,10 @@ def env_flags(dune: str) -> list[str]:
     else:
         return []
     tokens = text[start + len("(flags") : end].split()
-    return [t for t in tokens if t != ":standard"]
+    # The other flags name a directory by a dune variable, which rocq does not
+    # expand.  Without -boot, rocq finds the installed theories itself.
+    return [t for flag, value in zip(tokens, tokens[1:]) if flag == "-w"
+            for t in (flag, value)]
 
 
 def project_flags(path: str) -> list[str]:
