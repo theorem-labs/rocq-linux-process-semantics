@@ -69,9 +69,11 @@ From Stdlib Require Import PreOmega.
 From Ltac2 Require Ltac2.
 From LinuxProcessSemantics.LinuxProcessSem Require Import BvBase.
 
-(** Stdlib's own [lia] and [nia] under names that no [Ltac lia ::= ...] of an
-    importer reaches, so that no variant below calls itself.  They name no
-    tactic of the micromega plugin: Stdlib after 9.2.0 gives those other names. *)
+(** Stdlib's own [lia] and [nia] under names that an importer's
+    [Ltac lia ::= ...] does not reach, so that [flia1], [flia2], [clia] and
+    [cnia] do not call themselves under it.  The other variants call the [lia]
+    in force.  No tactic of the micromega plugin is named here, since their
+    names differ between versions of Stdlib. *)
 Module LibLia.
   Include Stdlib.micromega.Lia.
 End LibLia.
@@ -294,6 +296,14 @@ Module LiaFastSelfTest.
 
   Goal forall (x : Z), 5 <= x -> x mod 8 = 0 -> x / 8 >= 1.
   Proof. intros. flia1. Qed.
+
+  (* as in a file that opts in: a variant that called the rebound [lia] would call itself without end *)
+  Module OptedIn.
+    Local Ltac Stdlib.micromega.Lia.lia ::= flia2.
+
+    Goal forall x y : Z, x < y -> x + 1 <= y.
+    Proof. intros. timeout 60 lia. Qed.
+  End OptedIn.
 
   Goal (2 ^ 17 + 20 <= 2 ^ 64)%Z /\ (5 < 41)%nat.
   Proof. zlit. Qed.
