@@ -5,10 +5,12 @@
 ; notation-for-abbreviation is an error, not a warning: Rocq 9.2 deprecates
 ; `Notation ident := term`.  Use `Abbreviation` instead.
 ;
-; Stdlib after 9.2.0 loads the theory micromega_plugin of another opam package,
-; and dune does not know the dependencies of an installed theory.  With an
-; older Stdlib the directory is absent, and Rocq warns that it cannot open it.
-; As a member of (theories ...) an absent theory would be an error.
+; Stdlib after 9.2.0 loads the theory micromega_plugin of the opam package
+; rocq-micromega-plugin, and dune does not know the dependencies of an
+; installed theory.  An older Stdlib does not need that package.  Where it is
+; not installed, Rocq warns for each file that it cannot open the directory,
+; and nothing is missing.  As a member of (theories ...) an absent theory would
+; be an error, so this flag can go once every supported Stdlib needs the package.
 (env
  (_
   (rocq
